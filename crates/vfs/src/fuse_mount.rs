@@ -335,17 +335,12 @@ pub mod linux_mount {
             let cached = self.cache.lock().get(&ino_num).cloned();
             let data = if let Some(hit) = cached {
                 hit
+            } else if let Ok(bytes) = (self.reader)(entry.entry_index) {
+                self.cache.lock().put(ino_num, bytes.clone());
+                bytes
             } else {
-                match (self.reader)(entry.entry_index) {
-                    Ok(bytes) => {
-                        self.cache.lock().put(ino_num, bytes.clone());
-                        bytes
-                    }
-                    Err(_) => {
-                        reply.error(Errno::EIO);
-                        return;
-                    }
-                }
+                reply.error(Errno::EIO);
+                return;
             };
             let Ok(start) = usize::try_from(offset) else {
                 reply.data(&[]);

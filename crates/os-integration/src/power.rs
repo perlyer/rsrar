@@ -74,7 +74,7 @@ pub fn apply_current_thread_io_priority(priority: IoPriority) -> Result<(), Core
             IoPriority::Idle => IOPRIO_CLASS_IDLE << 13,
             IoPriority::Low => (IOPRIO_CLASS_BE << 13) | 7,
             IoPriority::Normal => (IOPRIO_CLASS_BE << 13) | 4,
-            IoPriority::High => (IOPRIO_CLASS_BE << 13),
+            IoPriority::High => IOPRIO_CLASS_BE << 13,
         };
         #[allow(unsafe_code)]
         // SAFETY: `SYS_ioprio_set` with `who = IOPRIO_WHO_PROCESS, id = 0` applies to current thread.

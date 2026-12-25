@@ -29,7 +29,11 @@ pub fn prepare_linux_drag_uri_list(
             grace_period_secs: 30,
         };
         let uri_list = rsrar_vfs::build_uri_list(&mount_point, &entries);
-        match rsrar_vfs::fuse_mount::linux_mount::mount_ephemeral_drag_fs(&cfg, entries, reader) {
+        match rsrar_vfs::fuse_mount::linux_mount::mount_ephemeral_drag_fs(
+            &cfg,
+            entries.clone(),
+            reader,
+        ) {
             Ok(session) => {
                 // Inside Flatpak, verify session D-Bus availability for the FileTransfer portal.
                 if Path::new("/.flatpak-info").exists() {

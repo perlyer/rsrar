@@ -102,12 +102,14 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
     };
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct IUnknownVtbl {
         _qi: *const c_void,
         _add_ref: *const c_void,
         release: unsafe extern "system" fn(*mut c_void) -> u32,
     }
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct IFileOperationVtbl {
         base: IUnknownVtbl,
         _advise: *const c_void,
