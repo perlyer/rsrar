@@ -1,0 +1,486 @@
+//! Ephemeral read-only FUSE virtual drag-out table, grace tracker, and Linux `fuser 0.23.0`
+//! mount support (ADR 0004).
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+
+/// Virtual entry exposed in an ephemeral Drag-Out FUSE mount.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualDragEntry {
+    pub inode: u64,
+    pub name: String,
+    pub entry_index: u32,
+    pub size: u64,
+    pub mtime_unix: i64,
+    pub mode: u16,
+}
+
+/// Configuration for a lazy FUSE Drag-Out mount session on Linux.
+#[derive(Debug, Clone)]
+pub struct FuseMountConfig {
+    pub mount_point: PathBuf,
+    /// Grace delay after the last file handle closes (protects against Hyprland/Wayland
+    /// spurious `wl_data_device.leave` / `cancelled` events).
+    pub grace_period_secs: u64,
+}
+
+impl Default for FuseMountConfig {
+    fn default() -> Self {
+        Self {
+            mount_point: PathBuf::new(),
+            grace_period_secs: 30,
+        }
+    }
+}
+
+/// Tracks active open handles and a post-close grace period before unmounting FUSE.
+#[derive(Debug)]
+pub struct FuseGraceTracker {
+    open_handles: AtomicUsize,
+    ever_opened: AtomicBool,
+    last_close: Mutex<Option<Instant>>,
+    grace_period: Duration,
+}
+
+impl FuseGraceTracker {
+    /// Creates a new tracker with the given grace duration after the last close.
+    pub fn new(grace_period: Duration) -> Self {
+        Self {
+            open_handles: AtomicUsize::new(0),
+            ever_opened: AtomicBool::new(false),
+            last_close: Mutex::new(None),
+            grace_period,
+        }
+    }
+
+    /// Marks an open file handle as active.
+    pub fn on_open(&self) {
+        self.ever_opened.store(true, Ordering::Release);
+        self.open_handles.fetch_add(1, Ordering::AcqRel);
+        *self.last_close.lock() = None;
+    }
+
+    /// Marks a file handle as released at `now`.
+    pub fn on_release_at(&self, now: Instant) {
+        let prev = self.open_handles.load(Ordering::Acquire);
+        if prev == 0 {
+            return;
+        }
+        if self.open_handles.fetch_sub(1, Ordering::AcqRel) == 1 {
+            *self.last_close.lock() = Some(now);
+        }
+    }
+
+    /// Marks a file handle as released at the current instant.
+    pub fn on_release(&self) {
+        self.on_release_at(Instant::now());
+    }
+
+    /// Returns the number of currently open file handles.
+    pub fn open_count(&self) -> usize {
+        self.open_handles.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` if no handles are open and the grace period has elapsed.
+    pub fn should_unmount(&self, now: Instant) -> bool {
+        if self.open_handles.load(Ordering::Acquire) > 0 {
+            return false;
+        }
+        if !self.ever_opened.load(Ordering::Acquire) {
+            return false;
+        }
+        self.last_close
+            .lock()
+            .is_some_and(|closed| now.duration_since(closed) >= self.grace_period)
+    }
+}
+
+/// Returns `true` if `/dev/fuse` is accessible on this Linux host.
+pub fn is_fuse_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        Path::new("/dev/fuse").exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Builds an RFC 2483 `\r\n`-terminated `text/uri-list` payload for dragged entries.
+pub fn build_uri_list(mount_point: &Path, entries: &[VirtualDragEntry]) -> String {
+    let base = mount_point.to_string_lossy();
+    let base_trimmed = base.trim_end_matches('/');
+    let mut out = String::new();
+    for entry in entries {
+        let safe_name = entry.name.rsplit(['/', '\\']).next().unwrap_or(&entry.name);
+        let full = format!("{base_trimmed}/{safe_name}");
+        out.push_str("file://");
+        percent_encode_uri_path(&full, &mut out);
+        out.push_str("\r\n");
+    }
+    out
+}
+
+fn percent_encode_uri_path(input: &str, out: &mut String) {
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub mod linux_mount {
+    use std::collections::HashMap;
+    use std::ffi::OsStr;
+    use std::num::NonZeroUsize;
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use bytes::Bytes;
+    use fuser::{
+        BackgroundSession, Config, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags,
+        INodeNo, LockOwner, OpenFlags, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty,
+        ReplyEntry, ReplyOpen, Request,
+    };
+    use lru::LruCache;
+    use parking_lot::Mutex;
+    use rsrar_core::CoreError;
+
+    use super::{FuseGraceTracker, FuseMountConfig, VirtualDragEntry};
+
+    const TTL: Duration = Duration::from_secs(1);
+
+    /// Lazy reader closure decoding an archive entry into memory on first `read()`.
+    pub type LazyEntryReader = Arc<dyn Fn(u32) -> Result<Bytes, CoreError> + Send + Sync>;
+
+    /// Ephemeral read-only FUSE filesystem serving dragged archive entries on demand.
+    pub struct EphemeralArchiveFuse {
+        by_inode: HashMap<u64, VirtualDragEntry>,
+        by_name: HashMap<String, u64>,
+        ordered: Vec<VirtualDragEntry>,
+        reader: LazyEntryReader,
+        cache: Mutex<LruCache<u64, Bytes>>,
+        tracker: Arc<FuseGraceTracker>,
+        uid: u32,
+        gid: u32,
+    }
+
+    impl std::fmt::Debug for EphemeralArchiveFuse {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("EphemeralArchiveFuse")
+                .field("entry_count", &self.ordered.len())
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl EphemeralArchiveFuse {
+        fn root_attr(&self) -> FileAttr {
+            let now = SystemTime::now();
+            FileAttr {
+                ino: INodeNo::ROOT,
+                size: 0,
+                blocks: 0,
+                atime: now,
+                mtime: now,
+                ctime: now,
+                crtime: now,
+                kind: FileType::Directory,
+                perm: 0o555,
+                nlink: 2,
+                uid: self.uid,
+                gid: self.gid,
+                rdev: 0,
+                blksize: 4096,
+                flags: 0,
+            }
+        }
+
+        fn entry_attr(&self, entry: &VirtualDragEntry) -> FileAttr {
+            let mtime = if entry.mtime_unix >= 0 {
+                UNIX_EPOCH + Duration::from_secs(entry.mtime_unix.unsigned_abs())
+            } else {
+                UNIX_EPOCH
+            };
+            FileAttr {
+                ino: INodeNo::from(entry.inode),
+                size: entry.size,
+                blocks: entry.size.div_ceil(512),
+                atime: mtime,
+                mtime,
+                ctime: mtime,
+                crtime: mtime,
+                kind: FileType::RegularFile,
+                perm: entry.mode & 0o555,
+                nlink: 1,
+                uid: self.uid,
+                gid: self.gid,
+                rdev: 0,
+                blksize: 4096,
+                flags: 0,
+            }
+        }
+    }
+
+    impl Filesystem for EphemeralArchiveFuse {
+        fn lookup(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
+            if parent != INodeNo::ROOT {
+                reply.error(Errno::ENOENT);
+                return;
+            }
+            let Some(name_str) = name.to_str() else {
+                reply.error(Errno::ENOENT);
+                return;
+            };
+            if let Some(&ino) = self.by_name.get(name_str)
+                && let Some(entry) = self.by_inode.get(&ino)
+            {
+                reply.entry(&TTL, &self.entry_attr(entry), 0.into());
+                return;
+            }
+            reply.error(Errno::ENOENT);
+        }
+
+        fn getattr(&self, _req: &Request, ino: INodeNo, _fh: Option<FileHandle>, reply: ReplyAttr) {
+            if ino == INodeNo::ROOT {
+                reply.attr(&TTL, &self.root_attr());
+                return;
+            }
+            if let Some(entry) = self.by_inode.get(&u64::from(ino)) {
+                reply.attr(&TTL, &self.entry_attr(entry));
+                return;
+            }
+            reply.error(Errno::ENOENT);
+        }
+
+        fn readdir(
+            &self,
+            _req: &Request,
+            ino: INodeNo,
+            _fh: FileHandle,
+            offset: u64,
+            mut reply: ReplyDirectory,
+        ) {
+            if ino != INodeNo::ROOT {
+                reply.error(Errno::ENOENT);
+                return;
+            }
+            let mut idx = 0u64;
+            let static_items = [
+                (INodeNo::ROOT, FileType::Directory, "."),
+                (INodeNo::ROOT, FileType::Directory, ".."),
+            ];
+            for (node_ino, kind, name) in static_items {
+                if idx >= offset && reply.add(node_ino, idx + 1, kind, name) {
+                    reply.ok();
+                    return;
+                }
+                idx += 1;
+            }
+            for entry in &self.ordered {
+                if idx >= offset
+                    && reply.add(
+                        INodeNo::from(entry.inode),
+                        idx + 1,
+                        FileType::RegularFile,
+                        &entry.name,
+                    )
+                {
+                    break;
+                }
+                idx += 1;
+            }
+            reply.ok();
+        }
+
+        fn open(
+            &self,
+            _req: &Request,
+            ino: INodeNo,
+            _flags: OpenFlags,
+            _kill_suid_gid: bool,
+            reply: ReplyOpen,
+        ) {
+            if self.by_inode.contains_key(&u64::from(ino)) {
+                self.tracker.on_open();
+                reply.opened(FileHandle::from(1), FopenFlags::empty());
+            } else {
+                reply.error(Errno::ENOENT);
+            }
+        }
+
+        fn read(
+            &self,
+            _req: &Request,
+            ino: INodeNo,
+            _fh: FileHandle,
+            offset: u64,
+            size: u32,
+            _flags: OpenFlags,
+            _lock_owner: Option<LockOwner>,
+            reply: ReplyData,
+        ) {
+            let ino_num = u64::from(ino);
+            let Some(entry) = self.by_inode.get(&ino_num) else {
+                reply.error(Errno::ENOENT);
+                return;
+            };
+            let cached = self.cache.lock().get(&ino_num).cloned();
+            let data = if let Some(hit) = cached {
+                hit
+            } else {
+                match (self.reader)(entry.entry_index) {
+                    Ok(bytes) => {
+                        self.cache.lock().put(ino_num, bytes.clone());
+                        bytes
+                    }
+                    Err(_) => {
+                        reply.error(Errno::EIO);
+                        return;
+                    }
+                }
+            };
+            let Ok(start) = usize::try_from(offset) else {
+                reply.data(&[]);
+                return;
+            };
+            if start >= data.len() {
+                reply.data(&[]);
+                return;
+            }
+            let end = start.saturating_add(size as usize).min(data.len());
+            reply.data(data.get(start..end).unwrap_or(&[]));
+        }
+
+        fn release(
+            &self,
+            _req: &Request,
+            _ino: INodeNo,
+            _fh: FileHandle,
+            _flags: OpenFlags,
+            _lock_owner: Option<LockOwner>,
+            _flush: bool,
+            reply: ReplyEmpty,
+        ) {
+            self.tracker.on_release();
+            reply.ok();
+        }
+    }
+
+    /// Live handle keeping an ephemeral FUSE drag mount alive until dropped.
+    pub struct FuseDragSession {
+        pub mount_point: std::path::PathBuf,
+        pub tracker: Arc<FuseGraceTracker>,
+        _session: BackgroundSession,
+    }
+
+    impl std::fmt::Debug for FuseDragSession {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("FuseDragSession")
+                .field("mount_point", &self.mount_point)
+                .finish_non_exhaustive()
+        }
+    }
+
+    /// Mounts an ephemeral read-only FUSE filesystem for lazy Wayland/X11 Drag-Out.
+    pub fn mount_ephemeral_drag_fs(
+        config: &FuseMountConfig,
+        entries: Vec<VirtualDragEntry>,
+        reader: LazyEntryReader,
+    ) -> Result<FuseDragSession, CoreError> {
+        std::fs::create_dir_all(&config.mount_point)?;
+        let mut by_inode = HashMap::with_capacity(entries.len());
+        let mut by_name = HashMap::with_capacity(entries.len());
+        for (i, mut e) in entries.iter().cloned().enumerate() {
+            if e.inode < 2 {
+                e.inode = (i as u64) + 2;
+            }
+            by_name.insert(e.name.clone(), e.inode);
+            by_inode.insert(e.inode, e);
+        }
+        let tracker = Arc::new(FuseGraceTracker::new(Duration::from_secs(
+            config.grace_period_secs,
+        )));
+        #[allow(unsafe_code)]
+        // SAFETY: `getuid` and `getgid` are trivial POSIX getters with no preconditions.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let cap = NonZeroUsize::new(16).unwrap_or(NonZeroUsize::MIN);
+        let fs = EphemeralArchiveFuse {
+            by_inode,
+            by_name,
+            ordered: entries,
+            reader,
+            cache: Mutex::new(LruCache::new(cap)),
+            tracker: Arc::clone(&tracker),
+            uid,
+            gid,
+        };
+        let session = fuser::spawn_mount(fs, &config.mount_point, &Config::default())
+            .map_err(|e| CoreError::Io(std::io::Error::other(format!("fuser spawn_mount: {e}"))))?;
+        Ok(FuseDragSession {
+            mount_point: config.mount_point.clone(),
+            tracker,
+            _session: session,
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_list_percent_encodes_spaces_and_uses_crlf() {
+        let entries = vec![
+            VirtualDragEntry {
+                inode: 2,
+                name: "My Report (Final).pdf".to_owned(),
+                entry_index: 0,
+                size: 123,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+            VirtualDragEntry {
+                inode: 3,
+                name: "notes.txt".to_owned(),
+                entry_index: 1,
+                size: 5,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+        ];
+        let list = build_uri_list(Path::new("/run/user/1000/rsrar-dnd/abc"), &entries);
+        assert_eq!(
+            list,
+            "file:///run/user/1000/rsrar-dnd/abc/My%20Report%20%28Final%29.pdf\r\n\
+             file:///run/user/1000/rsrar-dnd/abc/notes.txt\r\n"
+        );
+    }
+
+    #[test]
+    fn grace_tracker_waits_full_30_seconds_after_last_release() {
+        let tracker = FuseGraceTracker::new(Duration::from_secs(30));
+        let t0 = Instant::now();
+        assert!(!tracker.should_unmount(t0));
+
+        tracker.on_open();
+        tracker.on_open();
+        assert_eq!(tracker.open_count(), 2);
+        tracker.on_release_at(t0);
+        assert_eq!(tracker.open_count(), 1);
+        assert!(!tracker.should_unmount(t0 + Duration::from_secs(60)));
+
+        tracker.on_release_at(t0 + Duration::from_secs(2));
+        assert_eq!(tracker.open_count(), 0);
+        assert!(!tracker.should_unmount(t0 + Duration::from_secs(31)));
+        assert!(tracker.should_unmount(t0 + Duration::from_secs(32)));
+    }
+}

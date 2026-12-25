@@ -1,0 +1,36 @@
+[package]
+name = "rsrar-os-integration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rsrar-core.workspace = true
+rsrar-crypto.workspace = true
+rsrar-scheduler.workspace = true
+rsrar-vfs.workspace = true
+notify.workspace = true
+blake3.workspace = true
+uuid.workspace = true
+parking_lot.workspace = true
+time.workspace = true
+serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+block2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

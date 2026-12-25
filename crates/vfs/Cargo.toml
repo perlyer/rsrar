@@ -1,0 +1,43 @@
+[package]
+name = "rsrar-vfs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rsrar-core.workspace = true
+rsrar-formats.workspace = true
+bytes.workspace = true
+rayon.workspace = true
+parking_lot.workspace = true
+bumpalo.workspace = true
+lru.workspace = true
+regex.workspace = true
+globset.workspace = true
+fuzzy-matcher.workspace = true
+encoding_rs.workspace = true
+chardetng.workspace = true
+simdutf8.workspace = true
+yore.workspace = true
+grep-searcher.workspace = true
+grep-regex.workspace = true
+grep-matcher.workspace = true
+reqwest.workspace = true
+memmap2.workspace = true
+serde.workspace = true
+blake3.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+time.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+criterion.workspace = true
+zip.workspace = true

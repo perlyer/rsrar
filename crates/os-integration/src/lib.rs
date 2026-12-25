@@ -1,0 +1,40 @@
+//! Native OS integrations for `rsrar`: Trash (no archived `trash` crate), Drag-Out staging &
+//! lazy OS loops, Live Edit file watcher, startup env hygiene, thread I/O priority + power
+//! countdown, and desktop context-menu generators.
+
+#![deny(unsafe_code)]
+
+pub mod desktop_actions;
+pub mod drag_out;
+pub mod env_hygiene;
+pub mod live_edit;
+pub mod power;
+pub mod trash;
+
+pub use desktop_actions::{
+    DesktopActionFile, desktop_entry, install_desktop_actions, kde_dolphin_service_menu,
+    nautilus_python_extension, nemo_action, plan_linux_desktop_actions, rsrar_mime_xml,
+    thunar_uca_snippet,
+};
+#[cfg(target_os = "linux")]
+pub use drag_out::prepare_linux_drag_uri_list;
+#[cfg(target_os = "macos")]
+pub use drag_out::start_macos_drag_session;
+#[cfg(target_os = "windows")]
+pub use drag_out::start_windows_drag_session;
+pub use drag_out::{
+    DragOutMode, DragPromiseItem, DragSessionOutcome, LAZY_DRAG_THRESHOLD_BYTES,
+    build_cf_hdrop_payload, build_file_group_descriptor_w, create_drag_session_dir,
+    drag_staging_root, select_drag_mode, sweep_stale_drag_sessions,
+};
+pub use env_hygiene::{
+    app_config_dir, consume_secret_env, expand_user_path, is_distro_packaged,
+    resolve_secret_from_source, user_home_dir,
+};
+pub use live_edit::{
+    LiveEditChangeEvent, LiveEditWatchHandle, open_path_in_default_app, start_live_edit_watch,
+};
+#[cfg(target_os = "macos")]
+pub use power::current_thread_io_policy_macos;
+pub use power::{PostQueuePowerAction, PowerCountdownHandle, apply_current_thread_io_priority};
+pub use trash::{encode_double_nul_utf16, format_freedesktop_trashinfo, move_to_trash};
