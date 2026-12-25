@@ -8,7 +8,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rsrar_cli::{DEFAULT_GITHUB_URL, check_for_updates};
 use rsrar_core::IoPriority;
-use rsrar_os_integration::{app_config_dir, is_distro_packaged, open_path_in_default_app};
+use rsrar_os_integration::{
+    app_config_dir, install_os_context_menus, is_distro_packaged, open_path_in_default_app,
+    register_default_file_associations, user_home_dir,
+};
 use serde::{Deserialize, Serialize};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -525,6 +528,28 @@ pub fn app_open_url(url: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+/// Registers `rsrar` as the default OS handler for `.rar`, `.7z`, `.zip`, `.tar.zst`, `.rsrar`, etc.
+#[tauri::command]
+pub fn os_register_file_associations() -> Result<usize, String> {
+    let exe = std::env::current_exe()
+        .map_or_else(|_| "rsrar-gui".to_owned(), |p| p.display().to_string());
+    let home = user_home_dir();
+    register_default_file_associations("dev.rsrar.desktop", &exe, home.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// Installs OS context-menu actions (macOS Finder Quick Actions, Windows Explorer verbs, Linux menus).
+#[tauri::command]
+pub fn os_install_context_menu() -> Result<usize, String> {
+    let home =
+        user_home_dir().ok_or_else(|| "HOME / USERPROFILE directory unavailable".to_owned())?;
+    let exe = std::env::current_exe()
+        .map_or_else(|_| "rsrar-gui".to_owned(), |p| p.display().to_string());
+    install_os_context_menus(&home, &exe)
+        .map(|list| list.len())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "dev.rsrar.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --dir ../frontend dev",
+    "beforeDevCommand": "pnpm --dir frontend dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm --dir ../frontend build",
+    "beforeBuildCommand": "pnpm --dir frontend build",
     "frontendDist": "../frontend/dist",
     "removeUnusedCommands": true
   },
@@ -48,6 +48,57 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["rsrar"],
+        "name": "rsrar Encrypted Archive Vault",
+        "description": "rsrar Encrypted AEAD Archive Vault",
+        "role": "Editor",
+        "mimeType": "application/x-rsrar-vault"
+      },
+      {
+        "ext": ["rar"],
+        "name": "RAR Archive",
+        "description": "RAR Compressed Archive",
+        "role": "Viewer",
+        "mimeType": "application/vnd.rar"
+      },
+      {
+        "ext": ["7z"],
+        "name": "7-Zip Archive",
+        "description": "7-Zip Compressed Archive",
+        "role": "Editor",
+        "mimeType": "application/x-7z-compressed"
+      },
+      {
+        "ext": ["zip"],
+        "name": "ZIP Archive",
+        "description": "ZIP Compressed Archive",
+        "role": "Editor",
+        "mimeType": "application/zip"
+      },
+      {
+        "ext": ["tar", "tzst", "tgz", "txz", "tbz2"],
+        "name": "TAR Archive",
+        "description": "TAR Compressed Archive",
+        "role": "Editor",
+        "mimeType": "application/x-tar"
+      },
+      {
+        "ext": ["zst", "gz", "xz", "bz2", "lz4", "br"],
+        "name": "Compressed Stream",
+        "description": "Compressed Data Stream",
+        "role": "Editor",
+        "mimeType": "application/zstd"
+      },
+      {
+        "ext": ["iso", "udf", "dmg", "wim", "cab"],
+        "name": "Disk or Cabinet Image",
+        "description": "Archive Disk or Cabinet Image",
+        "role": "Viewer",
+        "mimeType": "application/x-iso9660-image"
+      }
     ]
   }
 }

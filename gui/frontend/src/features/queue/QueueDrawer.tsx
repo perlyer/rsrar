@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { formatBytes } from "../../ipc/formatters";
-import { type TaskSnapshot, taskControl } from "../../ipc/client";
+import { type TaskSnapshot, isTauri, openQuickProgressWindow, taskControl } from "../../ipc/client";
 import { PauseIcon, PlayIcon, XIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
 import { SparklineCanvas } from "./SparklineCanvas";
@@ -65,6 +65,11 @@ export function QueueDrawer(props: QueueDrawerProps) {
       <div class="queue-drawer-head">
         <span class="queue-drawer-title">Очередь операций ({props.tasks.length})</span>
         <div style={{ display: "inline-flex", "align-items": "center", gap: "6px" }}>
+          <Show when={activeCount() > 0 && isTauri()}>
+            <Button size="sm" variant="ghost" onClick={() => void openQuickProgressWindow()}>
+              Мини-окно
+            </Button>
+          </Show>
           <Show when={hasFinished()}>
             <Button size="sm" variant="ghost" onClick={handleClearFinished}>
               Очистить готовые

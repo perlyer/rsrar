@@ -32,6 +32,28 @@ pub fn queue_snapshot(state: tauri::State<'_, AppState>) -> Vec<TaskSnapshot> {
     state.queue.snapshots()
 }
 
+/// Creates or focuses the compact floating `quick-progress` mini window (`quick-progress.html`).
+#[tauri::command]
+pub fn open_quick_progress_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("quick-progress") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "quick-progress",
+        tauri::WebviewUrl::App("quick-progress.html".into()),
+    )
+    .title("rsrar — прогресс")
+    .inner_size(360.0, 218.0)
+    .resizable(false)
+    .always_on_top(true)
+    .build()
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 /// Pushes zero-JSON `"RSRQ"` binary queue telemetry over `tauri::ipc::Channel` (adaptive 60/8 Hz),
 /// updating native Dock/Taskbar progress bars and tray tooltip.
 #[tauri::command]

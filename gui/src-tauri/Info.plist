@@ -38,7 +38,14 @@
         <string>lz4</string>
         <string>br</string>
         <string>iso</string>
+        <string>udf</string>
+        <string>dmg</string>
+        <string>wim</string>
         <string>cab</string>
+        <string>tgz</string>
+        <string>tzst</string>
+        <string>txz</string>
+        <string>tbz2</string>
       </array>
     </dict>
   </array>

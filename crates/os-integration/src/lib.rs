@@ -12,9 +12,10 @@ pub mod power;
 pub mod trash;
 
 pub use desktop_actions::{
-    DesktopActionFile, desktop_entry, install_desktop_actions, kde_dolphin_service_menu,
-    nautilus_python_extension, nemo_action, plan_linux_desktop_actions, rsrar_mime_xml,
-    thunar_uca_snippet,
+    ASSOCIATED_EXTENSIONS, DesktopActionFile, desktop_entry, install_desktop_actions,
+    install_os_context_menus, kde_dolphin_service_menu, nautilus_python_extension, nemo_action,
+    plan_linux_desktop_actions, plan_macos_quick_actions, register_default_file_associations,
+    rsrar_mime_xml, thunar_uca_snippet,
 };
 #[cfg(target_os = "linux")]
 pub use drag_out::prepare_linux_drag_uri_list;

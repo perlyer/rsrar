@@ -111,7 +111,7 @@ pub struct CompletionsArgs {
 
 #[derive(Debug, Args)]
 pub struct ConfigArgs {
-    /// Action (`show`, `path`, `check`, `check-update`, `install-desktop-actions`)
+    /// Action (`show`, `path`, `check`, `check-update`, `install-desktop-actions`, `register-associations`)
     #[arg(default_value = "show")]
     pub action: String,
 }

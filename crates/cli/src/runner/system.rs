@@ -7,7 +7,8 @@ use clap::CommandFactory;
 use clap_complete::Shell;
 use rsrar_core::{CancelToken, CoreError, ExitCode};
 use rsrar_os_integration::{
-    app_config_dir, install_desktop_actions, is_distro_packaged, user_home_dir,
+    app_config_dir, install_os_context_menus, is_distro_packaged,
+    register_default_file_associations, user_home_dir,
 };
 
 use super::extract::cmd_extract;
@@ -160,10 +161,20 @@ pub(super) fn cmd_config(cli: &Cli, args: &ConfigArgs) -> Result<ExitCode, CoreE
         "install-desktop-actions" => {
             let home = user_home_dir()
                 .ok_or_else(|| CoreError::Io(io::Error::other("HOME / USERPROFILE unset")))?;
-            let files = install_desktop_actions(&home, "rsrar-gui")?;
+            let files = install_os_context_menus(&home, "rsrar-gui")?;
             for f in files {
                 println!("installed {}", f.display());
             }
+            Ok(ExitCode::Ok)
+        }
+        "register-associations" => {
+            let home = user_home_dir();
+            let count = register_default_file_associations(
+                "dev.rsrar.desktop",
+                "rsrar-gui",
+                home.as_deref(),
+            )?;
+            println!("registered default handler for {count} archive types");
             Ok(ExitCode::Ok)
         }
         other => Err(CoreError::InvalidArgument(format!(

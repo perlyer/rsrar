@@ -148,6 +148,10 @@ export async function taskControl(taskId: string, action: string): Promise<void>
   return invoke<void>("task_control", { taskId, action });
 }
 
+export async function openQuickProgressWindow(): Promise<void> {
+  return invoke<void>("open_quick_progress_window");
+}
+
 export async function subscribeQueueChannel(
   onUpdate: (tasks: TaskSnapshot[]) => void,
 ): Promise<void> {
@@ -287,4 +291,12 @@ export async function appInstallUpdate(): Promise<string> {
 
 export async function appOpenUrl(url: string): Promise<void> {
   return invoke<void>("app_open_url", { url });
+}
+
+export async function osRegisterFileAssociations(): Promise<number> {
+  return invoke<number>("os_register_file_associations");
+}
+
+export async function osInstallContextMenu(): Promise<number> {
+  return invoke<number>("os_install_context_menu");
 }

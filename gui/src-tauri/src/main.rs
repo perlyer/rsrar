@@ -10,6 +10,7 @@ mod state;
 mod syntax;
 mod system_icons;
 
+use rsrar_core::SafeEntrySink;
 use rsrar_os_integration::is_distro_packaged;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -22,8 +23,12 @@ fn main() {
     let _ = rsrar_os_integration::sweep_stale_drag_sessions(std::time::Duration::from_secs(3600));
 
     let args: Vec<String> = std::env::args().collect();
-    let is_quick_mode = args.iter().any(|a| a == "--quick-extract");
-    if is_quick_mode && try_fast_headless_extract(&args) {
+    let quick_extract_target = args
+        .iter()
+        .position(|a| a == "--quick-extract")
+        .and_then(|pos| args.get(pos + 1))
+        .map(std::path::PathBuf::from);
+    if quick_extract_target.is_some() && try_fast_headless_extract(&args) {
         return;
     }
 
@@ -85,7 +90,7 @@ fn main() {
                 responder.respond(preview_protocol::handle_preview_request(&state, &request));
             });
         })
-        .setup(|app| {
+        .setup(move |app| {
             system_icons::prewarm_common_icons(&app.state::<AppState>());
             if let Some(win) = app.get_webview_window("explorer") {
                 #[cfg(target_os = "macos")]
@@ -144,6 +149,14 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             let _ = tray.build(app)?;
+
+            if let Some(qf) = quick_extract_target.clone() {
+                if let Some(win) = app.get_webview_window("explorer") {
+                    let _ = win.hide();
+                }
+                let _ = commands::queue::open_quick_progress_window(app.handle().clone());
+                spawn_quick_extract_job(app.handle().clone(), qf);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -161,6 +174,7 @@ fn main() {
             commands::tasks::task_enqueue_batch_convert,
             commands::queue::task_control,
             commands::queue::queue_snapshot,
+            commands::queue::open_quick_progress_window,
             commands::queue::subscribe_queue_channel,
             commands::tools::cli_serialize_command,
             commands::tools::check_extract_conflicts,
@@ -187,6 +201,8 @@ fn main() {
             commands::settings::app_check_update,
             commands::settings::app_install_update,
             commands::settings::app_open_url,
+            commands::settings::os_register_file_associations,
+            commands::settings::os_install_context_menu,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {
@@ -262,4 +278,59 @@ fn try_fast_headless_extract(args: &[String]) -> bool {
             &rsrar_core::CancelToken::new(),
         )
         .is_ok()
+}
+
+/// Runs a larger (`> 4 MiB`) `--quick-extract` job with the floating `quick-progress` mini window.
+fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf) {
+    let queue = std::sync::Arc::clone(&app.state::<AppState>().queue);
+    let total = path.metadata().map_or(0, |m| m.len());
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("архива");
+    let handle = queue.register(
+        format!("Распаковка {name}"),
+        total,
+        rsrar_core::IoPriority::Normal,
+    );
+    std::thread::spawn(move || {
+        let res: Result<(), rsrar_core::CoreError> = (|| {
+            let backend = rsrar_core::LocalFileBackend::open(&path)?;
+            let reader =
+                rsrar_formats::open_archive(std::sync::Arc::new(backend), Some(&path), None, None)?;
+            let base_dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+            let mut paths = Vec::new();
+            reader.scan_entries(
+                &mut |e| {
+                    paths.push(String::from_utf8_lossy(&e.raw_path).into_owned());
+                    Ok(())
+                },
+                &handle.cancel,
+            )?;
+            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+            let plan = rsrar_scheduler::plan_smart_extract(
+                base_dir,
+                &path,
+                &refs,
+                rsrar_core::SmartExtractMode::Auto,
+            );
+            let sink = rsrar_security::CapStdExtractionSink::new(
+                &plan.destination,
+                rsrar_security::ExtractionOptions::default(),
+            )?;
+            if let Err(e) = reader.extract_entries(&[], &sink, &*handle.telemetry, &handle.cancel) {
+                sink.rollback();
+                return Err(e);
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                queue.mark_completed(&handle.id);
+                std::thread::sleep(std::time::Duration::from_millis(650));
+                app.exit(0);
+            }
+            Err(e) => queue.mark_failed(&handle.id, e.to_string()),
+        }
+    });
 }

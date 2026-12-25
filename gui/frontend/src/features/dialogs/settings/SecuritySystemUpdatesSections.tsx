@@ -7,6 +7,8 @@ import {
   appInstallUpdate,
   appOpenUrl,
   isTauri,
+  osInstallContextMenu,
+  osRegisterFileAssociations,
   settingsClearCache,
   settingsGetDiagnostics,
 } from "../../../ipc/client";
@@ -102,6 +104,26 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
     setCacheMsg("Список недавних архивов очищен");
   };
 
+  const handleRegisterAssoc = async () => {
+    if (!isTauri()) return;
+    try {
+      const n = await osRegisterFileAssociations();
+      setCacheMsg(`rsrar назначен обработчиком по умолчанию (${n} форматов архивов)`);
+    } catch (e) {
+      setCacheMsg(`Не удалось обновить ассоциации: ${String(e)}`);
+    }
+  };
+
+  const handleInstallMenus = async () => {
+    if (!isTauri()) return;
+    try {
+      const n = await osInstallContextMenu();
+      setCacheMsg(`Действия rsrar добавлены в контекстное меню ОС (${n} элементов)`);
+    } catch (e) {
+      setCacheMsg(`Не удалось добавить меню: ${String(e)}`);
+    }
+  };
+
   return (
     <>
       <div class="settings-pane-header">
@@ -167,6 +189,21 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
               </div>
             )}
           </Show>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="insp-section-title">Ассоциации файлов и контекстное меню</div>
+        <p style={{ "font-size": "11.5px", color: "var(--text-muted)", "line-height": "1.45" }}>
+          Назначьте rsrar приложением по умолчанию для .rar, .7z, .zip, .tar.zst, .rsrar, .iso и добавьте быструю распаковку в контекстное меню проводника / Finder.
+        </p>
+        <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+          <Button variant="primary" onClick={() => void handleRegisterAssoc()}>
+            Открывать все архивы в rsrar
+          </Button>
+          <Button onClick={() => void handleInstallMenus()}>
+            Добавить в контекстное меню
+          </Button>
         </div>
       </section>
 
