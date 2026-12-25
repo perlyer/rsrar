@@ -1,0 +1,44 @@
+[package]
+name = "rsrar-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rsrar"
+path = "src/main.rs"
+
+[[bin]]
+name = "rr"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rsrar-core.workspace = true
+rsrar-security.workspace = true
+rsrar-crypto.workspace = true
+rsrar-formats.workspace = true
+rsrar-vfs.workspace = true
+rsrar-scheduler.workspace = true
+rsrar-os-integration.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+clap_complete_nushell.workspace = true
+clap_mangen.workspace = true
+indicatif.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+blake3.workspace = true
+globset.workspace = true
+ignore.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
