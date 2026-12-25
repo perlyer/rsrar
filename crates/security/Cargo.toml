@@ -14,13 +14,13 @@ cap-std.workspace = true
 unicode-normalization.workspace = true
 crc32fast.workspace = true
 blake3.workspace = true
-xattr.workspace = true
 uuid.workspace = true
 parking_lot.workspace = true
 bytes.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+xattr.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

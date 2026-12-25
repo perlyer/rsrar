@@ -82,7 +82,7 @@ jobs:
             ASSET="rsrar-cli-${{ matrix.target }}.tar.gz"
             tar -C staging -czf "${ASSET}" .
           fi
-          shasum -a 256 "${ASSET}" > "SHA256SUMS-${{ matrix.target }}.txt"
+          cargo run --locked -p xtask -- checksums "${ASSET}" "${{ matrix.target }}"
           echo "ASSET=${ASSET}" >> "$GITHUB_ENV"
       - uses: actions/attest-build-provenance@v2
         with:
@@ -94,6 +94,7 @@ jobs:
           gh release upload "${{ needs.create-release.outputs.tag_name }}" \
             "${{ env.ASSET }}" \
             "SHA256SUMS-${{ matrix.target }}.txt" \
+            "BLAKE3SUMS-${{ matrix.target }}.txt" \
             --clobber
 
   gui-updater:
@@ -134,7 +135,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          projectPath: gui/src-tauri
+          projectPath: gui
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
           updaterJsonPreferNsis: false

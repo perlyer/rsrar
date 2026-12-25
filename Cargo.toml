@@ -93,7 +93,7 @@ grep-searcher = "0.1.18"
 grep-regex = "0.1.14"
 grep-matcher = "0.1.8"
 notify = "9.0.1"
-keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service"] }
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "linux-native-async-persistent", "async-io", "crypto-rust"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time", "sync"] }
 

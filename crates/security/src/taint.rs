@@ -152,5 +152,6 @@ pub fn stamp_taint_on_file(
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn is_unsupported_xattr(err: &std::io::Error) -> bool {
-    matches!(err.raw_os_error(), Some(libc::ENOTSUP | libc::EOPNOTSUPP))
+    err.raw_os_error()
+        .is_some_and(|code| code == libc::ENOTSUP || code == libc::EOPNOTSUPP)
 }

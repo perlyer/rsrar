@@ -16,12 +16,16 @@ allow = [
     "Unicode-DFS-2016",
     "CC0-1.0",
     "BSL-1.0",
+    "MPL-2.0",
+    "bzip2-1.0.6",
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 deny = [
     { name = "sevenz-rust", reason = "RUSTSEC-2026-0245/0246 path traversal and unmaintained; use sevenz-rust2" },
     { name = "unrar_sys", reason = "Proprietary C++ UnRAR static linking is forbidden in rsrar" },

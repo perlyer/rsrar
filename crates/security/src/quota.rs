@@ -246,7 +246,11 @@ pub fn available_disk_space(dir: &Path) -> Option<u64> {
             } else {
                 stat.f_bsize
             };
-            Some(u64::from(stat.f_bavail).saturating_mul(frsize))
+            #[allow(clippy::useless_conversion)]
+            let avail_blocks = u64::from(stat.f_bavail);
+            #[allow(clippy::useless_conversion)]
+            let block_bytes = u64::from(frsize);
+            Some(avail_blocks.saturating_mul(block_bytes))
         } else {
             None
         }

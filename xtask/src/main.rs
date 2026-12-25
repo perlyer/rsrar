@@ -16,10 +16,53 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("checksums") => {
+            let (Some(file), Some(target)) = (args.get(1), args.get(2)) else {
+                eprintln!("Usage: cargo run -p xtask -- checksums <ASSET_FILE> <TARGET>");
+                std::process::exit(2);
+            };
+            if let Err(e) = write_release_checksums(Path::new(file), target) {
+                eprintln!("checksums failed: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => {
-            println!("Usage: cargo run -p xtask -- prepare-corpora [OUT_DIR]");
+            println!(
+                "Usage: cargo run -p xtask -- <prepare-corpora [OUT_DIR] | checksums <FILE> <TARGET>>"
+            );
         }
     }
+}
+
+fn write_release_checksums(asset: &Path, target: &str) -> std::io::Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let bytes = std::fs::read(asset)?;
+    let name = asset
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("artifact");
+    let mut sha = Sha256::new();
+    sha.update(&bytes);
+    let sha_hex: String = sha
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut acc, b| {
+            use std::fmt::Write;
+            let _ = write!(acc, "{b:02x}");
+            acc
+        });
+    let b3_hex = blake3::hash(&bytes).to_hex();
+
+    std::fs::write(
+        format!("SHA256SUMS-{target}.txt"),
+        format!("{sha_hex}  {name}\n"),
+    )?;
+    std::fs::write(
+        format!("BLAKE3SUMS-{target}.txt"),
+        format!("{b3_hex}  {name}\n"),
+    )?;
+    Ok(())
 }
 
 fn next_lcg(state: &mut u64) -> u64 {

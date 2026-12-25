@@ -108,27 +108,25 @@ pub fn pick_input_paths_dialog(
 
         let (tx, rx) = mpsc::channel::<Vec<String>>();
         app.run_on_main_thread(move || {
-            let selected = objc2::MainThreadMarker::new()
-                .map(|mtm| {
-                    let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
-                    panel.setCanChooseFiles(true);
-                    panel.setCanChooseDirectories(!archives_only);
-                    panel.setAllowsMultipleSelection(true);
-                    if panel.runModal() == 1 {
-                        let urls = panel.URLs();
-                        let count = urls.count();
-                        let mut out = Vec::with_capacity(count);
-                        for i in 0..count {
-                            if let Some(p) = urls.objectAtIndex(i).path() {
-                                out.push(p.to_string());
-                            }
+            let selected = objc2::MainThreadMarker::new().map_or_default(|mtm| {
+                let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
+                panel.setCanChooseFiles(true);
+                panel.setCanChooseDirectories(!archives_only);
+                panel.setAllowsMultipleSelection(true);
+                if panel.runModal() == 1 {
+                    let urls = panel.URLs();
+                    let count = urls.count();
+                    let mut out = Vec::with_capacity(count);
+                    for i in 0..count {
+                        if let Some(p) = urls.objectAtIndex(i).path() {
+                            out.push(p.to_string());
                         }
-                        out
-                    } else {
-                        Vec::new()
                     }
-                })
-                .unwrap_or_default();
+                    out
+                } else {
+                    Vec::new()
+                }
+            });
             let _ = tx.send(selected);
         })
         .map_err(|e| e.to_string())?;
