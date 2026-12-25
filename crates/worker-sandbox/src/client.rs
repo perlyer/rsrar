@@ -1,0 +1,159 @@
+//! Host-side client for spawning and communicating with the zero-privilege `rsrar-worker`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use rsrar_core::CoreError;
+
+use crate::protocol::{WorkerEntryMeta, WorkerRequest, WorkerResponse, read_frame, write_frame};
+
+/// Active sandboxed worker child process connected over anonymous pipes.
+#[derive(Debug)]
+pub struct WorkerClient {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+}
+
+impl WorkerClient {
+    /// Spawns `rsrar-worker` (searching next to current executable, then `PATH`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Worker`] if the worker binary cannot be launched.
+    pub fn spawn(read_only_archive: Option<&Path>) -> Result<Self, CoreError> {
+        let bin = locate_worker_binary()?;
+        let mut cmd = Command::new(bin);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Some(archive) = read_only_archive {
+            cmd.arg("--archive").arg(archive);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| CoreError::Worker(format!("failed to spawn rsrar-worker: {e}")))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| CoreError::Worker("worker stdin missing".to_owned()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| CoreError::Worker("worker stdout missing".to_owned()))?;
+        Ok(Self {
+            child,
+            stdin,
+            stdout,
+        })
+    }
+
+    /// Sends a request and reads a single response frame.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Worker`] on IPC or worker failure.
+    pub fn call(&mut self, req: &WorkerRequest) -> Result<WorkerResponse, CoreError> {
+        write_frame(&mut self.stdin, req)?;
+        read_frame(&mut self.stdout)?
+            .ok_or_else(|| CoreError::Worker("worker exited unexpectedly".to_owned()))
+    }
+
+    /// Runs the built-in sandbox self-test inside the jailed worker process.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Worker`] if the worker fails to respond.
+    pub fn verify_sandbox_isolation(
+        &mut self,
+        forbidden_write_path: &Path,
+    ) -> Result<(bool, bool), CoreError> {
+        let resp = self.call(&WorkerRequest::TestSandboxViolation {
+            forbidden_write_path: forbidden_write_path.display().to_string(),
+        })?;
+        match resp {
+            WorkerResponse::SandboxTestResult {
+                write_blocked,
+                network_blocked,
+                ..
+            } => Ok((write_blocked, network_blocked)),
+            WorkerResponse::Error { message } => Err(CoreError::Worker(message)),
+            other => Err(CoreError::Worker(format!(
+                "unexpected sandbox test response: {other:?}"
+            ))),
+        }
+    }
+
+    /// Requests read-only RAR entry inspection inside the worker.
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] on worker, auth, or format errors.
+    pub fn inspect_rar_file(
+        &mut self,
+        password: Option<String>,
+    ) -> Result<Vec<WorkerEntryMeta>, CoreError> {
+        write_frame(
+            &mut self.stdin,
+            &WorkerRequest::InspectRarBytes {
+                archive_bytes: Vec::new(),
+                password,
+            },
+        )?;
+        let mut entries = Vec::new();
+        while let Some(frame) = read_frame::<_, WorkerResponse>(&mut self.stdout)? {
+            match frame {
+                WorkerResponse::Entry(meta) => entries.push(meta),
+                WorkerResponse::Completed { .. } => return Ok(entries),
+                WorkerResponse::Error { message } => return Err(CoreError::CorruptData(message)),
+                _ => {}
+            }
+        }
+        Err(CoreError::Worker(
+            "worker closed before Completed".to_owned(),
+        ))
+    }
+
+    /// Gracefully shuts down the worker process.
+    pub fn shutdown(mut self) {
+        let _ = write_frame(&mut self.stdin, &WorkerRequest::Shutdown);
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for WorkerClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn locate_worker_binary() -> Result<PathBuf, CoreError> {
+    let exe_name = if cfg!(windows) {
+        "rsrar-worker.exe"
+    } else {
+        "rsrar-worker"
+    };
+    if let Ok(cur) = std::env::current_exe()
+        && let Some(dir) = cur.parent()
+    {
+        let sibling = dir.join(exe_name);
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+        // Cargo unit tests run from `target/debug/deps/`.
+        if let Some(parent) = dir.parent() {
+            let target_bin = parent.join(exe_name);
+            if target_bin.is_file() {
+                return Ok(target_bin);
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(CoreError::Worker(format!(
+        "{exe_name} binary not found alongside executable or in PATH"
+    )))
+}

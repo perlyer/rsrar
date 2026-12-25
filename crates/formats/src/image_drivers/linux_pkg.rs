@@ -1,0 +1,351 @@
+//! Debian `.deb` (`ar`+`tar`) and RPM (`rpm`+`cpio newc`) package drivers.
+
+use std::io::{self, Read, Write};
+use std::sync::Arc;
+
+use crate::registry::detect_from_magic;
+use crate::stream_drivers::BackendReadSeek;
+use crate::tar_driver::{copy_limited, extract_tar_stream, read_tar_entry_stream, scan_tar_stream};
+use bytes::Bytes;
+use rsrar_core::{
+    ArchiveEntry, ArchiveFormatId, ArchiveFormatInfo, ArchiveReader, ArchiveSummary, CancelToken,
+    CompressionMethod, CoreError, EntryKind, ExtractionReport, OperationPhase, ProgressSink,
+    SafeEntrySink, StorageBackend,
+};
+
+pub struct DebArchiveReader {
+    backend: Arc<dyn StorageBackend>,
+}
+
+impl std::fmt::Debug for DebArchiveReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DebArchiveReader")
+            .field("len", &self.backend.len())
+            .finish()
+    }
+}
+
+impl DebArchiveReader {
+    pub fn new(backend: Arc<dyn StorageBackend>) -> Self {
+        Self { backend }
+    }
+
+    fn extract_data_tar_stream(&self) -> Result<Box<dyn Read + Send>, CoreError> {
+        let mut ar = ar::Archive::new(BackendReadSeek::new(Arc::clone(&self.backend)));
+        while let Some(entry_res) = ar.next_entry() {
+            let mut entry = entry_res?;
+            let id = String::from_utf8_lossy(entry.header().identifier()).into_owned();
+            let trimmed = id.trim();
+            if trimmed.starts_with("data.tar") {
+                let mut payload = Vec::new();
+                entry.read_to_end(&mut payload)?;
+                let cursor = io::Cursor::new(payload);
+                return if std::path::Path::new(trimmed)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
+                {
+                    Ok(Box::new(flate2::read::MultiGzDecoder::new(cursor)))
+                } else if std::path::Path::new(trimmed)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xz"))
+                {
+                    Ok(Box::new(lzma_rust2::XzReader::new(cursor, true)))
+                } else if std::path::Path::new(trimmed)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("bz2"))
+                {
+                    Ok(Box::new(bzip2::read::MultiBzDecoder::new(cursor)))
+                } else if std::path::Path::new(trimmed)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("zst"))
+                {
+                    let dec = ruzstd::decoding::StreamingDecoder::new(cursor)
+                        .map_err(|e| CoreError::CorruptData(format!("deb zstd: {e}")))?;
+                    Ok(Box::new(dec))
+                } else {
+                    Ok(Box::new(cursor))
+                };
+            }
+        }
+        Err(CoreError::CorruptData(
+            "DEB archive missing data.tar.* member".to_owned(),
+        ))
+    }
+}
+
+impl ArchiveReader for DebArchiveReader {
+    fn format_info(&self) -> ArchiveFormatInfo {
+        ArchiveFormatInfo {
+            format: ArchiveFormatId::Deb,
+            is_solid: true,
+            is_encrypted_headers: false,
+            has_encrypted_entries: false,
+            is_multivolume: false,
+            dictionary_size: None,
+            comment: None,
+            volume_count: 1,
+            codecs: vec![CompressionMethod::Zstd],
+        }
+    }
+
+    fn scan_entries(
+        &self,
+        sink: &mut dyn FnMut(ArchiveEntry) -> Result<(), CoreError>,
+        cancel: &CancelToken,
+    ) -> Result<ArchiveSummary, CoreError> {
+        scan_tar_stream(self.extract_data_tar_stream()?, sink, cancel)
+    }
+
+    fn extract_entries(
+        &self,
+        indices: &[u32],
+        extractor: &dyn SafeEntrySink,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<ExtractionReport, CoreError> {
+        extract_tar_stream(
+            self.extract_data_tar_stream()?,
+            indices,
+            extractor,
+            progress,
+            cancel,
+        )
+    }
+
+    fn read_entry_stream(
+        &self,
+        index: u32,
+        writer: &mut dyn Write,
+        max_bytes: Option<u64>,
+        cancel: &CancelToken,
+    ) -> Result<u64, CoreError> {
+        read_tar_entry_stream(
+            self.extract_data_tar_stream()?,
+            index,
+            writer,
+            max_bytes,
+            cancel,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pure-Rust `cpio newc` (070701 / 070702) parser & RPM reader
+// ---------------------------------------------------------------------------
+
+/// Parsed entry from a `cpio newc` stream (used by RPM payloads).
+#[derive(Debug, Clone)]
+pub struct CpioEntry {
+    pub path: String,
+    pub mode: u32,
+    pub data: Vec<u8>,
+}
+
+/// Parses an entire `cpio newc`/`crc` payload stream safely.
+pub fn parse_cpio_newc(data: &[u8]) -> Result<Vec<CpioEntry>, CoreError> {
+    let mut pos = 0usize;
+    let mut entries = Vec::new();
+    while let Some(header) = data.get(pos..pos + 110) {
+        let magic = header.get(0..6).unwrap_or(&[]);
+        if magic != b"070701" && magic != b"070702" {
+            return Err(CoreError::CorruptData("invalid cpio newc magic".to_owned()));
+        }
+        let mode = parse_hex_u32(header.get(14..22).unwrap_or(&[]))?;
+        let filesize = parse_hex_u32(header.get(54..62).unwrap_or(&[]))? as usize;
+        let namesize = parse_hex_u32(header.get(94..102).unwrap_or(&[]))? as usize;
+        pos = pos.saturating_add(110);
+
+        let name_end = pos.saturating_add(namesize);
+        let name_bytes = data
+            .get(pos..name_end)
+            .ok_or_else(|| CoreError::CorruptData("truncated cpio name".to_owned()))?;
+        let name = String::from_utf8_lossy(name_bytes.strip_suffix(&[0]).unwrap_or(name_bytes))
+            .into_owned();
+        pos = align4(name_end);
+
+        if name == "TRAILER!!!" {
+            break;
+        }
+        let file_end = pos.saturating_add(filesize);
+        let payload = data
+            .get(pos..file_end)
+            .ok_or_else(|| CoreError::CorruptData("truncated cpio payload".to_owned()))?;
+        pos = align4(file_end);
+
+        entries.push(CpioEntry {
+            path: name,
+            mode,
+            data: payload.to_vec(),
+        });
+    }
+    Ok(entries)
+}
+
+fn parse_hex_u32(slice: &[u8]) -> Result<u32, CoreError> {
+    let s = std::str::from_utf8(slice)
+        .map_err(|_| CoreError::CorruptData("non-ASCII cpio field".to_owned()))?;
+    u32::from_str_radix(s, 16)
+        .map_err(|_| CoreError::CorruptData(format!("invalid cpio hex field: {s}")))
+}
+
+const fn align4(n: usize) -> usize {
+    (n + 3) & !3
+}
+
+pub struct RpmArchiveReader {
+    backend: Arc<dyn StorageBackend>,
+}
+
+impl std::fmt::Debug for RpmArchiveReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RpmArchiveReader")
+            .field("len", &self.backend.len())
+            .finish()
+    }
+}
+
+impl RpmArchiveReader {
+    pub fn new(backend: Arc<dyn StorageBackend>) -> Self {
+        Self { backend }
+    }
+
+    fn load_entries(&self) -> Result<Vec<CpioEntry>, CoreError> {
+        let mut cursor = io::BufReader::new(BackendReadSeek::new(Arc::clone(&self.backend)));
+        let pkg = rpm::Package::parse(&mut cursor)
+            .map_err(|e| CoreError::CorruptData(format!("RPM parse error: {e}")))?;
+        let raw_payload = pkg.payload;
+        let fmt = detect_from_magic(&raw_payload);
+        let mut cpio_bytes = Vec::new();
+        match fmt {
+            Some(ArchiveFormatId::Gzip) => {
+                flate2::read::MultiGzDecoder::new(&raw_payload[..]).read_to_end(&mut cpio_bytes)?;
+            }
+            Some(ArchiveFormatId::Xz) => {
+                lzma_rust2::XzReader::new(&raw_payload[..], true).read_to_end(&mut cpio_bytes)?;
+            }
+            Some(ArchiveFormatId::Bzip2) => {
+                bzip2::read::MultiBzDecoder::new(&raw_payload[..]).read_to_end(&mut cpio_bytes)?;
+            }
+            Some(ArchiveFormatId::Zstd) => {
+                let mut dec = ruzstd::decoding::StreamingDecoder::new(&raw_payload[..])
+                    .map_err(|e| CoreError::CorruptData(format!("RPM zstd: {e}")))?;
+                dec.read_to_end(&mut cpio_bytes)?;
+            }
+            _ => cpio_bytes = raw_payload,
+        }
+        parse_cpio_newc(&cpio_bytes)
+    }
+}
+
+impl ArchiveReader for RpmArchiveReader {
+    fn format_info(&self) -> ArchiveFormatInfo {
+        ArchiveFormatInfo {
+            format: ArchiveFormatId::Rpm,
+            is_solid: true,
+            is_encrypted_headers: false,
+            has_encrypted_entries: false,
+            is_multivolume: false,
+            dictionary_size: None,
+            comment: None,
+            volume_count: 1,
+            codecs: vec![CompressionMethod::Zstd],
+        }
+    }
+
+    fn scan_entries(
+        &self,
+        sink: &mut dyn FnMut(ArchiveEntry) -> Result<(), CoreError>,
+        cancel: &CancelToken,
+    ) -> Result<ArchiveSummary, CoreError> {
+        let entries = self.load_entries()?;
+        let mut summary = ArchiveSummary::default();
+        for (i, e) in entries.iter().enumerate() {
+            cancel.check_or_wait()?;
+            let is_dir = (e.mode & 0o170_000) == 0o040_000;
+            let kind = if is_dir {
+                summary.dir_count = summary.dir_count.saturating_add(1);
+                EntryKind::Directory
+            } else {
+                summary.file_count = summary.file_count.saturating_add(1);
+                EntryKind::File
+            };
+            let size = e.data.len() as u64;
+            summary.total_uncompressed = summary.total_uncompressed.saturating_add(size);
+            summary.total_entries = summary.total_entries.saturating_add(1);
+            sink(ArchiveEntry {
+                index: u32::try_from(i).unwrap_or(u32::MAX),
+                raw_path: Bytes::copy_from_slice(e.path.as_bytes()),
+                is_utf8_flagged: true,
+                kind,
+                uncompressed_size: size,
+                compressed_size: 0,
+                mtime_unix_ns: None,
+                ctime_unix_ns: None,
+                unix_mode: Some(e.mode & 0o7777),
+                win_attrs: None,
+                checksum: None,
+                method: CompressionMethod::Store,
+                is_encrypted: false,
+                solid_block_id: None,
+                header_offset: 0,
+            })?;
+        }
+        Ok(summary)
+    }
+
+    fn extract_entries(
+        &self,
+        indices: &[u32],
+        extractor: &dyn SafeEntrySink,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<ExtractionReport, CoreError> {
+        progress.on_phase_change(OperationPhase::Extracting);
+        for (i, e) in self.load_entries()?.into_iter().enumerate() {
+            cancel.check_or_wait()?;
+            let idx = u32::try_from(i).unwrap_or(u32::MAX);
+            if !indices.is_empty() && !indices.contains(&idx) {
+                continue;
+            }
+            if (e.mode & 0o170_000) == 0o040_000 {
+                extractor.create_dir(&e.path)?;
+            } else {
+                let meta = ArchiveEntry {
+                    index: idx,
+                    raw_path: Bytes::copy_from_slice(e.path.as_bytes()),
+                    is_utf8_flagged: true,
+                    kind: EntryKind::File,
+                    uncompressed_size: e.data.len() as u64,
+                    compressed_size: 0,
+                    mtime_unix_ns: None,
+                    ctime_unix_ns: None,
+                    unix_mode: Some(e.mode & 0o7777),
+                    win_attrs: None,
+                    checksum: None,
+                    method: CompressionMethod::Store,
+                    is_encrypted: false,
+                    solid_block_id: None,
+                    header_offset: 0,
+                };
+                progress.on_entry_start(idx, &e.path, meta.uncompressed_size);
+                let written = extractor.write_file(&meta, &e.path, &mut &e.data[..], cancel)?;
+                progress.on_bytes_processed(written, 0);
+            }
+        }
+        extractor.finalize_links()
+    }
+
+    fn read_entry_stream(
+        &self,
+        index: u32,
+        writer: &mut dyn Write,
+        max_bytes: Option<u64>,
+        cancel: &CancelToken,
+    ) -> Result<u64, CoreError> {
+        let entries = self.load_entries()?;
+        let entry = entries
+            .get(index as usize)
+            .ok_or_else(|| CoreError::NotFound(format!("RPM entry {index}")))?;
+        copy_limited(&mut &entry.data[..], writer, max_bytes, cancel)
+    }
+}

@@ -1,0 +1,31 @@
+[package]
+name = "rsrar-worker-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rsrar-worker"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rsrar-core.workspace = true
+rar-rs.workspace = true
+postcard.workspace = true
+serde.workspace = true
+bytes.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+seccompiler.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,55 @@
+[package]
+name = "rsrar-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rsrar-core = { path = "../crates/core" }
+rsrar-security = { path = "../crates/security" }
+rsrar-crypto = { path = "../crates/crypto" }
+rsrar-formats = { path = "../crates/formats" }
+
+[[bin]]
+name = "fuzz_path_sanitizer"
+path = "fuzz_targets/fuzz_path_sanitizer.rs"
+test = false
+
+[[bin]]
+name = "fuzz_zip_reader"
+path = "fuzz_targets/fuzz_zip_reader.rs"
+test = false
+
+[[bin]]
+name = "fuzz_7z_reader"
+path = "fuzz_targets/fuzz_7z_reader.rs"
+test = false
+
+[[bin]]
+name = "fuzz_tar_pax_sparse"
+path = "fuzz_targets/fuzz_tar_pax_sparse.rs"
+test = false
+
+[[bin]]
+name = "fuzz_zstd_ruzstd"
+path = "fuzz_targets/fuzz_zstd_ruzstd.rs"
+test = false
+
+[[bin]]
+name = "fuzz_iso_udf"
+path = "fuzz_targets/fuzz_iso_udf.rs"
+test = false
+
+[[bin]]
+name = "fuzz_cab_deb_rpm"
+path = "fuzz_targets/fuzz_cab_deb_rpm.rs"
+test = false
+
+[[bin]]
+name = "fuzz_rsrar_crypto_container"
+path = "fuzz_targets/fuzz_rsrar_crypto_container.rs"
+test = false

@@ -1,0 +1,49 @@
+[package]
+name = "rsrar-formats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rsrar-core.workspace = true
+rsrar-security.workspace = true
+rsrar-crypto.workspace = true
+rsrar-worker-sandbox.workspace = true
+bytes.workspace = true
+rayon.workspace = true
+parking_lot.workspace = true
+winnow.workspace = true
+crc32fast.workspace = true
+blake3.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+# Pure-Rust archive codecs
+zip.workspace = true
+rawzip.workspace = true
+sevenz-rust2.workspace = true
+lzma-rust2.workspace = true
+flate2.workspace = true
+bzip2.workspace = true
+mzstd.workspace = true
+ruzstd.workspace = true
+lz4_flex.workspace = true
+mbrotli.workspace = true
+tar.workspace = true
+ar.workspace = true
+cab.workspace = true
+cfb.workspace = true
+isomage.workspace = true
+udif.workspace = true
+lzfse_rust.workspace = true
+rpm.workspace = true
+backhand.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+criterion.workspace = true

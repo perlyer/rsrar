@@ -1,0 +1,135 @@
+//! Zero-privilege `rsrar-worker` binary.
+//!
+//! Engages the platform OS sandbox BEFORE reading any untrusted archive data.
+
+#![deny(unsafe_code)]
+
+use std::io::{self, BufReader, BufWriter};
+use std::path::PathBuf;
+
+use rsrar_worker_sandbox::{
+    WorkerRequest, WorkerResponse, engage_sandbox_jail, inspect_rar_readonly, read_frame,
+    run_sandbox_self_test, stream_extract_rar_readonly, write_frame,
+};
+
+fn parse_archive_arg() -> Option<PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--archive" {
+            return args.next().map(PathBuf::from);
+        }
+    }
+    None
+}
+
+fn main() {
+    let archive_path = parse_archive_arg();
+    let jail = engage_sandbox_jail(archive_path.as_deref());
+    let sandbox_active = jail.as_ref().is_ok_and(|s| s.active);
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut writer = BufWriter::new(stdout.lock());
+
+    while let Ok(Some(req)) = read_frame::<_, WorkerRequest>(&mut reader) {
+        match req {
+            WorkerRequest::Ping => {
+                let _ = write_frame(
+                    &mut writer,
+                    &WorkerResponse::Pong {
+                        sandbox_active,
+                        platform: std::env::consts::OS.to_owned(),
+                    },
+                );
+            }
+            WorkerRequest::TestSandboxViolation {
+                forbidden_write_path,
+            } => {
+                let (write_blocked, write_error, network_blocked, network_error) =
+                    run_sandbox_self_test(&forbidden_write_path);
+                let _ = write_frame(
+                    &mut writer,
+                    &WorkerResponse::SandboxTestResult {
+                        write_blocked,
+                        write_error,
+                        network_blocked,
+                        network_error,
+                    },
+                );
+            }
+            WorkerRequest::InspectRarBytes { password, .. } => {
+                if let Some(path) = &archive_path {
+                    match inspect_rar_readonly(path, password.as_deref()) {
+                        Ok(entries) => {
+                            let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+                            for entry in entries {
+                                let _ = write_frame(&mut writer, &WorkerResponse::Entry(entry));
+                            }
+                            let _ = write_frame(
+                                &mut writer,
+                                &WorkerResponse::Completed {
+                                    entries: count,
+                                    bytes_streamed: 0,
+                                },
+                            );
+                        }
+                        Err(e) => {
+                            let _ = write_frame(
+                                &mut writer,
+                                &WorkerResponse::Error {
+                                    message: e.to_string(),
+                                },
+                            );
+                        }
+                    }
+                } else {
+                    let _ = write_frame(
+                        &mut writer,
+                        &WorkerResponse::Error {
+                            message: "no --archive path supplied to worker".to_owned(),
+                        },
+                    );
+                }
+            }
+            WorkerRequest::ExtractRarBytes {
+                indices, password, ..
+            } => {
+                if let Some(path) = &archive_path {
+                    match stream_extract_rar_readonly(
+                        path,
+                        &indices,
+                        password.as_deref(),
+                        &mut writer,
+                    ) {
+                        Ok((entries, bytes_streamed)) => {
+                            let _ = write_frame(
+                                &mut writer,
+                                &WorkerResponse::Completed {
+                                    entries,
+                                    bytes_streamed,
+                                },
+                            );
+                        }
+                        Err(e) => {
+                            let _ = write_frame(
+                                &mut writer,
+                                &WorkerResponse::Error {
+                                    message: e.to_string(),
+                                },
+                            );
+                        }
+                    }
+                } else {
+                    let _ = write_frame(
+                        &mut writer,
+                        &WorkerResponse::Error {
+                            message: "no --archive path supplied to worker".to_owned(),
+                        },
+                    );
+                }
+            }
+            WorkerRequest::Shutdown => break,
+        }
+    }
+}
