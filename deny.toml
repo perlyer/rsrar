@@ -1,0 +1,44 @@
+[advisories]
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "ISC",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    { name = "sevenz-rust", reason = "RUSTSEC-2026-0245/0246 path traversal and unmaintained; use sevenz-rust2" },
+    { name = "unrar_sys", reason = "Proprietary C++ UnRAR static linking is forbidden in rsrar" },
+    { name = "unrar", reason = "Wraps proprietary C++ unrar_sys" },
+    { name = "unrar-ng", reason = "Wraps proprietary C++ unrar_sys" },
+    { name = "unrar-rs", reason = "GPL-3.0+ with UnRAR restriction is incompatible with MIT OR Apache-2.0" },
+    { name = "astral-tokio-tar", reason = "RUSTSEC-2026-0113/0145; use tar >= 0.4.47 via SafeExtractionSink" },
+    { name = "trash", reason = "Archived/unmaintained 2026-12-13; use rsrar-os-integration::trash" },
+    { name = "openssl-sys", reason = "Use rustls pure-Rust TLS instead of OpenSSL" },
+    { name = "zstd-sys", reason = "Use pure-Rust mzstd and ruzstd in core builds" },
+    { name = "libz-sys", reason = "Use pure-Rust flate2 with zlib-rs backend" },
+    { name = "liblzma-sys", reason = "Use pure-Rust lzma-rust2 instead of C liblzma" },
+    { name = "onig_sys", reason = "Use syntect default-fancy (pure-Rust fancy-regex) instead of C Oniguruma" },
+    { name = "nucleo-matcher", reason = "MPL-2.0; use MIT-licensed fuzzy-matcher" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

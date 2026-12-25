@@ -1,0 +1,170 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/security",
+    "crates/crypto",
+    "crates/worker-sandbox",
+    "crates/formats",
+    "crates/vfs",
+    "crates/scheduler",
+    "crates/os-integration",
+    "crates/cli",
+    "gui/src-tauri",
+    "xtask",
+]
+exclude = ["platform/windows-shell", "fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/perlyer/rsrar"
+homepage = "https://github.com/perlyer/rsrar"
+description = "Fast, pure-Rust, zero-trust cross-platform archive manager"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+large_stack_arrays = "deny"
+undocumented_unsafe_blocks = "deny"
+cast_possible_truncation = "warn"
+indexing_slicing = "warn"
+doc_markdown = "allow"
+struct_excessive_bools = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cast_precision_loss = "allow"
+too_many_lines = "allow"
+too_many_arguments = "allow"
+similar_names = "allow"
+trivially_copy_pass_by_ref = "allow"
+
+[workspace.dependencies]
+# Internal workspace crates
+rsrar-core = { path = "crates/core" }
+rsrar-security = { path = "crates/security" }
+rsrar-crypto = { path = "crates/crypto" }
+rsrar-worker-sandbox = { path = "crates/worker-sandbox" }
+rsrar-formats = { path = "crates/formats" }
+rsrar-vfs = { path = "crates/vfs" }
+rsrar-scheduler = { path = "crates/scheduler" }
+rsrar-os-integration = { path = "crates/os-integration" }
+rsrar-cli = { path = "crates/cli" }
+
+# Core utilities
+bytes = "1.12.2"
+parking_lot = "0.13.0"
+thiserror = "2.0.24"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+rayon = "1.12.0"
+bumpalo = "3.20.4"
+lru = "0.19.2"
+regex = "1.13.2"
+globset = "0.4.22"
+ignore = "0.4.35"
+tempfile = "3.27.0"
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+unicode-normalization = "0.1.26"
+postcard = { version = "1.2.0", features = ["use-std"] }
+winnow = "1.0.5"
+libc = "0.2"
+xattr = "1.7.0"
+cap-std = "4.0.3"
+memmap2 = "0.9.12"
+fuzzy-matcher = "0.3.7"
+grep-searcher = "0.1.18"
+grep-regex = "0.1.14"
+grep-matcher = "0.1.8"
+notify = "9.0.1"
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+# Encoding
+encoding_rs = "0.8.44"
+chardetng = "1.0.0"
+simdutf8 = "0.1.5"
+yore = "2.1.1"
+
+# Cryptography & hashing
+argon2 = "0.5.3"
+chacha20poly1305 = "0.10.1"
+aes-gcm = "0.10.3"
+aes = "0.8"
+pbkdf2 = "0.12"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+blake3 = "1.8.9"
+crc32fast = "1.5.6"
+zeroize = { version = "1.9.2", features = ["derive", "zeroize_derive"] }
+getrandom = "0.3.4"
+
+# Archive codecs (100% Pure Rust, zero C zstd-sys / libz-sys / unrar_sys)
+zip = { version = "9.10.1", default-features = false, features = ["aes-crypto", "bzip2", "deflate", "deflate64", "lzma", "ppmd", "time", "xz"] }
+rawzip = "0.5.3"
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "util", "deflate", "lz4", "nt-time"] }
+lzma-rust2 = "0.27.0"
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+bzip2 = "0.6.1"
+mzstd = "0.2.19"
+ruzstd = "0.9.1"
+lz4_flex = "0.14.2"
+mbrotli = "0.5.23"
+tar = "0.4.47"
+rar-rs = { version = "0.24.0", features = ["parallel"] }
+ar = "0.9.0"
+cab = "0.6.0"
+cfb = "0.17.0"
+isomage = "2.1.0"
+udif = "0.7.0"
+lzfse_rust = "0.2.1"
+rpm = { version = "0.30.2", default-features = false, features = ["payload"] }
+backhand = { version = "0.25.5", default-features = false, features = ["gzip", "lz4", "parallel", "error-strings"] }
+
+# CLI
+clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.6.12"
+clap_complete_nushell = "4.6.3"
+clap_mangen = "0.3.4"
+indicatif = "0.18.6"
+
+# GUI / Tauri v2
+tauri = { version = "2.13.1", features = ["custom-protocol", "tray-icon", "image-png"] }
+tauri-build = "2.5"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+window-vibrancy = "0.9.0"
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+
+# Testing & benchmarks
+proptest = "1.12.0"
+criterion = "0.8.2"
+
+# Platform-specific
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3.2", features = ["NSFileManager", "NSURL", "NSError", "NSString", "NSArray", "NSDictionary", "NSData", "NSGeometry", "NSOperation", "NSObject", "block2"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSResponder", "NSWindow", "NSView", "NSEvent", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSFilePromiseProvider", "NSPasteboard", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSWorkspace", "NSPanel", "NSSavePanel", "NSOpenPanel", "block2"] }
+landlock = "0.4.8"
+seccompiler = "0.5.0"
+zbus = "5"
+fuser = "0.23.0"

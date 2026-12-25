@@ -1,0 +1,49 @@
+# Rust / Cargo build outputs
+/target/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/platform/windows-shell/target/
+
+# Frontend & Tauri generated assets
+node_modules/
+/gui/frontend/dist/
+/gui/src-tauri/gen/
+
+# Generated benchmark & release staging directories
+/tests/benchmarks/corpora/
+/dist/
+/release-artifacts/
+
+# Transactional & temporary rsrar files
+*.rsrar-tmp-*
+*.rsrar-part-*
+
+# Secrets, environment files & signing keys (never commit private keys)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+tauri-updater.key*
+
+# Profiling, coverage & logs
+*.log
+*.profraw
+*.profdata
+lcov.info
+
+# OS & editor metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/recommended.json
