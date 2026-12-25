@@ -1,0 +1,189 @@
+import { For, Show, createSignal, onMount } from "solid-js";
+import {
+  type AppSettingsDto,
+  DEFAULT_APP_SETTINGS,
+  appOpenUrl,
+  isTauri,
+  settingsGetDiagnostics,
+  settingsSave,
+} from "../../ipc/client";
+import {
+  CheckShieldIcon,
+  ExtractIcon,
+  GithubIcon,
+  LayersIcon,
+  RefreshIcon,
+  RsrarBrandMark,
+  SlidersIcon,
+  TerminalIcon,
+} from "../../ui/icons";
+import { Badge, Button, Dialog } from "../../ui/primitives";
+import {
+  CompressionSettingsSection,
+  ExtractionSettingsSection,
+  GeneralSettingsSection,
+} from "./settings/GeneralAndArchiveSections";
+import {
+  SecuritySettingsSection,
+  SystemSettingsSection,
+  UpdatesSettingsSection,
+} from "./settings/SecuritySystemUpdatesSections";
+
+export interface SettingsDialogProps {
+  settings: AppSettingsDto;
+  onUpdateSettings: (next: AppSettingsDto) => void;
+  onClearRecent: () => void;
+  onClose: () => void;
+}
+
+type SettingsTabId = "interface" | "extract" | "compress" | "security" | "system" | "updates";
+
+const NAV_ITEMS: ReadonlyArray<{ id: SettingsTabId; label: string; icon: () => ReturnType<typeof SlidersIcon> }> = [
+  { id: "interface", label: "Интерфейс", icon: () => <SlidersIcon size={14} /> },
+  { id: "extract", label: "Извлечение", icon: () => <ExtractIcon size={14} /> },
+  { id: "compress", label: "Сжатие", icon: () => <LayersIcon size={14} /> },
+  { id: "security", label: "Безопасность", icon: () => <CheckShieldIcon size={14} /> },
+  { id: "system", label: "Система и кэш", icon: () => <TerminalIcon size={14} /> },
+  { id: "updates", label: "Обновления", icon: () => <RefreshIcon size={14} /> },
+];
+
+export function SettingsDialog(props: SettingsDialogProps) {
+  const [activeTab, setActiveTab] = createSignal<SettingsTabId>("interface");
+  const [appVer, setAppVer] = createSignal("0.1.0");
+
+  onMount(() => {
+    if (isTauri()) {
+      void settingsGetDiagnostics()
+        .then((d) => {
+          if (d.version) setAppVer(d.version);
+        })
+        .catch(() => {});
+    }
+  });
+
+  const repoSlug = () =>
+    props.settings.githubUrl.replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "") ||
+    "perlyer/rsrar";
+
+  const persist = async (next: AppSettingsDto) => {
+    props.onUpdateSettings(next);
+    if (isTauri()) {
+      await settingsSave(next).catch(() => {});
+    }
+  };
+
+  const patch = (delta: Partial<AppSettingsDto>) => {
+    void persist({ ...props.settings, ...delta });
+  };
+
+  const resetDefaults = () => {
+    void persist({ ...DEFAULT_APP_SETTINGS, githubUrl: props.settings.githubUrl });
+  };
+
+  const openGithub = () => {
+    if (isTauri()) void appOpenUrl(props.settings.githubUrl);
+    else window.open(props.settings.githubUrl, "_blank", "noopener,noreferrer");
+  };
+
+  return (
+    <Dialog
+      title="Настройки"
+      width="min(780px, 95vw)"
+      bodyClass="ui-dialog-body--flush"
+      onClose={() => props.onClose()}
+      footer={
+        <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", width: "100%" }}>
+          <Button variant="ghost" onClick={resetDefaults}>По умолчанию</Button>
+          <Button variant="primary" onClick={() => props.onClose()}>Готово</Button>
+        </div>
+      }
+    >
+      <div class="settings-layout">
+        <aside class="settings-sidebar" aria-label="Разделы настроек">
+          <nav class="settings-nav">
+            <For each={NAV_ITEMS}>
+              {(item) => (
+                <button
+                  type="button"
+                  class={`settings-nav-btn ${activeTab() === item.id ? "active" : ""}`}
+                  aria-current={activeTab() === item.id ? "page" : undefined}
+                  onClick={() => setActiveTab(item.id)}
+                >
+                  {item.icon()}
+                  <span>{item.label}</span>
+                </button>
+              )}
+            </For>
+          </nav>
+
+          <div class="settings-sidebar-footer">
+            <div class="settings-version-row">
+              <Show when={isTauri()} fallback={<RsrarBrandMark size={28} />}>
+                <img
+                  src="rsrar-preview://localhost/icon/app"
+                  width={28}
+                  height={28}
+                  alt="rsrar"
+                  draggable={false}
+                  style={{ width: "28px", height: "28px", "border-radius": "7px", "flex-shrink": 0 }}
+                />
+              </Show>
+              <div style={{ "min-width": 0 }}>
+                <div style={{ display: "flex", "align-items": "center", gap: "5px" }}>
+                  <span style={{ "font-weight": 600, "font-size": "12px", color: "var(--text-primary)" }}>rsrar</span>
+                  <Badge>v{appVer()}</Badge>
+                </div>
+                <div style={{ "font-size": "10.5px", color: "var(--text-muted)" }}>MIT / Apache-2.0</div>
+              </div>
+            </div>
+
+            <button type="button" class="sidebar-github-btn" onClick={openGithub} title="Открыть репозиторий на GitHub">
+              <span style={{ display: "inline-flex", "align-items": "center", gap: "7px", "min-width": 0 }}>
+                <GithubIcon size={14} />
+                <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{repoSlug()}</span>
+              </span>
+              <span style={{ color: "var(--text-muted)", "font-size": "11px" }}>↗</span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="settings-pane">
+          <Show when={activeTab() === "interface"}>
+            <div class="settings-pane-content">
+              <GeneralSettingsSection settings={props.settings} onPatch={patch} />
+            </div>
+          </Show>
+          <Show when={activeTab() === "extract"}>
+            <div class="settings-pane-content">
+              <ExtractionSettingsSection settings={props.settings} onPatch={patch} />
+            </div>
+          </Show>
+          <Show when={activeTab() === "compress"}>
+            <div class="settings-pane-content">
+              <CompressionSettingsSection settings={props.settings} onPatch={patch} />
+            </div>
+          </Show>
+          <Show when={activeTab() === "security"}>
+            <div class="settings-pane-content">
+              <SecuritySettingsSection settings={props.settings} onPatch={patch} />
+            </div>
+          </Show>
+          <Show when={activeTab() === "system"}>
+            <div class="settings-pane-content">
+              <SystemSettingsSection
+                settings={props.settings}
+                onPatch={patch}
+                onClearRecent={props.onClearRecent}
+              />
+            </div>
+          </Show>
+          <Show when={activeTab() === "updates"}>
+            <div class="settings-pane-content">
+              <UpdatesSettingsSection settings={props.settings} onPatch={patch} />
+            </div>
+          </Show>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

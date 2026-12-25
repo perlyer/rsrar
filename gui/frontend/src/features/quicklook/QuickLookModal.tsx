@@ -1,0 +1,217 @@
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { ViewportRow } from "../../ipc/binaryViewport";
+import {
+  type BinaryHeaderInfo,
+  type ExifTagDto,
+  isTauri,
+  previewHighlightCode,
+  previewInspectExif,
+  previewInspectHeader,
+} from "../../ipc/client";
+import { Badge, Button, Dialog, SegmentedControl, type SegmentedOption } from "../../ui/primitives";
+import { CsvTableView, formatHexDump, parseCsv } from "./HexAndCsvView";
+import { JsonTreeView } from "./JsonTreeView";
+import { SafeMarkdown } from "./SafeMarkdown";
+
+export interface QuickLookModalProps {
+  sessionId: number;
+  row: ViewportRow;
+  onClose: () => void;
+}
+
+type PreviewMode = "code" | "markdown" | "json" | "csv" | "text" | "hex" | "image";
+const CODE_EXT_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml|yaml|yml|xml|css|html|sql|ini)$/;
+
+export function QuickLookModal(props: QuickLookModalProps) {
+  const [mode, setMode] = createSignal<PreviewMode>("text");
+  const [content, setContent] = createSignal("Загрузка превью…");
+  const [codeHtml, setCodeHtml] = createSignal<string | null>(null);
+  const [codeLang, setCodeLang] = createSignal("");
+  const [jsonData, setJsonData] = createSignal<unknown>(undefined);
+  const [csvRows, setCsvRows] = createSignal<string[][]>([]);
+  const [exifTags, setExifTags] = createSignal<ExifTagDto[]>([]);
+  const [zoom, setZoom] = createSignal(1);
+  const [headerInfo, setHeaderInfo] = createSignal<BinaryHeaderInfo | null>(null);
+
+  const previewUrl = () => `rsrar-preview://localhost/${props.sessionId}/${props.row.nodeId}`;
+
+  createEffect(() => {
+    const name = props.row.name.toLowerCase();
+    setZoom(1);
+    setCodeHtml(null);
+    setJsonData(undefined);
+    setCsvRows([]);
+    setExifTags([]);
+    setHeaderInfo(null);
+
+    if (/\.(png|jpe?g|webp|gif|svg|bmp|ico)$/.test(name)) {
+      setMode("image");
+      if (isTauri()) {
+        void previewInspectExif(props.sessionId, props.row.nodeId).then(setExifTags).catch(() => setExifTags([]));
+      }
+      return;
+    }
+    if (!isTauri()) {
+      setContent("Предпросмотр доступен внутри приложения.");
+      return;
+    }
+    void previewInspectHeader(props.sessionId, props.row.nodeId).then(setHeaderInfo).catch(() => setHeaderInfo(null));
+
+    const dark = document.documentElement.getAttribute("data-theme") !== "light";
+    void fetch(previewUrl(), { headers: { Range: "bytes=0-65535" } })
+      .then(async (res) => {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.includes(0)) {
+          setMode("hex");
+          setContent(formatHexDump(buf.slice(0, 2048)));
+          return;
+        }
+        const text = new TextDecoder("utf-8").decode(buf);
+        setContent(text);
+        if (name.endsWith(".md") || name.endsWith(".markdown")) {
+          setMode("markdown");
+        } else if (name.endsWith(".json")) {
+          try {
+            setJsonData(JSON.parse(text));
+            setMode("json");
+          } catch {
+            setMode("text");
+          }
+        } else if (name.endsWith(".csv") || name.endsWith(".tsv")) {
+          setCsvRows(parseCsv(text, name.endsWith(".tsv") ? "\t" : ","));
+          setMode("csv");
+        } else if (CODE_EXT_RE.test(name)) {
+          try {
+            const hl = await previewHighlightCode(props.sessionId, props.row.nodeId, dark);
+            setCodeHtml(hl.html);
+            setCodeLang(hl.language);
+            setMode("code");
+          } catch {
+            setMode("text");
+          }
+        } else {
+          setMode("text");
+        }
+      })
+      .catch((e) => setContent(`Ошибка предпросмотра: ${String(e)}`));
+  });
+
+  const modeOptions = createMemo<SegmentedOption<PreviewMode>[]>(() => {
+    if (mode() === "image") return [];
+    const list: SegmentedOption<PreviewMode>[] = [];
+    if (codeHtml()) list.push({ value: "code", label: "Код" });
+    if (props.row.name.toLowerCase().endsWith(".md")) list.push({ value: "markdown", label: "Markdown" });
+    if (jsonData() !== undefined) list.push({ value: "json", label: "JSON" });
+    if (csvRows().length > 0) list.push({ value: "csv", label: "Таблица" });
+    list.push({ value: "text", label: "Текст" });
+    list.push({ value: "hex", label: "Hex" });
+    return list;
+  });
+
+  const showBinaryBadge = () => {
+    const h = headerInfo();
+    return h !== null && h.kind !== "Data";
+  };
+
+  return (
+    <Dialog
+      title={props.row.name}
+      width="min(940px, 95vw)"
+      onClose={() => props.onClose()}
+      headerExtra={
+        <>
+          <Show when={codeLang() && mode() === "code"}><Badge>{codeLang()}</Badge></Show>
+          <Show when={showBinaryBadge()}>
+            <Badge>{headerInfo()!.kind} · {headerInfo()!.arch}</Badge>
+          </Show>
+          <Show when={modeOptions().length > 0}>
+            <SegmentedControl
+              ariaLabel="Режим просмотра"
+              value={mode()}
+              onChange={(m) => setMode(m)}
+              options={modeOptions()}
+            />
+          </Show>
+          <Show when={mode() === "image"}>
+            <div style={{ display: "inline-flex", "align-items": "center", gap: "4px" }}>
+              <Button size="sm" onClick={() => setZoom((z) => Math.max(0.25, z - 0.25))}>−</Button>
+              <span class="tabular" style={{ "min-width": "42px", "text-align": "center", "font-size": "11.5px", color: "var(--text-secondary)" }}>
+                {Math.round(zoom() * 100)}%
+              </span>
+              <Button size="sm" onClick={() => setZoom((z) => Math.min(4, z + 0.25))}>+</Button>
+            </div>
+          </Show>
+        </>
+      }
+    >
+      <div class="ql-viewport">
+        <Show when={mode() === "image"}>
+          <div style={{ display: "grid", "grid-template-columns": exifTags().length > 0 ? "1fr 220px" : "1fr", gap: "10px", height: "100%", "min-height": 0 }}>
+            <div
+              class="ql-stage"
+              title="Двойной клик для масштаба 100% / 200%"
+              onDblClick={() => setZoom((z) => (z > 1.05 ? 1 : 2))}
+              onWheel={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  setZoom((z) => Math.max(0.25, Math.min(4, z + (e.deltaY < 0 ? 0.15 : -0.15))));
+                }
+              }}
+            >
+              <img
+                src={previewUrl()}
+                alt={props.row.name}
+                style={{
+                  "max-width": "96%",
+                  "max-height": "96%",
+                  "object-fit": "contain",
+                  transform: `scale(${zoom()})`,
+                  "transform-origin": "center center",
+                  transition: "transform 130ms var(--ease-spring)",
+                }}
+              />
+            </div>
+            <Show when={exifTags().length > 0}>
+              <div class="ql-scroll" style={{ padding: "10px" }}>
+                <strong style={{ "font-size": "12px" }}>Метаданные</strong>
+                <table class="exif-table" style={{ "margin-top": "6px" }}>
+                  <tbody>
+                    <For each={exifTags()}>
+                      {(t) => <tr><td style={{ color: "var(--text-secondary)" }}>{t.tag}</td><td class="tabular">{t.value}</td></tr>}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+          </div>
+        </Show>
+
+        <Show when={mode() === "code" && codeHtml()}>
+          <div class="ql-scroll syntect-wrap" innerHTML={codeHtml()!} />
+        </Show>
+
+        <Show when={mode() === "markdown"}>
+          <div class="code-block md-view ql-scroll" style={{ "white-space": "normal" }}>
+            <SafeMarkdown text={content()} />
+          </div>
+        </Show>
+
+        <Show when={mode() === "json"}>
+          <div class="ql-scroll">
+            <JsonTreeView value={jsonData()} />
+          </div>
+        </Show>
+
+        <Show when={mode() === "csv"}>
+          <div class="ql-scroll">
+            <CsvTableView rows={csvRows()} />
+          </div>
+        </Show>
+
+        <Show when={mode() === "text" || mode() === "hex"}>
+          <pre class="code-block ql-scroll">{content()}</pre>
+        </Show>
+      </div>
+    </Dialog>
+  );
+}

@@ -1,0 +1,143 @@
+import { For, Show, createSignal } from "solid-js";
+import type { BreadcrumbNode } from "../../ipc/client";
+import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon, XIcon } from "../../ui/icons";
+import { IconButton, Kbd } from "../../ui/primitives";
+
+export interface NavigationBarProps {
+  hasSession: boolean;
+  source: string;
+  breadcrumbs: BreadcrumbNode[];
+  canGoBack: boolean;
+  canGoForward: boolean;
+  canGoUp: boolean;
+  filterText: string;
+  editingPath: boolean;
+  onSetEditingPath: (v: boolean) => void;
+  onBack: () => void;
+  onForward: () => void;
+  onUp: () => void;
+  onNavigateDir: (nodeId: number) => void;
+  onOpenPath: (path: string) => void;
+  onFilterChange: (text: string) => void;
+  filterInputRef?: (el: HTMLInputElement) => void;
+  addressInputRef?: (el: HTMLInputElement) => void;
+}
+
+function archiveLabel(source: string): string {
+  const parts = source.split(/[/\\]/);
+  return parts[parts.length - 1] || source;
+}
+
+export function NavigationBar(props: NavigationBarProps) {
+  const [draft, setDraft] = createSignal("");
+  let localAddressEl: HTMLInputElement | undefined;
+
+  const startEdit = () => {
+    setDraft(props.source);
+    props.onSetEditingPath(true);
+    queueMicrotask(() => {
+      localAddressEl?.focus();
+      localAddressEl?.select();
+    });
+  };
+
+  return (
+    <div class="navbar">
+      <div style={{ display: "flex", gap: "2px", "align-items": "center" }}>
+        <IconButton label="Назад" size="sm" disabled={!props.canGoBack} onClick={() => props.onBack()}>
+          <ArrowLeftIcon size={13} />
+        </IconButton>
+        <IconButton label="Вперёд" size="sm" disabled={!props.canGoForward} onClick={() => props.onForward()}>
+          <ArrowRightIcon size={13} />
+        </IconButton>
+        <IconButton label="На уровень вверх (Backspace)" size="sm" disabled={!props.canGoUp} onClick={() => props.onUp()}>
+          <ArrowUpIcon size={13} />
+        </IconButton>
+      </div>
+
+      <div
+        class="breadcrumb-box"
+        onClick={() => {
+          if (!props.editingPath) startEdit();
+        }}
+      >
+        <Show
+          when={props.hasSession && !props.editingPath}
+          fallback={
+            <input
+              ref={(el) => {
+                localAddressEl = el;
+                props.addressInputRef?.(el);
+              }}
+              class="address-input"
+              placeholder="Путь к архиву или https:// / s3:// (Enter)"
+              value={draft()}
+              onInput={(e) => setDraft(e.currentTarget.value)}
+              onBlur={() => {
+                if (props.hasSession) props.onSetEditingPath(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  const v = draft().trim();
+                  if (v) props.onOpenPath(v);
+                  props.onSetEditingPath(false);
+                } else if (e.key === "Escape") {
+                  props.onSetEditingPath(false);
+                }
+              }}
+            />
+          }
+        >
+          <For each={props.breadcrumbs.length > 0 ? props.breadcrumbs : [{ node_id: 0, name: "/" }]}>
+            {(b, idx) => (
+              <>
+                <Show when={idx() > 0}>
+                  <span class="crumb-sep">
+                    <ChevronRightIcon size={12} />
+                  </span>
+                </Show>
+                <button
+                  type="button"
+                  class={`crumb-btn ${idx() === Math.max(0, props.breadcrumbs.length - 1) ? "current" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    props.onNavigateDir(b.node_id);
+                  }}
+                >
+                  {b.node_id === 0 ? archiveLabel(props.source) : b.name}
+                </button>
+              </>
+            )}
+          </For>
+        </Show>
+      </div>
+
+      <div class="filter-wrap">
+        <span class="filter-icon">
+          <SearchIcon size={13} />
+        </span>
+        <input
+          ref={props.filterInputRef}
+          class="filter-input"
+          aria-label="Фильтр файлов"
+          placeholder="Фильтр…"
+          value={props.filterText}
+          onInput={(e) => props.onFilterChange(e.currentTarget.value)}
+        />
+        <Show when={props.filterText.length === 0}>
+          <span class="filter-kbd">
+            <Kbd>⌘F</Kbd>
+          </span>
+        </Show>
+        <Show when={props.filterText.length > 0}>
+          <div class="filter-clear">
+            <IconButton label="Очистить фильтр" size="sm" onClick={() => props.onFilterChange("")}>
+              <XIcon size={12} />
+            </IconButton>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

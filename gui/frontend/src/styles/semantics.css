@@ -1,0 +1,317 @@
+/* Layer 2: Neutral Accent-Free Translucent Semantic Tokens (Dark, Light & System) */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #141416;
+  --bg-surface: #1a1a1d;
+  --bg-elevated: #222226;
+  --bg-chrome: rgba(24, 24, 28, 0.86);
+  --bg-sidebar: rgba(22, 22, 26, 0.8);
+  --bg-header-glass: rgba(24, 24, 27, 0.84);
+  --bg-input: rgba(12, 12, 14, 0.78);
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+  --bg-row-selected: rgba(255, 255, 255, 0.095);
+  --bg-row-alt: rgba(255, 255, 255, 0.014);
+  --bg-scrim: rgba(0, 0, 0, 0.56);
+
+  --border-hairline: rgba(255, 255, 255, 0.065);
+  --border-subtle: rgba(255, 255, 255, 0.095);
+  --border-strong: rgba(255, 255, 255, 0.165);
+  --border-selected: rgba(255, 255, 255, 0.16);
+  --focus-ring: rgba(255, 255, 255, 0.14);
+  --inset-highlight: rgba(255, 255, 255, 0.07);
+
+  --text-primary: rgba(255, 255, 255, 0.91);
+  --text-secondary: rgba(255, 255, 255, 0.62);
+  --text-muted: rgba(255, 255, 255, 0.39);
+  --text-on-accent: #141416;
+
+  /* Accent-free monochrome controls */
+  --accent-primary: rgba(255, 255, 255, 0.88);
+  --accent-hover: #ffffff;
+  --accent-active: rgba(255, 255, 255, 0.76);
+  --accent-soft: rgba(255, 255, 255, 0.08);
+  --meter-fill: rgba(255, 255, 255, 0.52);
+
+  --btn-primary-bg: rgba(255, 255, 255, 0.12);
+  --btn-primary-hover: rgba(255, 255, 255, 0.17);
+  --btn-primary-active: rgba(255, 255, 255, 0.09);
+  --btn-primary-border: rgba(255, 255, 255, 0.19);
+  --btn-primary-text: var(--text-primary);
+
+  --welcome-halo: rgba(255, 255, 255, 0.08);
+  --shimmer-a: rgba(255, 255, 255, 0.04);
+  --shimmer-b: rgba(255, 255, 255, 0.09);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='rgba(255,255,255,0.52)' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.2 3.5 3.6 3.5-3.6'/%3E%3C/svg%3E");
+  --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23141416' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.2 2.3 2.3 4.7-5'/%3E%3C/svg%3E");
+
+  --json-key: #e4e4e7;
+  --json-punct: rgba(255, 255, 255, 0.36);
+  --json-string: #7dd3a8;
+  --json-number: #f5b971;
+  --json-boolean: #93c5fd;
+  --json-null: rgba(255, 255, 255, 0.48);
+
+  --status-ok: var(--ok-dark);
+  --status-ok-bg: rgba(74, 222, 128, 0.12);
+  --status-ok-border: rgba(74, 222, 128, 0.26);
+  --status-warn: var(--warn-dark);
+  --status-warn-bg: rgba(251, 191, 36, 0.12);
+  --status-warn-border: rgba(251, 191, 36, 0.26);
+  --status-danger: var(--danger-dark);
+  --status-danger-bg: rgba(248, 113, 113, 0.12);
+  --status-danger-border: rgba(248, 113, 113, 0.28);
+
+  --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.32), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --shadow-seg-thumb: 0 1px 3px rgba(0, 0, 0, 0.36), inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.08), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --shadow-dialog: 0 24px 68px rgba(0, 0, 0, 0.68), 0 0 0 0.5px rgba(255, 255, 255, 0.09), inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+  --shadow-card: 0 14px 40px rgba(0, 0, 0, 0.32), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg-canvas: #ffffff;
+    --bg-surface: #f6f6f8;
+    --bg-elevated: #ffffff;
+    --bg-chrome: rgba(246, 246, 248, 0.88);
+    --bg-sidebar: rgba(245, 245, 247, 0.86);
+    --bg-header-glass: rgba(248, 248, 250, 0.88);
+    --bg-input: #ffffff;
+    --bg-hover: rgba(0, 0, 0, 0.045);
+    --bg-active: rgba(0, 0, 0, 0.08);
+    --bg-row-selected: rgba(0, 0, 0, 0.072);
+    --bg-row-alt: rgba(0, 0, 0, 0.015);
+    --bg-scrim: rgba(24, 24, 27, 0.28);
+
+    --border-hairline: rgba(0, 0, 0, 0.06);
+    --border-subtle: rgba(0, 0, 0, 0.095);
+    --border-strong: rgba(0, 0, 0, 0.17);
+    --border-selected: rgba(0, 0, 0, 0.14);
+    --focus-ring: rgba(0, 0, 0, 0.11);
+    --inset-highlight: rgba(255, 255, 255, 0.8);
+
+    --text-primary: rgba(0, 0, 0, 0.88);
+    --text-secondary: rgba(0, 0, 0, 0.58);
+    --text-muted: rgba(0, 0, 0, 0.4);
+    --text-on-accent: #ffffff;
+
+    --accent-primary: rgba(0, 0, 0, 0.84);
+    --accent-hover: #000000;
+    --accent-active: rgba(0, 0, 0, 0.72);
+    --accent-soft: rgba(0, 0, 0, 0.06);
+    --meter-fill: rgba(0, 0, 0, 0.46);
+
+    --btn-primary-bg: #e7e7ec;
+    --btn-primary-hover: #dddde4;
+    --btn-primary-active: #d2d2dc;
+    --btn-primary-border: rgba(0, 0, 0, 0.16);
+    --btn-primary-text: var(--text-primary);
+
+    --welcome-halo: rgba(0, 0, 0, 0.045);
+    --shimmer-a: rgba(0, 0, 0, 0.035);
+    --shimmer-b: rgba(0, 0, 0, 0.075);
+
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='rgba(0,0,0,0.52)' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.2 3.5 3.6 3.5-3.6'/%3E%3C/svg%3E");
+    --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.2 2.3 2.3 4.7-5'/%3E%3C/svg%3E");
+
+    --json-key: #18181b;
+    --json-punct: rgba(0, 0, 0, 0.4);
+    --json-string: #15803d;
+    --json-number: #b45309;
+    --json-boolean: #1d4ed8;
+    --json-null: rgba(0, 0, 0, 0.45);
+
+    --status-ok: var(--ok-light);
+    --status-ok-bg: rgba(21, 128, 61, 0.08);
+    --status-ok-border: rgba(21, 128, 61, 0.24);
+    --status-warn: var(--warn-light);
+    --status-warn-bg: rgba(161, 98, 7, 0.08);
+    --status-warn-border: rgba(161, 98, 7, 0.24);
+    --status-danger: var(--danger-light);
+    --status-danger-bg: rgba(185, 28, 28, 0.08);
+    --status-danger-border: rgba(185, 28, 28, 0.24);
+
+    --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+    --shadow-seg-thumb: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+    --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+    --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+    --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+  }
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #ffffff;
+  --bg-surface: #f6f6f8;
+  --bg-elevated: #ffffff;
+  --bg-chrome: rgba(246, 246, 248, 0.88);
+  --bg-sidebar: rgba(245, 245, 247, 0.86);
+  --bg-header-glass: rgba(248, 248, 250, 0.88);
+  --bg-input: #ffffff;
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --bg-active: rgba(0, 0, 0, 0.08);
+  --bg-row-selected: rgba(0, 0, 0, 0.072);
+  --bg-row-alt: rgba(0, 0, 0, 0.015);
+  --bg-scrim: rgba(24, 24, 27, 0.28);
+
+  --border-hairline: rgba(0, 0, 0, 0.06);
+  --border-subtle: rgba(0, 0, 0, 0.095);
+  --border-strong: rgba(0, 0, 0, 0.17);
+  --border-selected: rgba(0, 0, 0, 0.14);
+  --focus-ring: rgba(0, 0, 0, 0.11);
+  --inset-highlight: rgba(255, 255, 255, 0.8);
+
+  --text-primary: rgba(0, 0, 0, 0.88);
+  --text-secondary: rgba(0, 0, 0, 0.58);
+  --text-muted: rgba(0, 0, 0, 0.4);
+  --text-on-accent: #ffffff;
+
+  --accent-primary: rgba(0, 0, 0, 0.84);
+  --accent-hover: #000000;
+  --accent-active: rgba(0, 0, 0, 0.72);
+  --accent-soft: rgba(0, 0, 0, 0.06);
+  --meter-fill: rgba(0, 0, 0, 0.46);
+
+  --btn-primary-bg: #e7e7ec;
+  --btn-primary-hover: #dddde4;
+  --btn-primary-active: #d2d2dc;
+  --btn-primary-border: rgba(0, 0, 0, 0.16);
+  --btn-primary-text: var(--text-primary);
+
+  --welcome-halo: rgba(0, 0, 0, 0.045);
+  --shimmer-a: rgba(0, 0, 0, 0.035);
+  --shimmer-b: rgba(0, 0, 0, 0.075);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='rgba(0,0,0,0.52)' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.2 3.5 3.6 3.5-3.6'/%3E%3C/svg%3E");
+  --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.2 2.3 2.3 4.7-5'/%3E%3C/svg%3E");
+
+  --json-key: #18181b;
+  --json-punct: rgba(0, 0, 0, 0.4);
+  --json-string: #15803d;
+  --json-number: #b45309;
+  --json-boolean: #1d4ed8;
+  --json-null: rgba(0, 0, 0, 0.45);
+
+  --status-ok: var(--ok-light);
+  --status-ok-bg: rgba(21, 128, 61, 0.08);
+  --status-ok-border: rgba(21, 128, 61, 0.24);
+  --status-warn: var(--warn-light);
+  --status-warn-bg: rgba(161, 98, 7, 0.08);
+  --status-warn-border: rgba(161, 98, 7, 0.24);
+  --status-danger: var(--danger-light);
+  --status-danger-bg: rgba(185, 28, 28, 0.08);
+  --status-danger-border: rgba(185, 28, 28, 0.24);
+
+  --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --shadow-seg-thumb: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: 400;
+  line-height: 1.44;
+  letter-spacing: -0.006em;
+  font-optical-sizing: auto;
+  font-synthesis-weight: none;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11" 1, "ss01" 1;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html.is-macos-tauri,
+html.is-macos-tauri body,
+html.is-macos-tauri #root,
+html.is-macos-tauri .app-shell {
+  background: transparent;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+input,
+textarea,
+select,
+pre,
+code {
+  caret-color: var(--text-primary);
+}
+
+input,
+textarea,
+pre,
+code,
+.selectable {
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 1.5px solid var(--border-strong);
+  outline-offset: 1px;
+}
+
+/* Proportional San Francisco with aligned tabular digits for sizes, ratios, counts, dates */
+.tabular {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* True monospace with tabular digits strictly for hashes, permissions, paths, and code */
+.mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 138, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 138, 0.48);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

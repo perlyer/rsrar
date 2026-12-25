@@ -1,0 +1,902 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { FLAG_DIR, type ViewportRow, decodeViewportPacket } from "../../ipc/binaryViewport";
+import { defaultExtractDirFor } from "../../ipc/formatters";
+import {
+  type AppSettingsDto,
+  type BreadcrumbNode,
+  DEFAULT_APP_SETTINGS,
+  type FolderTreeNode,
+  type SessionMeta,
+  type TaskSnapshot,
+  type ThemeMode,
+  type UpdateStatusDto,
+  appCheckUpdate,
+  appInstallUpdate,
+  appOpenUrl,
+  archiveClose,
+  archiveOpen,
+  isTauri,
+  liveEditCommit,
+  liveEditOpen,
+  pickArchiveFileDialog,
+  settingsGet,
+  startNativeDragOut,
+  subscribeQueueChannel,
+  takePendingOpenPaths,
+  taskEnqueueExtract,
+  taskEnqueueTest,
+  vaultSaveProfile,
+  vfsGetBreadcrumbs,
+  vfsGetFolderTree,
+  vfsGetViewport,
+  vfsSetEncoding,
+} from "../../ipc/client";
+import { Button } from "../../ui/primitives";
+import { ArchiveDiffDialog } from "../dialogs/ArchiveDiffDialog";
+import { BatchConvertDialog } from "../dialogs/BatchConvertDialog";
+import { CommandPaletteDialog } from "../dialogs/CommandPaletteDialog";
+import { ContentSearchDialog } from "../dialogs/ContentSearchDialog";
+import { CreateArchiveDialog } from "../dialogs/CreateArchiveDialog";
+import { ExtractDialog } from "../dialogs/ExtractDialog";
+import { PasswordPromptDialog } from "../dialogs/PasswordPromptDialog";
+import { PasswordVaultDialog } from "../dialogs/PasswordVaultDialog";
+import { RemoteOpenDialog } from "../dialogs/RemoteOpenDialog";
+import { SettingsDialog } from "../dialogs/SettingsDialog";
+import { QueueDrawer } from "../queue/QueueDrawer";
+import { QuickLookModal } from "../quicklook/QuickLookModal";
+import { ActionToolbar } from "./ActionToolbar";
+import { FolderTreeSidebar } from "./FolderTreeSidebar";
+import { InspectorPanel } from "./InspectorPanel";
+import { NavigationBar } from "./NavigationBar";
+import { StatusBar } from "./StatusBar";
+import { TitlebarTabs } from "./TitlebarTabs";
+import { VirtualTable } from "./VirtualTable";
+import { WelcomeDropzone } from "./WelcomeDropzone";
+
+interface TabState {
+  id: string;
+  session: SessionMeta | null;
+  dirNode: number;
+  history: number[];
+  historyPos: number;
+  rows: ViewportRow[];
+  totalRows: number;
+  startRow: number;
+  sortField: string;
+  sortAsc: boolean;
+  filterText: string;
+  selectedIds: number[];
+  tree: FolderTreeNode[];
+  breadcrumbs: BreadcrumbNode[];
+}
+
+function makeTab(): TabState {
+  return {
+    id: `tab-${Math.random().toString(36).slice(2, 9)}`,
+    session: null,
+    dirNode: 0,
+    history: [0],
+    historyPos: 0,
+    rows: [],
+    totalRows: 0,
+    startRow: 0,
+    sortField: "name",
+    sortAsc: true,
+    filterText: "",
+    selectedIds: [],
+    tree: [],
+    breadcrumbs: [],
+  };
+}
+
+const RECENT_KEY = "rsrar.recentArchives";
+const THEME_KEY = "rsrar.theme";
+
+function loadRecent(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function applyThemeMode(mode: ThemeMode) {
+  if (mode === "system") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", mode);
+  }
+}
+
+function rowHeightForDensity(density: AppSettingsDto["rowDensity"]): number {
+  if (density === "compact") return 24;
+  if (density === "comfortable") return 32;
+  return 28;
+}
+
+function applyVisualSettings(s: AppSettingsDto) {
+  applyThemeMode(s.theme);
+  document.documentElement.style.setProperty("--row-height", `${rowHeightForDensity(s.rowDensity)}px`);
+}
+
+function resolveDefaultExtractDir(source: string, cfg: AppSettingsDto): string {
+  if (cfg.defaultExtractDirMode === "custom" && cfg.customExtractDir.trim()) {
+    return cfg.customExtractDir.trim();
+  }
+  return defaultExtractDirFor(source);
+}
+
+export function ExplorerShell() {
+  const initialTab = makeTab();
+  const [tabs, setTabs] = createSignal<TabState[]>([initialTab]);
+  const [activeTabId, setActiveTabId] = createSignal(initialTab.id);
+  const [showTree, setShowTree] = createSignal(true);
+  const [showInspector, setShowInspector] = createSignal(true);
+  const [showQueue, setShowQueue] = createSignal(false);
+  const [editingPath, setEditingPath] = createSignal(false);
+  const [tasks, setTasks] = createSignal<TaskSnapshot[]>([]);
+  const [recentPaths, setRecentPaths] = createSignal<string[]>(loadRecent());
+  const [modal, setModal] = createSignal<string | null>(null);
+  const [quickLookRow, setQuickLookRow] = createSignal<ViewportRow | null>(null);
+  const [banner, setBanner] = createSignal<{ tone: "info" | "ok" | "error"; text: string } | null>(null);
+  const [pendingLiveEdit, setPendingLiveEdit] = createSignal<{ sessionId: number; nodeId: number } | null>(null);
+  const [pendingUpdate, setPendingUpdate] = createSignal<UpdateStatusDto | null>(null);
+  const [pwPrompt, setPwPrompt] = createSignal<{ source: string; tabId: string; invalid: boolean } | null>(null);
+  const [createSeedPaths, setCreateSeedPaths] = createSignal<string[]>([]);
+  const [externalDragOver, setExternalDragOver] = createSignal(false);
+  const [settings, setSettings] = createSignal<AppSettingsDto>(DEFAULT_APP_SETTINGS);
+
+  let filterInputEl: HTMLInputElement | undefined;
+  let addressInputEl: HTMLInputElement | undefined;
+
+  const activeTab = createMemo(() => tabs().find((t) => t.id === activeTabId()) ?? tabs()[0]);
+  const activeTree = createMemo(() => activeTab().tree);
+  const activeDirNode = createMemo(() => activeTab().dirNode);
+  const selectedSet = createMemo(() => new Set(activeTab().selectedIds));
+  const selectedRow = createMemo(() => {
+    const id = activeTab().selectedIds[0];
+    return id !== undefined ? activeTab().rows.find((r) => r.nodeId === id) ?? null : null;
+  });
+
+  const patchTab = (tabId: string, updater: (t: TabState) => TabState) => {
+    setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
+  };
+
+  const pushRecent = (path: string) => {
+    const next = [path, ...recentPaths().filter((p) => p !== path)].slice(0, 8);
+    setRecentPaths(next);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues.
+    }
+  };
+
+  const updateSettings = (next: AppSettingsDto) => {
+    setSettings(next);
+    applyVisualSettings(next);
+    try {
+      localStorage.setItem(THEME_KEY, next.theme);
+    } catch {
+      // Ignore storage quota issues.
+    }
+  };
+
+  const loadViewport = async (tabId: string, offset = 0, limit = 120) => {
+    const tab = tabs().find((t) => t.id === tabId);
+    if (!tab?.session || !isTauri()) return;
+    try {
+      const buf = await vfsGetViewport(
+        tab.session.sessionId,
+        tab.dirNode,
+        tab.sortField,
+        tab.sortAsc,
+        tab.filterText,
+        offset,
+        limit,
+      );
+      const packet = decodeViewportPacket(buf);
+      patchTab(tabId, (t) => ({
+        ...t,
+        totalRows: packet.totalFilteredRows,
+        startRow: offset,
+        rows: packet.rows,
+      }));
+    } catch (e) {
+      setBanner({ tone: "error", text: String(e) });
+    }
+  };
+
+  const openArchiveSource = async (source: string, targetTabId?: string, password?: string) => {
+    const trimmed = source.trim();
+    if (!trimmed || !isTauri()) return;
+    const tid = targetTabId ?? activeTab().id;
+    try {
+      setBanner(null);
+      const meta = await archiveOpen(trimmed, undefined, password);
+      const [tree, crumbs] = await Promise.all([
+        vfsGetFolderTree(meta.sessionId),
+        vfsGetBreadcrumbs(meta.sessionId, 0),
+      ]);
+      setPwPrompt(null);
+      patchTab(tid, (t) => ({
+        ...t,
+        session: meta,
+        dirNode: 0,
+        history: [0],
+        historyPos: 0,
+        selectedIds: [],
+        filterText: "",
+        tree,
+        breadcrumbs: crumbs,
+      }));
+      pushRecent(trimmed);
+      await loadViewport(tid, 0, 120);
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes("PASSWORD_REQUIRED:")) {
+        setPwPrompt({ source: trimmed, tabId: tid, invalid: false });
+        return;
+      }
+      if (msg.includes("PASSWORD_INVALID:")) {
+        setPwPrompt({ source: trimmed, tabId: tid, invalid: true });
+        return;
+      }
+      setBanner({ tone: "error", text: msg });
+    }
+  };
+
+  const navigateDir = (dirNode: number, pushHistory = true) => {
+    const tab = activeTab();
+    if (!tab.session || !isTauri()) return;
+    const tid = tab.id;
+    const sid = tab.session.sessionId;
+    const sortField = tab.sortField;
+    const sortAsc = tab.sortAsc;
+    const filterText = tab.filterText;
+    const nextHist = pushHistory
+      ? [...tab.history.slice(0, tab.historyPos + 1), dirNode]
+      : tab.history;
+    const nextHistPos = pushHistory ? nextHist.length - 1 : tab.historyPos;
+
+    void Promise.all([
+      vfsGetBreadcrumbs(sid, dirNode),
+      vfsGetViewport(sid, dirNode, sortField, sortAsc, filterText, 0, 120),
+    ])
+      .then(([crumbs, buf]) => {
+        const packet = decodeViewportPacket(buf);
+        patchTab(tid, (t) => ({
+          ...t,
+          dirNode,
+          history: nextHist,
+          historyPos: nextHistPos,
+          selectedIds: [],
+          breadcrumbs: crumbs,
+          totalRows: packet.totalFilteredRows,
+          startRow: 0,
+          rows: packet.rows,
+        }));
+      })
+      .catch((e) => setBanner({ tone: "error", text: String(e) }));
+  };
+
+  const goHistory = (delta: -1 | 1) => {
+    const tab = activeTab();
+    const nextPos = tab.historyPos + delta;
+    if (nextPos < 0 || nextPos >= tab.history.length || !tab.session || !isTauri()) return;
+    const node = tab.history[nextPos];
+    const tid = tab.id;
+    const sid = tab.session.sessionId;
+    void Promise.all([
+      vfsGetBreadcrumbs(sid, node),
+      vfsGetViewport(sid, node, tab.sortField, tab.sortAsc, tab.filterText, 0, 120),
+    ])
+      .then(([crumbs, buf]) => {
+        const packet = decodeViewportPacket(buf);
+        patchTab(tid, (t) => ({
+          ...t,
+          dirNode: node,
+          historyPos: nextPos,
+          selectedIds: [],
+          breadcrumbs: crumbs,
+          totalRows: packet.totalFilteredRows,
+          startRow: 0,
+          rows: packet.rows,
+        }));
+      })
+      .catch((e) => setBanner({ tone: "error", text: String(e) }));
+  };
+
+  const goUp = () => {
+    const crumbs = activeTab().breadcrumbs;
+    if (crumbs.length >= 2) {
+      navigateDir(crumbs[crumbs.length - 2].node_id);
+    } else if (activeTab().dirNode !== 0) {
+      navigateDir(0);
+    }
+  };
+
+  const newTab = () => {
+    const next = makeTab();
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.id);
+  };
+
+  const closeTab = (id: string) => {
+    const target = tabs().find((t) => t.id === id);
+    if (target?.session && isTauri()) {
+      void archiveClose(target.session.sessionId);
+    }
+    const remaining = tabs().filter((t) => t.id !== id);
+    if (remaining.length === 0) {
+      const fresh = makeTab();
+      setTabs([fresh]);
+      setActiveTabId(fresh.id);
+      return;
+    }
+    setTabs(remaining);
+    if (activeTabId() === id) {
+      setActiveTabId(remaining[remaining.length - 1].id);
+    }
+  };
+
+  const handleSort = (field: string) => {
+    const tab = activeTab();
+    const nextAsc = tab.sortField === field ? !tab.sortAsc : true;
+    patchTab(tab.id, (t) => ({ ...t, sortField: field, sortAsc: nextAsc }));
+    void loadViewport(tab.id, 0, 120);
+  };
+
+  const handleOpenRow = (row: ViewportRow) => {
+    if ((row.flags & FLAG_DIR) !== 0) navigateDir(row.nodeId);
+    else setQuickLookRow(row);
+  };
+
+  const handleEncodingChange = async (label: string) => {
+    const tab = activeTab();
+    if (!tab.session || !isTauri()) return;
+    await vfsSetEncoding(tab.session.sessionId, label);
+    patchTab(tab.id, (t) => (t.session ? { ...t, session: { ...t.session, activeEncoding: label } } : t));
+    await loadViewport(tab.id, tab.startRow, 120);
+  };
+
+  const handleExtractHere = async () => {
+    const tab = activeTab();
+    if (!tab.session || !isTauri()) return;
+    const cfg = settings();
+    try {
+      const dest = resolveDefaultExtractDir(tab.session.source, cfg);
+      const ow = cfg.defaultOverwrite === "prompt" ? "always" : cfg.defaultOverwrite;
+      await taskEnqueueExtract(
+        tab.session.sessionId,
+        tab.selectedIds,
+        dest,
+        cfg.defaultSmartExtract,
+        ow,
+        cfg.preserveMotw,
+        false,
+      );
+      setShowQueue(true);
+      setBanner({ tone: "ok", text: `Извлечение запущено в ${dest}` });
+    } catch (e) {
+      setBanner({ tone: "error", text: String(e) });
+    }
+  };
+
+  const handleTestArchive = async () => {
+    const tab = activeTab();
+    if (!tab.session || !isTauri()) return;
+    try {
+      await taskEnqueueTest(tab.session.sessionId);
+      setShowQueue(true);
+    } catch (e) {
+      setBanner({ tone: "error", text: String(e) });
+    }
+  };
+
+  const handleLiveEdit = async () => {
+    const tab = activeTab();
+    const id = tab.selectedIds[0];
+    if (!tab.session || id === undefined || !isTauri()) return;
+    try {
+      const tmp = await liveEditOpen(tab.session.sessionId, id);
+      setBanner({ tone: "info", text: `Открыто для правки: ${tmp}` });
+    } catch (e) {
+      setBanner({ tone: "error", text: String(e) });
+    }
+  };
+
+  const handleLiveEditCommit = async () => {
+    const pending = pendingLiveEdit();
+    if (!pending || !isTauri()) return;
+    try {
+      const updated = await liveEditCommit(pending.sessionId, pending.nodeId);
+      const tab = tabs().find((t) => t.session?.sessionId === pending.sessionId);
+      if (tab) {
+        patchTab(tab.id, (t) => ({ ...t, session: updated }));
+        await loadViewport(tab.id, tab.startRow, 120);
+      }
+      setPendingLiveEdit(null);
+      setBanner({ tone: "ok", text: "Изменения сохранены в архив" });
+    } catch (e) {
+      setBanner({ tone: "error", text: String(e) });
+    }
+  };
+
+  const handlePickArchive = async () => {
+    if (!isTauri()) return;
+    try {
+      const picked = await pickArchiveFileDialog();
+      if (picked) await openArchiveSource(picked);
+    } catch (e) {
+      setBanner({ tone: "error", text: String(e) });
+    }
+  };
+
+  const dispatchAction = (id: string) => {
+    if (id === "open") void handlePickArchive();
+    else if (id === "test") void handleTestArchive();
+    else if (id === "extract-here") void handleExtractHere();
+    else setModal(id);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (mod && key === "o") {
+      e.preventDefault();
+      void handlePickArchive();
+    } else if (mod && key === "t") {
+      e.preventDefault();
+      newTab();
+    } else if (mod && key === "w") {
+      e.preventDefault();
+      closeTab(activeTabId());
+    } else if (mod && key === "k") {
+      e.preventDefault();
+      setModal("palette");
+    } else if (mod && key === "u") {
+      e.preventDefault();
+      setModal("remote");
+    } else if (mod && key === "n") {
+      e.preventDefault();
+      setCreateSeedPaths([]);
+      setModal("create");
+    } else if (mod && key === "e") {
+      if (activeTab().session) {
+        e.preventDefault();
+        setModal("extract");
+      }
+    } else if (mod && key === "b") {
+      e.preventDefault();
+      setShowTree(!showTree());
+    } else if (mod && key === "i") {
+      e.preventDefault();
+      setShowInspector(!showInspector());
+    } else if (mod && key === "j") {
+      e.preventDefault();
+      setShowQueue(!showQueue());
+    } else if (mod && key === ",") {
+      e.preventDefault();
+      setModal("settings");
+    } else if (mod && key === "l") {
+      e.preventDefault();
+      setEditingPath(true);
+      queueMicrotask(() => addressInputEl?.focus());
+    } else if (mod && e.shiftKey && key === "f") {
+      e.preventDefault();
+      if (activeTab().session) setModal("search-content");
+    } else if (mod && key === "f") {
+      e.preventDefault();
+      filterInputEl?.focus();
+    } else if (e.key === "F4" && activeTab().session) {
+      e.preventDefault();
+      void handleLiveEdit();
+    } else if (e.key === "Escape" && !modal() && !quickLookRow() && !pwPrompt() && !editingPath()) {
+      const tab = activeTab();
+      if (tab.filterText) {
+        patchTab(tab.id, (t) => ({ ...t, filterText: "" }));
+        void loadViewport(tab.id, 0, 120);
+      } else if (tab.selectedIds.length > 0) {
+        patchTab(tab.id, (t) => ({ ...t, selectedIds: [] }));
+      }
+    }
+  };
+
+  onMount(() => {
+    const isMacTauri = isTauri() && /mac/i.test(navigator.platform || navigator.userAgent);
+    if (isMacTauri) {
+      document.documentElement.classList.add("is-macos-tauri");
+      onCleanup(() => document.documentElement.classList.remove("is-macos-tauri"));
+    }
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY) as ThemeMode | null;
+      if (savedTheme === "dark" || savedTheme === "light" || savedTheme === "system") {
+        setSettings((prev) => ({ ...prev, theme: savedTheme }));
+        applyThemeMode(savedTheme);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    window.addEventListener("keydown", onKeyDown);
+    if (isTauri()) {
+      void settingsGet()
+        .then((loaded) => {
+          const merged = { ...DEFAULT_APP_SETTINGS, ...loaded };
+          setSettings(merged);
+          applyVisualSettings(merged);
+          setShowTree(merged.showTreeByDefault);
+          setShowInspector(merged.showInspectorByDefault);
+          if (merged.autoUpdate) {
+            void appCheckUpdate()
+              .then((u) => {
+                if (u.status === "available") {
+                  setPendingUpdate(u);
+                  setBanner({ tone: "info", text: u.message });
+                }
+              })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+      void subscribeQueueChannel((list) => setTasks(list));
+      const cleanups: Array<() => void> = [];
+      void listen<{ session_id: number; node_id: number; archive_path: string }>(
+        "rsrar://live-edit-changed",
+        (ev) => {
+          setPendingLiveEdit({ sessionId: ev.payload.session_id, nodeId: ev.payload.node_id });
+          setBanner({ tone: "info", text: `Файл изменён: ${ev.payload.archive_path}` });
+        },
+      ).then((fn) => cleanups.push(fn));
+      void listen<string>("rsrar://tray-action", (ev) => {
+        if (ev.payload === "create" || ev.payload === "convert") setModal(ev.payload);
+      }).then((fn) => cleanups.push(fn));
+      void (async () => {
+        cleanups.push(
+          await listen<string>("rsrar://open-path", (ev) => {
+            if (ev.payload) void openArchiveSource(ev.payload);
+          }),
+        );
+        cleanups.push(
+          await listen<string[]>("rsrar://open-args", (ev) => {
+            const candidate = ev.payload.find((a, i) => i > 0 && !a.startsWith("-"));
+            if (candidate) void openArchiveSource(candidate);
+          }),
+        );
+        const pending = await takePendingOpenPaths();
+        const last = pending[pending.length - 1];
+        if (last && activeTab().session?.source !== last) {
+          await openArchiveSource(last);
+        }
+      })();
+      const ARCHIVE_DROP_RE =
+        /\.(rar|zip|7z|tar|tgz|tzst|txz|tbz2|zst|gz|xz|bz2|lz4|br|rsrar|iso|udf|dmg|wim|cab|msi|deb|rpm|squashfs|appimage|\d{3})$/i;
+      void getCurrentWebview()
+        .onDragDropEvent((ev) => {
+          if (ev.payload.type === "enter" || ev.payload.type === "over") {
+            setExternalDragOver(true);
+          } else if (ev.payload.type === "leave") {
+            setExternalDragOver(false);
+          } else if (ev.payload.type === "drop") {
+            setExternalDragOver(false);
+            const dropped = ev.payload.paths;
+            if (dropped.length === 1 && ARCHIVE_DROP_RE.test(dropped[0])) {
+              void openArchiveSource(dropped[0]);
+            } else if (dropped.length > 0) {
+              setCreateSeedPaths(dropped);
+              setModal("create");
+            }
+          }
+        })
+        .then((fn) => cleanups.push(fn));
+      onCleanup(() => cleanups.forEach((fn) => fn()));
+    }
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+  });
+
+  const activeTaskCount = () => tasks().filter((t) => t.status === "running").length;
+  const archiveName = () => {
+    const src = activeTab().session?.source ?? "";
+    return src.split(/[/\\]/).pop() || src;
+  };
+
+  return (
+    <div class="app-shell">
+      <TitlebarTabs
+        tabs={tabs().map((t) => ({ id: t.id, session: t.session }))}
+        activeTabId={activeTab().id}
+        activeTaskCount={activeTaskCount()}
+        onSelectTab={(id) => setActiveTabId(id)}
+        onCloseTab={closeTab}
+        onNewTab={newTab}
+        onOpenPalette={() => setModal("palette")}
+      />
+
+      <ActionToolbar
+        hasSession={!!activeTab().session}
+        hasSelection={activeTab().selectedIds.length > 0}
+        showTree={showTree()}
+        showInspector={showInspector()}
+        showQueue={showQueue()}
+        activeTaskCount={activeTaskCount()}
+        onExtractHere={() => void handleExtractHere()}
+        onExtractDialog={() => setModal("extract")}
+        onCreate={() => {
+          setCreateSeedPaths([]);
+          setModal("create");
+        }}
+        onPreview={() => {
+          const row = selectedRow();
+          if (row) setQuickLookRow(row);
+        }}
+        onTest={() => void handleTestArchive()}
+        onLiveEdit={() => void handleLiveEdit()}
+        onSearchContent={() => setModal("search-content")}
+        onToolAction={dispatchAction}
+        onToggleTree={() => setShowTree(!showTree())}
+        onToggleInspector={() => setShowInspector(!showInspector())}
+        onToggleQueue={() => setShowQueue(!showQueue())}
+      />
+
+      <NavigationBar
+        hasSession={!!activeTab().session}
+        source={activeTab().session?.source ?? ""}
+        breadcrumbs={activeTab().breadcrumbs}
+        canGoBack={activeTab().historyPos > 0}
+        canGoForward={activeTab().historyPos < activeTab().history.length - 1}
+        canGoUp={activeTab().dirNode !== 0}
+        filterText={activeTab().filterText}
+        editingPath={editingPath()}
+        onSetEditingPath={setEditingPath}
+        onBack={() => goHistory(-1)}
+        onForward={() => goHistory(1)}
+        onUp={goUp}
+        onNavigateDir={(nid) => navigateDir(nid)}
+        onOpenPath={(p) => void openArchiveSource(p)}
+        onFilterChange={(text) => {
+          const tid = activeTab().id;
+          patchTab(tid, (t) => ({ ...t, filterText: text }));
+          void loadViewport(tid, 0, 120);
+        }}
+        filterInputRef={(el) => (filterInputEl = el)}
+        addressInputRef={(el) => (addressInputEl = el)}
+      />
+
+      <Show when={banner()}>
+        {(b) => (
+          <div class={`banner ${b().tone === "error" ? "banner--error" : b().tone === "ok" ? "banner--ok" : ""}`}>
+            <span>{b().text}</span>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <Show when={pendingLiveEdit()}>
+                <Button variant="primary" size="sm" onClick={() => void handleLiveEditCommit()}>
+                  Обновить в архиве
+                </Button>
+              </Show>
+              <Show when={pendingUpdate()}>
+                {(upd) => (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      if (upd().canInstall) {
+                        void appInstallUpdate()
+                          .then((ver) => {
+                            setPendingUpdate(null);
+                            setBanner({
+                              tone: "ok",
+                              text: `Обновление v${ver} установлено. Перезапустите rsrar.`,
+                            });
+                          })
+                          .catch((err) => setBanner({ tone: "error", text: String(err) }));
+                      } else if (upd().downloadUrl) {
+                        void appOpenUrl(upd().downloadUrl!);
+                      } else {
+                        setModal("settings");
+                      }
+                    }}
+                  >
+                    {upd().canInstall ? `Установить v${upd().latestVersion}` : "Открыть релиз"}
+                  </Button>
+                )}
+              </Show>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setBanner(null);
+                  setPendingLiveEdit(null);
+                  setPendingUpdate(null);
+                }}
+              >
+                Скрыть
+              </Button>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      <div class="main-split">
+        <Show
+          when={activeTab().session}
+          fallback={
+            <WelcomeDropzone
+              recentPaths={recentPaths()}
+              externalDragOver={externalDragOver()}
+              onPickArchive={() => void handlePickArchive()}
+              onCreate={() => {
+                setCreateSeedPaths([]);
+                setModal("create");
+              }}
+              onRemote={() => setModal("remote")}
+              onOpenPath={(p) => void openArchiveSource(p)}
+            />
+          }
+        >
+          {(sess) => (
+            <>
+              <Show when={showTree()}>
+                <FolderTreeSidebar
+                  nodes={activeTree()}
+                  activeDir={activeDirNode()}
+                  archiveName={archiveName()}
+                  onSelectDir={(nid) => navigateDir(nid)}
+                />
+              </Show>
+
+              <VirtualTable
+                dirNode={activeDirNode()}
+                rows={activeTab().rows}
+                totalRows={activeTab().totalRows}
+                startRow={activeTab().startRow}
+                rowHeight={rowHeightForDensity(settings().rowDensity)}
+                selectedIds={selectedSet()}
+                showParentRow={activeTab().dirNode !== 0}
+                sortField={activeTab().sortField}
+                sortAsc={activeTab().sortAsc}
+                filterText={activeTab().filterText}
+                onResetFilter={() => {
+                  const tid = activeTab().id;
+                  patchTab(tid, (t) => ({ ...t, filterText: "" }));
+                  void loadViewport(tid, 0, 120);
+                }}
+                onSort={handleSort}
+                onRangeChange={(off, lim) => void loadViewport(activeTab().id, off, lim)}
+                onSelect={(ids) => patchTab(activeTab().id, (t) => ({ ...t, selectedIds: ids }))}
+                onOpenRow={handleOpenRow}
+                onGoUp={goUp}
+                onQuickLook={(row) => setQuickLookRow(row)}
+                onExtractSelection={() => setModal("extract")}
+                onLiveEditSelection={() => void handleLiveEdit()}
+                onDragOut={(ids) => {
+                  if (isTauri()) void startNativeDragOut(sess().sessionId, ids);
+                }}
+              />
+
+              <Show when={showInspector()}>
+                <InspectorPanel
+                  session={sess()}
+                  selectedRow={selectedRow()}
+                  currentRows={activeTab().rows}
+                  selectedCount={activeTab().selectedIds.length}
+                  autoPreviewReadme={settings().autoPreviewReadme}
+                  onEncodingChange={(lbl) => void handleEncodingChange(lbl)}
+                  onPreview={(row) => setQuickLookRow(row)}
+                  onExtractSelected={() => setModal("extract")}
+                  onNavigateDir={(nid) => navigateDir(nid)}
+                />
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
+
+      <Show when={showQueue()}>
+        <QueueDrawer tasks={tasks()} onClose={() => setShowQueue(false)} />
+      </Show>
+
+      <StatusBar
+        session={activeTab().session}
+        selectedCount={activeTab().selectedIds.length}
+        filteredCount={activeTab().totalRows}
+        onEncodingChange={(lbl) => void handleEncodingChange(lbl)}
+      />
+
+      <Show when={modal() === "create"}>
+        <CreateArchiveDialog
+          settings={settings()}
+          initialInputs={createSeedPaths()}
+          onClose={() => {
+            setCreateSeedPaths([]);
+            setModal(null);
+          }}
+          onStarted={() => setShowQueue(true)}
+        />
+      </Show>
+      <Show when={modal() === "extract" && activeTab().session}>
+        {(s) => (
+          <ExtractDialog
+            sessionId={s().sessionId}
+            archiveSource={s().source}
+            selectedNodeIds={activeTab().selectedIds}
+            settings={settings()}
+            onClose={() => setModal(null)}
+            onStarted={() => setShowQueue(true)}
+          />
+        )}
+      </Show>
+      <Show when={modal() === "palette"}>
+        <CommandPaletteDialog onClose={() => setModal(null)} onAction={dispatchAction} />
+      </Show>
+      <Show when={modal() === "remote"}>
+        <RemoteOpenDialog onClose={() => setModal(null)} onOpenUrl={(u) => void openArchiveSource(u)} />
+      </Show>
+      <Show when={modal() === "convert"}>
+        <BatchConvertDialog onClose={() => setModal(null)} onStarted={() => setShowQueue(true)} />
+      </Show>
+      <Show when={modal() === "diff"}>
+        <ArchiveDiffDialog onClose={() => setModal(null)} />
+      </Show>
+      <Show when={modal() === "search-content" && activeTab().session}>
+        {(s) => (
+          <ContentSearchDialog
+            sessionId={s().sessionId}
+            onSelectPath={(path) => {
+              const leaf = path.split("/").pop() || path;
+              const tid = activeTab().id;
+              patchTab(tid, (t) => ({ ...t, filterText: leaf }));
+              void loadViewport(tid, 0, 120);
+            }}
+            onClose={() => setModal(null)}
+          />
+        )}
+      </Show>
+      <Show when={modal() === "vault"}>
+        <PasswordVaultDialog onClose={() => setModal(null)} />
+      </Show>
+      <Show when={modal() === "settings"}>
+        <SettingsDialog
+          settings={settings()}
+          onUpdateSettings={updateSettings}
+          onClearRecent={() => {
+            setRecentPaths([]);
+            try {
+              localStorage.removeItem(RECENT_KEY);
+            } catch {
+              // Ignore storage errors.
+            }
+          }}
+          onClose={() => setModal(null)}
+        />
+      </Show>
+      <Show when={quickLookRow() && activeTab().session}>
+        {(s) => (
+          <QuickLookModal
+            sessionId={s().sessionId}
+            row={quickLookRow()!}
+            onClose={() => setQuickLookRow(null)}
+          />
+        )}
+      </Show>
+      <Show when={pwPrompt()}>
+        {(prompt) => (
+          <PasswordPromptDialog
+            source={prompt().source}
+            invalidAttempt={prompt().invalid}
+            onClose={() => setPwPrompt(null)}
+            onSubmit={(pw, saveToVault) => {
+              const label = prompt().source.split(/[/\\]/).pop() || "archive";
+              if (saveToVault && isTauri()) {
+                void vaultSaveProfile(label, "Автосохранение", pw).catch(() => {});
+              }
+              void openArchiveSource(prompt().source, prompt().tabId, pw);
+            }}
+          />
+        )}
+      </Show>
+    </div>
+  );
+}

@@ -1,0 +1,95 @@
+import { For, Show } from "solid-js";
+import type { SessionMeta } from "../../ipc/client";
+import { SystemFileIcon } from "../../ui/SystemFileIcon";
+import { CloudIcon, PlusIcon, SearchIcon, XIcon } from "../../ui/icons";
+import { Badge, IconButton, Kbd } from "../../ui/primitives";
+
+export interface TabHeaderInfo {
+  id: string;
+  session: SessionMeta | null;
+}
+
+export interface TitlebarTabsProps {
+  tabs: TabHeaderInfo[];
+  activeTabId: string;
+  activeTaskCount: number;
+  onSelectTab: (id: string) => void;
+  onCloseTab: (id: string) => void;
+  onNewTab: () => void;
+  onOpenPalette: () => void;
+}
+
+function fileNameOf(source: string): string {
+  const parts = source.split(/[/\\]/);
+  return parts[parts.length - 1] || source;
+}
+
+export function TitlebarTabs(props: TitlebarTabsProps) {
+  const activeSession = () => props.tabs.find((t) => t.id === props.activeTabId)?.session ?? null;
+
+  return (
+    <header class="titlebar">
+      <div class="tab-strip" role="tablist" aria-label="Вкладки архивов">
+        <For each={props.tabs}>
+          {(tab) => {
+            const name = () => (tab.session ? fileNameOf(tab.session.source) : "Новая вкладка");
+            return (
+              <div
+                role="tab"
+                aria-selected={tab.id === props.activeTabId}
+                class={`tab-item ${tab.id === props.activeTabId ? "active" : ""}`}
+                onClick={() => props.onSelectTab(tab.id)}
+              >
+                <Show when={tab.session}>
+                  <SystemFileIcon name={name()} size={14} />
+                </Show>
+                <span class="tab-label">{name()}</span>
+                <Show when={props.tabs.length > 1}>
+                  <button
+                    type="button"
+                    class="tab-close"
+                    aria-label="Закрыть вкладку"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      props.onCloseTab(tab.id);
+                    }}
+                  >
+                    <XIcon size={11} />
+                  </button>
+                </Show>
+              </div>
+            );
+          }}
+        </For>
+        <IconButton label="Новая вкладка (⌘T)" size="sm" onClick={() => props.onNewTab()}>
+          <PlusIcon size={13} />
+        </IconButton>
+      </div>
+
+      <div class="titlebar-right">
+        <Show when={activeSession()?.isRemote}>
+          <Badge>
+            <CloudIcon size={11} />
+            Range {activeSession()!.trafficSavedPct.toFixed(0)}%
+          </Badge>
+        </Show>
+        <Show when={props.activeTaskCount > 0}>
+          <Badge>
+            <span class="status-dot-live" aria-hidden="true" />
+            <span class="tabular">{props.activeTaskCount} в работе</span>
+          </Badge>
+        </Show>
+        <button
+          type="button"
+          class="cmd-trigger"
+          onClick={() => props.onOpenPalette()}
+          title="Палитра команд (⌘K)"
+        >
+          <SearchIcon size={12} />
+          <span>Команды</span>
+          <Kbd>⌘K</Kbd>
+        </button>
+      </div>
+    </header>
+  );
+}

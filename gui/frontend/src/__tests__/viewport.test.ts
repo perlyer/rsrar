@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_SAFE_SCROLL_PX,
+  RSRQ_HEADER_LEN,
+  RSRQ_MAGIC,
+  RSRQ_TASK_FIXED_LEN,
+  RSRV_HEADER_LEN,
+  RSRV_MAGIC,
+  RSRV_ROW_FIXED_LEN,
+  computeScrollMetrics,
+  decodeQueuePacket,
+  decodeViewportPacket,
+  rowToScrollTop,
+  scrollTopToRow,
+} from "../ipc/binaryViewport";
+
+function buildRsrqPacket(): ArrayBuffer {
+  const enc = new TextEncoder();
+  const id = enc.encode("t1");
+  const label = enc.encode("Распаковка");
+  const phase = enc.encode("extracting");
+  const entry = enc.encode("a/b.txt");
+  const total = RSRQ_HEADER_LEN + RSRQ_TASK_FIXED_LEN + id.length + label.length + phase.length + entry.length + 12;
+  const buf = new ArrayBuffer(total);
+  const v = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  v.setUint32(0, RSRQ_MAGIC, true);
+  v.setUint16(4, 1, true);
+  let pos = RSRQ_HEADER_LEN;
+  v.setUint8(pos, 1); // running
+  v.setUint8(pos + 1, 3); // high
+  v.setUint8(pos + 2, 2); // 2 speed samples
+  v.setUint8(pos + 3, 1); // 1 ratio sample
+  v.setUint16(pos + 4, id.length, true);
+  v.setUint16(pos + 6, label.length, true);
+  v.setUint16(pos + 8, entry.length, true);
+  v.setUint16(pos + 10, 0, true);
+  v.setUint16(pos + 12, phase.length, true);
+  v.setBigUint64(pos + 16, 500n, true);
+  v.setBigUint64(pos + 24, 1000n, true);
+  v.setBigUint64(pos + 32, 250n, true);
+  v.setBigUint64(pos + 40, 2n, true);
+  v.setBigUint64(pos + 48, 2048n, true);
+  v.setBigUint64(pos + 56, 3000n, true);
+  v.setFloat32(pos + 64, 50.0, true);
+  pos += RSRQ_TASK_FIXED_LEN;
+  bytes.set(id, pos); pos += id.length;
+  bytes.set(label, pos); pos += label.length;
+  bytes.set(phase, pos); pos += phase.length;
+  bytes.set(entry, pos); pos += entry.length;
+  v.setFloat32(pos, 12.5, true); pos += 4;
+  v.setFloat32(pos, 25.0, true); pos += 4;
+  v.setFloat32(pos, 50.0, true);
+  return buf;
+}
+
+function buildRsrvPacket(name: string): ArrayBuffer {
+  const nameBytes = new TextEncoder().encode(name);
+  const buf = new ArrayBuffer(RSRV_HEADER_LEN + RSRV_ROW_FIXED_LEN + nameBytes.length);
+  const v = new DataView(buf);
+  v.setUint32(0, RSRV_MAGIC, true);
+  v.setUint32(4, 2_000_000, true);
+  v.setBigUint64(8, 123_456n, true);
+  v.setBigUint64(16, 65_432n, true);
+
+  v.setUint32(24, 42, true);
+  v.setUint16(28, 4, true); // encrypted
+  v.setUint16(30, 6, true); // Zstd
+  v.setBigUint64(32, 4096n, true);
+  v.setBigUint64(40, 1024n, true);
+  v.setBigInt64(48, 1_766_654_000n, true);
+  v.setBigInt64(56, 1_766_650_000n, true);
+  v.setUint32(64, 0xdeadbeef, true);
+  v.setUint32(68, 7, true);
+  v.setUint16(72, 0o644, true);
+  v.setUint16(74, nameBytes.length, true);
+  new Uint8Array(buf, 76).set(nameBytes);
+  return buf;
+}
+
+describe("RSRV binary viewport protocol", () => {
+  it("decodes header and UTF-8 row record without JSON", () => {
+    const packet = decodeViewportPacket(buildRsrvPacket("отчёт_2026.txt"));
+    expect(packet.totalFilteredRows).toBe(2_000_000);
+    expect(packet.totalUncompressedBytes).toBe(123_456n);
+    expect(packet.rows).toHaveLength(1);
+    expect(packet.rows[0].nodeId).toBe(42);
+    expect(packet.rows[0].name).toBe("отчёт_2026.txt");
+    expect(packet.rows[0].mtimeUnixSec).toBe(1_766_654_000n);
+    expect(packet.rows[0].ctimeUnixSec).toBe(1_766_650_000n);
+    expect(packet.rows[0].childCount).toBe(7);
+    expect(packet.rows[0].crc32).toBe(0xdeadbeef);
+  });
+
+  it("scales 2,000,000 rows safely below Blink/WebKit 33.5M px ceiling", () => {
+    const total = 2_000_000;
+    const rh = 28;
+    const vh = 600;
+    const m = computeScrollMetrics(total, rh, vh);
+    expect(m.scrollHeight).toBe(MAX_SAFE_SCROLL_PX);
+    expect(m.scale).toBeGreaterThan(3.0);
+
+    expect(scrollTopToRow(0, rh, m, total)).toBe(0);
+    const midTop = rowToScrollTop(1_000_000, rh, m);
+    expect(Math.abs(scrollTopToRow(midTop, rh, m, total) - 1_000_000)).toBeLessThanOrEqual(2);
+    const endTop = rowToScrollTop(total - 1, rh, m);
+    expect(Math.abs(scrollTopToRow(endTop, rh, m, total) - (total - 1))).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("RSRQ binary queue telemetry protocol", () => {
+  it("decodes task telemetry frame and sparkline rings without JSON", () => {
+    const tasks = decodeQueuePacket(buildRsrqPacket());
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].id).toBe("t1");
+    expect(tasks[0].label).toBe("Распаковка");
+    expect(tasks[0].status).toBe("running");
+    expect(tasks[0].priority).toBe("high");
+    expect(tasks[0].phase).toBe("extracting");
+    expect(tasks[0].current_entry).toBe("a/b.txt");
+    expect(tasks[0].eta_ms).toBe(3000);
+    expect(tasks[0].speed_history).toEqual([12.5, 25.0]);
+    expect(tasks[0].ratio_history).toEqual([50.0]);
+  });
+});

@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for rsrar explorer and quick-progress windows",
+  "windows": ["explorer", "quick-progress"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-progress-bar",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "notification:default",
+    "updater:default"
+  ]
+}

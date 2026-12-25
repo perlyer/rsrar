@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "rsrar",
+  "version": "0.1.0",
+  "identifier": "dev.rsrar.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm --dir ../frontend dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm --dir ../frontend build",
+    "frontendDist": "../frontend/dist",
+    "removeUnusedCommands": true
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "explorer",
+        "title": "rsrar",
+        "url": "explorer.html",
+        "width": 1200,
+        "height": 760,
+        "minWidth": 780,
+        "minHeight": 500,
+        "decorations": true,
+        "transparent": true,
+        "acceptFirstMouse": true,
+        "visible": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' tauri: http://tauri.localhost rsrar-preview: http://rsrar-preview.localhost; connect-src 'self' ipc: http://ipc.localhost tauri: http://tauri.localhost rsrar-preview: http://rsrar-preview.localhost; img-src 'self' data: blob: tauri: http://tauri.localhost rsrar-preview: http://rsrar-preview.localhost; media-src 'self' blob: rsrar-preview: http://rsrar-preview.localhost; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyMEIyQ0FBNDYxMkM4ODgKUldTSXlCSkdxaXdMc3E4QWpMYjB6WkdoUkFXUnM0SnUwcWNvM3pob2hoVDdod2tPYmZVUGpOeVoK",
+      "endpoints": [
+        "https://github.com/perlyer/rsrar/releases/latest/download/latest.json"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

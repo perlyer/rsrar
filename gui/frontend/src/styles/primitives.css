@@ -1,0 +1,38 @@
+/* Layer 1: Primitive Design Tokens — Apple-Calibrated Neutral Monochrome System */
+:root {
+  /* Functional status hues (used strictly for real errors/warnings/success) */
+  --ok-dark: #4ade80;
+  --ok-light: #15803d;
+  --warn-dark: #fbbf24;
+  --warn-light: #a16207;
+  --danger-dark: #f87171;
+  --danger-light: #b91c1c;
+
+  /* Native optical San Francisco & SF Mono stacks */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  /* Refined type scale */
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-base: 13px;
+  --text-md: 15px;
+  --text-lg: 20px;
+
+  /* Geometry & rhythm */
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --row-height: 28px;
+
+  /* Apple fluid motion tokens (all routine transitions <= 150ms) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --dur-press: 85ms;
+  --dur-fast: 120ms;
+  --dur-norm: 150ms;
+}

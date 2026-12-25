@@ -1,0 +1,93 @@
+import { For, Show, createSignal } from "solid-js";
+import { isTauri } from "../../ipc/client";
+import { SystemFileIcon } from "../../ui/SystemFileIcon";
+import { CloudIcon, FolderOpenIcon, PlusIcon, RsrarBrandMark } from "../../ui/icons";
+import { Button, Kbd } from "../../ui/primitives";
+
+export interface WelcomeDropzoneProps {
+  recentPaths: string[];
+  externalDragOver?: boolean;
+  onPickArchive: () => void;
+  onCreate: () => void;
+  onRemote: () => void;
+  onOpenPath: (path: string) => void;
+}
+
+export function WelcomeDropzone(props: WelcomeDropzoneProps) {
+  const [dragOver, setDragOver] = createSignal(false);
+  const isOver = () => dragOver() || !!props.externalDragOver;
+
+  return (
+    <section
+      class="welcome"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+      }}
+    >
+      <div class={`welcome-surface ${isOver() ? "dragover" : ""}`}>
+        <div class="welcome-icon-wrap">
+          <Show when={isTauri()} fallback={<RsrarBrandMark size={84} />}>
+            <img
+              src="rsrar-preview://localhost/icon/app"
+              width={84}
+              height={84}
+              alt="rsrar"
+              draggable={false}
+              style={{ width: "84px", height: "84px", "border-radius": "19px", display: "block" }}
+            />
+          </Show>
+        </div>
+        <h1 class="welcome-title">rsrar</h1>
+        <p class="welcome-desc">
+          Перетащите архив сюда или выберите файл. Поддерживаются RAR, ZIP, 7z, TAR.ZST, ISO, DMG, WIM и удалённые URL / S3.
+        </p>
+        <div class="welcome-actions">
+          <Button variant="primary" size="lg" onClick={() => props.onPickArchive()}>
+            <FolderOpenIcon size={15} />
+            <span>Открыть архив</span>
+          </Button>
+          <Button size="lg" onClick={() => props.onCreate()}>
+            <PlusIcon size={15} />
+            <span>Создать</span>
+          </Button>
+          <Button size="lg" onClick={() => props.onRemote()}>
+            <CloudIcon size={15} />
+            <span>URL / S3</span>
+          </Button>
+        </div>
+
+        <Show when={props.recentPaths.length > 0}>
+          <div class="recent-list">
+            <div class="recent-label">Недавние</div>
+            <For each={props.recentPaths.slice(0, 5)}>
+              {(p) => {
+                const name = () => p.split(/[/\\]/).pop() || p;
+                return (
+                  <button type="button" class="recent-item" onClick={() => props.onOpenPath(p)}>
+                    <span style={{ display: "inline-flex", "align-items": "center", gap: "7px", "font-weight": 500, "flex-shrink": 0 }}>
+                      <SystemFileIcon name={name()} size={14} />
+                      {name()}
+                    </span>
+                    <span class="recent-path">{p}</span>
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+
+        <div class="welcome-hints" aria-hidden="true">
+          <span class="welcome-hint"><Kbd>⌘O</Kbd><span>Открыть</span></span>
+          <span class="welcome-hint"><Kbd>⌘N</Kbd><span>Создать</span></span>
+          <span class="welcome-hint"><Kbd>⌘K</Kbd><span>Команды</span></span>
+        </div>
+      </div>
+    </section>
+  );
+}
