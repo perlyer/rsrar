@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import { type ContentSearchHit, isTauri, searchInsideContents } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { Badge, Button, Dialog } from "../../ui/primitives";
 
 export function ContentSearchDialog(props: {
@@ -24,18 +25,18 @@ export function ContentSearchDialog(props: {
   };
 
   return (
-    <Dialog title="Поиск внутри файлов" onClose={() => props.onClose()}>
+    <Dialog title={tr("Search Inside Files", "Поиск внутри файлов")} onClose={() => props.onClose()}>
       <div class="ui-input-row">
         <input
           class="ui-input"
           autofocus
-          placeholder="Regex или подстрока…"
+          placeholder={tr("Regex or substring…", "Regex или подстрока…")}
           value={pattern()}
           onInput={(e) => setPattern(e.currentTarget.value)}
           onKeyDown={(e) => e.key === "Enter" && void run()}
         />
         <Button variant="primary" disabled={searching() || !pattern().trim()} onClick={() => void run()}>
-          {searching() ? "Поиск…" : "Искать"}
+          {searching() ? tr("Searching…", "Поиск…") : tr("Search", "Искать")}
         </Button>
       </div>
       <div style={{ "max-height": "300px", "overflow-y": "auto", display: "flex", "flex-direction": "column", gap: "6px" }}>
@@ -43,7 +44,9 @@ export function ContentSearchDialog(props: {
           when={hits().length > 0}
           fallback={
             <div class="empty-quiet">
-              {searched() ? "Совпадений не найдено" : "Введите строку или регулярное выражение для поиска по содержимому"}
+              {searched()
+                ? tr("No matches found", "Совпадений не найдено")
+                : tr("Enter a substring or regular expression to search file contents", "Введите строку или регулярное выражение для поиска по содержимому")}
             </div>
           }
         >
@@ -61,7 +64,7 @@ export function ContentSearchDialog(props: {
               >
                 <div class="search-hit-head">
                   <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{h.path}</span>
-                  <Badge>стр. {h.line_number}</Badge>
+                  <Badge>{tr(`ln ${h.line_number}`, `стр. ${h.line_number}`)}</Badge>
                 </div>
                 <div class="search-hit-snippet">{h.snippet}</div>
               </div>

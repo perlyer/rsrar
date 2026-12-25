@@ -6,6 +6,8 @@ import {
   isTauri,
   pickDirectoryDialog,
 } from "../../../ipc/client";
+import type { LanguageMode } from "../../../ipc/types";
+import { tr } from "../../../stores/i18n";
 import { FolderInputIcon } from "../../../ui/icons";
 import { Button, Field, SegmentedControl } from "../../../ui/primitives";
 
@@ -18,49 +20,68 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
   return (
     <>
       <div class="settings-pane-header">
-        <h3 class="settings-pane-title">Интерфейс</h3>
-        <p class="settings-pane-desc">Внешний вид окна, плотность таблицы и поведение панелей при открытии архивов.</p>
+        <h3 class="settings-pane-title">{tr("Interface", "Интерфейс")}</h3>
+        <p class="settings-pane-desc">
+          {tr(
+            "Language, theme, table row density, and workspace panel defaults.",
+            "Язык, внешний вид окна, плотность таблицы и поведение панелей при открытии архивов.",
+          )}
+        </p>
       </div>
 
       <section class="settings-section">
         <div class="settings-row">
-          <span class="settings-label">Тема оформления</span>
+          <span class="settings-label">{tr("Language", "Язык интерфейса")}</span>
+          <SegmentedControl<LanguageMode>
+            ariaLabel={tr("Language", "Язык интерфейса")}
+            value={props.settings.language}
+            onChange={(language) => props.onPatch({ language })}
+            options={[
+              { value: "auto", label: tr("Auto", "Авто") },
+              { value: "en", label: "English" },
+              { value: "ru", label: "Русский" },
+            ]}
+          />
+        </div>
+
+        <div class="settings-row">
+          <span class="settings-label">{tr("Appearance", "Тема оформления")}</span>
           <SegmentedControl<ThemeMode>
-            ariaLabel="Тема оформления"
+            ariaLabel={tr("Appearance", "Тема оформления")}
             value={props.settings.theme}
             onChange={(theme) => props.onPatch({ theme })}
             options={[
-              { value: "system", label: "Системная" },
-              { value: "light", label: "Светлая" },
-              { value: "dark", label: "Тёмная" },
+              { value: "system", label: tr("System", "Системная") },
+              { value: "light", label: tr("Light", "Светлая") },
+              { value: "dark", label: tr("Dark", "Тёмная") },
             ]}
           />
         </div>
 
         <div class="settings-row">
-          <span class="settings-label">Плотность строк таблицы</span>
+          <span class="settings-label">{tr("Table row density", "Плотность строк таблицы")}</span>
           <SegmentedControl<RowDensity>
-            ariaLabel="Плотность строк таблицы"
+            ariaLabel={tr("Table row density", "Плотность строк таблицы")}
             value={props.settings.rowDensity}
             onChange={(rowDensity) => props.onPatch({ rowDensity })}
             options={[
-              { value: "compact", label: "Компактная" },
-              { value: "normal", label: "Обычная" },
-              { value: "comfortable", label: "Свободная" },
+              { value: "compact", label: tr("Compact", "Компактная") },
+              { value: "normal", label: tr("Normal", "Обычная") },
+              { value: "comfortable", label: tr("Comfortable", "Свободная") },
             ]}
           />
         </div>
 
         <div class="settings-row">
-          <span class="settings-label">Кодировка имён по умолчанию</span>
+          <span class="settings-label">{tr("Default filename encoding", "Кодировка имён по умолчанию")}</span>
           <select
             class="ui-select"
             style={{ width: "196px" }}
-            aria-label="Кодировка имён файлов по умолчанию"
+            aria-label={tr("Default filename encoding", "Кодировка имён файлов по умолчанию")}
             value={props.settings.defaultEncoding}
             onChange={(e) => props.onPatch({ defaultEncoding: e.currentTarget.value })}
           >
-            <option value="auto">Автоопределение</option>
+            <option value="auto">{tr("Auto-detect", "Автоопределение")}</option>
             <option value="utf-8">UTF-8</option>
             <option value="cp866">CP866 (DOS)</option>
             <option value="windows-1251">Windows-1251</option>
@@ -73,14 +94,14 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Панели при запуске</div>
+        <div class="insp-section-title">{tr("Panels on startup", "Панели при запуске")}</div>
         <label class="ui-checkbox">
           <input
             type="checkbox"
             checked={props.settings.showTreeByDefault}
             onChange={(e) => props.onPatch({ showTreeByDefault: e.currentTarget.checked })}
           />
-          <span>Открывать дерево каталогов при запуске</span>
+          <span>{tr("Show folder tree sidebar on startup", "Открывать дерево каталогов при запуске")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -88,7 +109,7 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.showInspectorByDefault}
             onChange={(e) => props.onPatch({ showInspectorByDefault: e.currentTarget.checked })}
           />
-          <span>Открывать панель инспектора и предпросмотра при запуске</span>
+          <span>{tr("Show inspector & preview pane on startup", "Открывать панель инспектора и предпросмотра при запуске")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -96,7 +117,7 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.autoPreviewReadme}
             onChange={(e) => props.onPatch({ autoPreviewReadme: e.currentTarget.checked })}
           />
-          <span>Автоматически показывать превью README в нижней панели инспектора</span>
+          <span>{tr("Automatically render README preview in inspector", "Автоматически показывать превью README в нижней панели инспектора")}</span>
         </label>
       </section>
     </>
@@ -113,13 +134,18 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
   return (
     <>
       <div class="settings-pane-header">
-        <h3 class="settings-pane-title">Извлечение</h3>
-        <p class="settings-pane-desc">Значения по умолчанию для быстрого извлечения и диалога распаковки.</p>
+        <h3 class="settings-pane-title">{tr("Extraction", "Извлечение")}</h3>
+        <p class="settings-pane-desc">
+          {tr(
+            "Default behavior for Smart Extract and the extraction dialog.",
+            "Значения по умолчанию для быстрого извлечения и диалога распаковки.",
+          )}
+        </p>
       </div>
 
       <section class="settings-section">
         <div class="grid-2">
-          <Field label="Режим Smart Extract" forId="set-smart-extract">
+          <Field label={tr("Smart Extract mode", "Режим Smart Extract")} forId="set-smart-extract">
             <select
               id="set-smart-extract"
               class="ui-select"
@@ -130,13 +156,13 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
                 })
               }
             >
-              <option value="auto">Авто (без двойной папки)</option>
-              <option value="always">Всегда в подпапку</option>
-              <option value="never">Прямо в папку назначения</option>
+              <option value="auto">{tr("Auto (no nested folder)", "Авто (без двойной папки)")}</option>
+              <option value="always">{tr("Always create subfolder", "Всегда в подпапку")}</option>
+              <option value="never">{tr("Directly into destination", "Прямо в папку назначения")}</option>
             </select>
           </Field>
 
-          <Field label="При совпадении имён" forId="set-overwrite">
+          <Field label={tr("On filename conflict", "При совпадении имён")} forId="set-overwrite">
             <select
               id="set-overwrite"
               class="ui-select"
@@ -147,24 +173,24 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
                 })
               }
             >
-              <option value="prompt">Спрашивать</option>
-              <option value="always">Перезаписывать</option>
-              <option value="skip">Пропускать</option>
-              <option value="rename">Авто-переименование</option>
-              <option value="newer">Только новее</option>
+              <option value="prompt">{tr("Ask first", "Спрашивать")}</option>
+              <option value="always">{tr("Overwrite", "Перезаписывать")}</option>
+              <option value="skip">{tr("Skip", "Пропускать")}</option>
+              <option value="rename">{tr("Auto-rename", "Авто-переименование")}</option>
+              <option value="newer">{tr("Only newer", "Только новее")}</option>
             </select>
           </Field>
         </div>
 
         <div class="settings-row">
-          <span class="settings-label">Папка извлечения по умолчанию</span>
+          <span class="settings-label">{tr("Default destination folder", "Папка извлечения по умолчанию")}</span>
           <SegmentedControl<"beside" | "custom">
-            ariaLabel="Папка извлечения по умолчанию"
+            ariaLabel={tr("Default destination folder", "Папка извлечения по умолчанию")}
             value={props.settings.defaultExtractDirMode}
             onChange={(defaultExtractDirMode) => props.onPatch({ defaultExtractDirMode })}
             options={[
-              { value: "beside", label: "Рядом с архивом" },
-              { value: "custom", label: "Указанная папка" },
+              { value: "beside", label: tr("Beside archive", "Рядом с архивом") },
+              { value: "custom", label: tr("Custom folder", "Указанная папка") },
             ]}
           />
         </div>
@@ -179,21 +205,21 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
             />
             <Button onClick={() => void browseCustomDir()}>
               <FolderInputIcon size={13} />
-              <span>Обзор…</span>
+              <span>{tr("Browse…", "Обзор…")}</span>
             </Button>
           </div>
         </Show>
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Обработка файлов</div>
+        <div class="insp-section-title">{tr("File handling", "Обработка файлов")}</div>
         <label class="ui-checkbox">
           <input
             type="checkbox"
             checked={props.settings.skipOsJunk}
             onChange={(e) => props.onPatch({ skipOsJunk: e.currentTarget.checked })}
           />
-          <span>Пропускать служебный мусор ОС (__MACOSX, .DS_Store, Thumbs.db)</span>
+          <span>{tr("Skip OS metadata clutter (__MACOSX, .DS_Store, Thumbs.db)", "Пропускать служебный мусор ОС (__MACOSX, .DS_Store, Thumbs.db)")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -201,7 +227,7 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.preservePermissions}
             onChange={(e) => props.onPatch({ preservePermissions: e.currentTarget.checked })}
           />
-          <span>Восстанавливать права доступа файлов (POSIX chmod)</span>
+          <span>{tr("Restore POSIX file permissions (chmod)", "Восстанавливать права доступа файлов (POSIX chmod)")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -209,7 +235,7 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.openFolderAfterExtract}
             onChange={(e) => props.onPatch({ openFolderAfterExtract: e.currentTarget.checked })}
           />
-          <span>Открывать папку назначения после завершения распаковки</span>
+          <span>{tr("Reveal destination folder after extraction", "Открывать папку назначения после завершения распаковки")}</span>
         </label>
       </section>
     </>
@@ -220,12 +246,14 @@ export function CompressionSettingsSection(props: SettingsSectionProps) {
   return (
     <>
       <div class="settings-pane-header">
-        <h3 class="settings-pane-title">Сжатие</h3>
-        <p class="settings-pane-desc">Параметры по умолчанию для создания новых архивов.</p>
+        <h3 class="settings-pane-title">{tr("Compression", "Сжатие")}</h3>
+        <p class="settings-pane-desc">
+          {tr("Default parameters when creating new archives.", "Параметры по умолчанию для создания новых архивов.")}
+        </p>
       </div>
 
       <section class="settings-section">
-        <Field label="Формат архива по умолчанию" forId="set-create-fmt">
+        <Field label={tr("Default archive format", "Формат архива по умолчанию")} forId="set-create-fmt">
           <select
             id="set-create-fmt"
             class="ui-select"
@@ -236,16 +264,22 @@ export function CompressionSettingsSection(props: SettingsSectionProps) {
               })
             }
           >
-            <option value="tar.zst">TAR + Zstd (.tar.zst) — быстрый</option>
-            <option value="7z">7-Zip (.7z) — максимальное сжатие</option>
-            <option value="zip">ZIP (.zip) — универсальная совместимость</option>
+            <option value="tar.zst">{tr("TAR + Zstd (.tar.zst) — fast", "TAR + Zstd (.tar.zst) — быстрый")}</option>
+            <option value="7z">{tr("7-Zip (.7z) — maximum ratio", "7-Zip (.7z) — максимальное сжатие")}</option>
+            <option value="zip">{tr("ZIP (.zip) — universal compatibility", "ZIP (.zip) — универсальная совместимость")}</option>
             <option value="tar.xz">TAR + XZ (.tar.xz)</option>
             <option value="tar.gz">TAR + Gzip (.tar.gz)</option>
-            <option value="tar.zst.rsrar">Зашифрованный сейф (.tar.zst.rsrar)</option>
+            <option value="tar.zst.rsrar">{tr("Encrypted Vault (.tar.zst.rsrar)", "Зашифрованный сейф (.tar.zst.rsrar)")}</option>
           </select>
         </Field>
 
-        <Field label={`Уровень сжатия по умолчанию: L${props.settings.defaultCreateLevel}`} forId="set-create-lvl">
+        <Field
+          label={tr(
+            `Default compression level: L${props.settings.defaultCreateLevel}`,
+            `Уровень сжатия по умолчанию: L${props.settings.defaultCreateLevel}`,
+          )}
+          forId="set-create-lvl"
+        >
           <input
             id="set-create-lvl"
             type="range"
@@ -257,22 +291,22 @@ export function CompressionSettingsSection(props: SettingsSectionProps) {
             onInput={(e) => props.onPatch({ defaultCreateLevel: Number(e.currentTarget.value) })}
           />
           <div style={{ display: "flex", "justify-content": "space-between", "font-size": "10.5px", color: "var(--text-muted)" }}>
-            <span>L0 — Без сжатия</span>
-            <span>L5 — Баланс</span>
-            <span>L9 — Максимум</span>
+            <span>{tr("L0 — Store", "L0 — Без сжатия")}</span>
+            <span>{tr("L5 — Balanced", "L5 — Баланс")}</span>
+            <span>{tr("L9 — Ultra", "L9 — Максимум")}</span>
           </div>
         </Field>
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Умное сжатие и защита</div>
+        <div class="insp-section-title">{tr("Smart compression & encryption", "Умное сжатие и защита")}</div>
         <label class="ui-checkbox">
           <input
             type="checkbox"
             checked={props.settings.defaultSmartCompress}
             onChange={(e) => props.onPatch({ defaultSmartCompress: e.currentTarget.checked })}
           />
-          <span>Smart Compression — хранить JPEG/PNG/MP4 и архивы без повторного сжатия</span>
+          <span>{tr("Smart Compression — store JPEG/PNG/MP4 & nested archives uncompressed", "Smart Compression — хранить JPEG/PNG/MP4 и архивы без повторного сжатия")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -280,7 +314,7 @@ export function CompressionSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.defaultRespectGitignore}
             onChange={(e) => props.onPatch({ defaultRespectGitignore: e.currentTarget.checked })}
           />
-          <span>Учитывать правила .gitignore при упаковке папок</span>
+          <span>{tr("Respect .gitignore rules when packing directories", "Учитывать правила .gitignore при упаковке папок")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -288,7 +322,7 @@ export function CompressionSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.defaultEncryptHeaders}
             onChange={(e) => props.onPatch({ defaultEncryptHeaders: e.currentTarget.checked })}
           />
-          <span>Шифровать имена файлов и заголовки при установке пароля</span>
+          <span>{tr("Encrypt filenames and headers when a password is set", "Шифровать имена файлов и заголовки при установке пароля")}</span>
         </label>
       </section>
     </>

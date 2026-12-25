@@ -8,6 +8,7 @@ import {
   previewInspectExif,
   previewInspectHeader,
 } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { Badge, Button, Dialog, SegmentedControl, type SegmentedOption } from "../../ui/primitives";
 import { CsvTableView, formatHexDump, parseCsv } from "./HexAndCsvView";
 import { JsonTreeView } from "./JsonTreeView";
@@ -24,7 +25,7 @@ const CODE_EXT_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml
 
 export function QuickLookModal(props: QuickLookModalProps) {
   const [mode, setMode] = createSignal<PreviewMode>("text");
-  const [content, setContent] = createSignal("Загрузка превью…");
+  const [content, setContent] = createSignal(tr("Loading preview…", "Загрузка превью…"));
   const [codeHtml, setCodeHtml] = createSignal<string | null>(null);
   const [codeLang, setCodeLang] = createSignal("");
   const [jsonData, setJsonData] = createSignal<unknown>(undefined);
@@ -52,7 +53,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
       return;
     }
     if (!isTauri()) {
-      setContent("Предпросмотр доступен внутри приложения.");
+      setContent(tr("Preview is available inside the desktop app.", "Предпросмотр доступен внутри приложения."));
       return;
     }
     void previewInspectHeader(props.sessionId, props.row.nodeId).then(setHeaderInfo).catch(() => setHeaderInfo(null));
@@ -93,17 +94,17 @@ export function QuickLookModal(props: QuickLookModalProps) {
           setMode("text");
         }
       })
-      .catch((e) => setContent(`Ошибка предпросмотра: ${String(e)}`));
+      .catch((e) => setContent(`${tr("Preview error", "Ошибка предпросмотра")}: ${String(e)}`));
   });
 
   const modeOptions = createMemo<SegmentedOption<PreviewMode>[]>(() => {
     if (mode() === "image") return [];
     const list: SegmentedOption<PreviewMode>[] = [];
-    if (codeHtml()) list.push({ value: "code", label: "Код" });
+    if (codeHtml()) list.push({ value: "code", label: tr("Code", "Код") });
     if (props.row.name.toLowerCase().endsWith(".md")) list.push({ value: "markdown", label: "Markdown" });
     if (jsonData() !== undefined) list.push({ value: "json", label: "JSON" });
-    if (csvRows().length > 0) list.push({ value: "csv", label: "Таблица" });
-    list.push({ value: "text", label: "Текст" });
+    if (csvRows().length > 0) list.push({ value: "csv", label: tr("Table", "Таблица") });
+    list.push({ value: "text", label: tr("Text", "Текст") });
     list.push({ value: "hex", label: "Hex" });
     return list;
   });
@@ -126,7 +127,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
           </Show>
           <Show when={modeOptions().length > 0}>
             <SegmentedControl
-              ariaLabel="Режим просмотра"
+              ariaLabel={tr("Preview mode", "Режим просмотра")}
               value={mode()}
               onChange={(m) => setMode(m)}
               options={modeOptions()}
@@ -149,7 +150,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
           <div style={{ display: "grid", "grid-template-columns": exifTags().length > 0 ? "1fr 220px" : "1fr", gap: "10px", height: "100%", "min-height": 0 }}>
             <div
               class="ql-stage"
-              title="Двойной клик для масштаба 100% / 200%"
+              title={tr("Double-click to toggle 100% / 200% zoom", "Двойной клик для масштаба 100% / 200%")}
               onDblClick={() => setZoom((z) => (z > 1.05 ? 1 : 2))}
               onWheel={(e) => {
                 if (e.ctrlKey || e.metaKey) {
@@ -173,7 +174,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
             </div>
             <Show when={exifTags().length > 0}>
               <div class="ql-scroll" style={{ padding: "10px" }}>
-                <strong style={{ "font-size": "12px" }}>Метаданные</strong>
+                <strong style={{ "font-size": "12px" }}>{tr("Metadata", "Метаданные")}</strong>
                 <table class="exif-table" style={{ "margin-top": "6px" }}>
                   <tbody>
                     <For each={exifTags()}>

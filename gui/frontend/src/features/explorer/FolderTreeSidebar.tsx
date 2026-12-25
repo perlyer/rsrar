@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
 import type { FolderTreeNode } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ChevronRightIcon } from "../../ui/icons";
 
@@ -70,7 +71,7 @@ export function FolderTreeSidebar(props: FolderTreeSidebarProps) {
   });
 
   return (
-    <aside class="sidebar" aria-label="Дерево каталогов">
+    <aside class="sidebar" aria-label={tr("Folder tree", "Дерево каталогов")}>
       <button
         type="button"
         class={`tree-row ${props.activeDir === 0 ? "active" : ""}`}
@@ -107,7 +108,7 @@ export function FolderTreeSidebar(props: FolderTreeSidebarProps) {
                 <button
                   type="button"
                   class="tree-disclosure"
-                  aria-label={isOpen() ? "Свернуть папку" : "Развернуть папку"}
+                  aria-label={isOpen() ? tr("Collapse folder", "Свернуть папку") : tr("Expand folder", "Развернуть папку")}
                   aria-expanded={isOpen()}
                   onClick={(e) => toggleCollapse(e, n.node_id)}
                 >

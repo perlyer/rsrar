@@ -31,11 +31,14 @@ pub fn pick_archive_file_dialog(app: tauri::AppHandle) -> Result<Option<String>,
     #[cfg(target_os = "linux")]
     {
         let _ = app;
-        Ok(
-            run_linux_picker(&["--file-selection", "--title=Открыть архив"])
-                .into_iter()
-                .next(),
-        )
+        let title = if super::settings::is_russian_locale(&super::settings::settings_get()) {
+            "--title=Открыть архив"
+        } else {
+            "--title=Open Archive"
+        };
+        Ok(run_linux_picker(&["--file-selection", title])
+            .into_iter()
+            .next())
     }
     #[cfg(target_os = "windows")]
     {
@@ -78,8 +81,13 @@ pub fn pick_directory_dialog(app: tauri::AppHandle) -> Result<Option<String>, St
     #[cfg(target_os = "linux")]
     {
         let _ = app;
+        let title = if super::settings::is_russian_locale(&super::settings::settings_get()) {
+            "--title=Выберите папку"
+        } else {
+            "--title=Select Folder"
+        };
         Ok(
-            run_linux_picker(&["--file-selection", "--directory", "--title=Выберите папку"])
+            run_linux_picker(&["--file-selection", "--directory", title])
                 .into_iter()
                 .next(),
         )
@@ -135,11 +143,16 @@ pub fn pick_input_paths_dialog(
     #[cfg(target_os = "linux")]
     {
         let _ = (app, archives_only);
+        let title = if super::settings::is_russian_locale(&super::settings::settings_get()) {
+            "--title=Выберите файлы"
+        } else {
+            "--title=Select Files"
+        };
         Ok(run_linux_picker(&[
             "--file-selection",
             "--multiple",
             "--separator=\n",
-            "--title=Выберите файлы",
+            title,
         ]))
     }
     #[cfg(target_os = "windows")]

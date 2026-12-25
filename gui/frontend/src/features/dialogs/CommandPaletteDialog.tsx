@@ -1,20 +1,23 @@
 import { For, Show, createSignal } from "solid-js";
+import { tr } from "../../stores/i18n";
 import { CheckShieldIcon, CloudIcon, ExtractIcon, FolderOpenIcon, FolderInputIcon, GitCompareIcon, KeyIcon, LayersIcon, PlusIcon, SearchIcon, SlidersIcon } from "../../ui/icons";
 import { Dialog, Kbd } from "../../ui/primitives";
 
-const ACTIONS = [
-  { id: "open", label: "Открыть архив…", shortcut: "⌘O", icon: <FolderOpenIcon size={14} /> },
-  { id: "extract-here", label: "Извлечь сюда (Smart Extract)", shortcut: "", icon: <ExtractIcon size={14} /> },
-  { id: "extract", label: "Извлечь в…", shortcut: "⌘E", icon: <FolderInputIcon size={14} /> },
-  { id: "create", label: "Создать архив", shortcut: "⌘N", icon: <PlusIcon size={14} /> },
-  { id: "test", label: "Проверить целостность архива", shortcut: "", icon: <CheckShieldIcon size={14} /> },
-  { id: "search-content", label: "Поиск внутри файлов", shortcut: "⌘⇧F", icon: <SearchIcon size={14} /> },
-  { id: "remote", label: "Открыть URL / S3", shortcut: "⌘U", icon: <CloudIcon size={14} /> },
-  { id: "convert", label: "Пакетный конвертер", shortcut: "", icon: <LayersIcon size={14} /> },
-  { id: "diff", label: "Сравнить архивы (Diff)", shortcut: "", icon: <GitCompareIcon size={14} /> },
-  { id: "vault", label: "Сейф паролей", shortcut: "", icon: <KeyIcon size={14} /> },
-  { id: "settings", label: "Настройки", shortcut: "⌘,", icon: <SlidersIcon size={14} /> },
-];
+function getActions() {
+  return [
+    { id: "open", label: tr("Open Archive…", "Открыть архив…"), shortcut: "⌘O", icon: <FolderOpenIcon size={14} /> },
+    { id: "extract-here", label: tr("Extract Here (Smart Extract)", "Извлечь сюда (Smart Extract)"), shortcut: "", icon: <ExtractIcon size={14} /> },
+    { id: "extract", label: tr("Extract To…", "Извлечь в…"), shortcut: "⌘E", icon: <FolderInputIcon size={14} /> },
+    { id: "create", label: tr("Create Archive", "Создать архив"), shortcut: "⌘N", icon: <PlusIcon size={14} /> },
+    { id: "test", label: tr("Test Archive Integrity", "Проверить целостность архива"), shortcut: "", icon: <CheckShieldIcon size={14} /> },
+    { id: "search-content", label: tr("Search Inside Files", "Поиск внутри файлов"), shortcut: "⌘⇧F", icon: <SearchIcon size={14} /> },
+    { id: "remote", label: tr("Open Remote URL / S3", "Открыть URL / S3"), shortcut: "⌘U", icon: <CloudIcon size={14} /> },
+    { id: "convert", label: tr("Batch Converter", "Пакетный конвертер"), shortcut: "", icon: <LayersIcon size={14} /> },
+    { id: "diff", label: tr("Compare Archives (Diff)", "Сравнить архивы (Diff)"), shortcut: "", icon: <GitCompareIcon size={14} /> },
+    { id: "vault", label: tr("Password Vault", "Сейф паролей"), shortcut: "", icon: <KeyIcon size={14} /> },
+    { id: "settings", label: tr("Settings", "Настройки"), shortcut: "⌘,", icon: <SlidersIcon size={14} /> },
+  ];
+}
 
 export function CommandPaletteDialog(props: {
   onClose: () => void;
@@ -24,8 +27,9 @@ export function CommandPaletteDialog(props: {
   const [activeIdx, setActiveIdx] = createSignal(0);
 
   const filtered = () => {
+    const list = getActions();
     const query = q().trim().toLowerCase();
-    return query ? ACTIONS.filter((a) => a.label.toLowerCase().includes(query)) : ACTIONS;
+    return query ? list.filter((a) => a.label.toLowerCase().includes(query)) : list;
   };
 
   const run = (id: string) => {
@@ -34,7 +38,7 @@ export function CommandPaletteDialog(props: {
   };
 
   return (
-    <Dialog title="Команды" width="min(520px, 92vw)" onClose={() => props.onClose()}>
+    <Dialog title={tr("Commands", "Команды")} width="min(520px, 92vw)" onClose={() => props.onClose()}>
       <div class="cmd-search-wrap">
         <span class="cmd-search-icon" aria-hidden="true">
           <SearchIcon size={14} />
@@ -42,7 +46,7 @@ export function CommandPaletteDialog(props: {
         <input
           class="ui-input cmd-search-input"
           autofocus
-          placeholder="Найти команду…"
+          placeholder={tr("Find a command…", "Найти команду…")}
           value={q()}
           onInput={(e) => {
             setQ(e.currentTarget.value);
@@ -69,7 +73,7 @@ export function CommandPaletteDialog(props: {
       <div style={{ display: "flex", "flex-direction": "column", gap: "1px" }}>
         <Show
           when={filtered().length > 0}
-          fallback={<div class="empty-quiet">Команды не найдены</div>}
+          fallback={<div class="empty-quiet">{tr("No commands found", "Команды не найдены")}</div>}
         >
           <For each={filtered()}>
             {(a, idx) => (

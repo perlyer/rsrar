@@ -81,6 +81,7 @@ pub fn archive_open(
         }
     };
 
+    let ru = super::settings::is_russian_locale(&cfg);
     let explicit_secret = password
         .filter(|s| !s.is_empty())
         .map(SecretPassword::from_string);
@@ -111,12 +112,17 @@ pub fn archive_open(
                 }
                 if let Some(found) = unlocked {
                     found
-                } else {
+                } else if ru {
                     return Err("PASSWORD_REQUIRED: Архив защищён паролем".to_owned());
+                } else {
+                    return Err("PASSWORD_REQUIRED: Archive is password-protected".to_owned());
                 }
             }
             Err(err) if is_auth_error(&err) => {
-                return Err("PASSWORD_INVALID: Неверный пароль для архива".to_owned());
+                if ru {
+                    return Err("PASSWORD_INVALID: Неверный пароль для архива".to_owned());
+                }
+                return Err("PASSWORD_INVALID: Incorrect archive password".to_owned());
             }
             Err(err) => return Err(err.to_string()),
         };

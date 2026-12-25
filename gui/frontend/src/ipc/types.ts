@@ -83,12 +83,14 @@ export interface PasswordProfile {
   has_keyfile: boolean;
 }
 
+export type LanguageMode = "auto" | "en" | "ru";
 export type ThemeMode = "system" | "light" | "dark";
 export type RowDensity = "compact" | "normal" | "comfortable";
 export type IoPriorityMode = "low" | "normal" | "high";
 
 export interface AppSettingsDto {
   // Interface
+  language: LanguageMode;
   theme: ThemeMode;
   rowDensity: RowDensity;
   showTreeByDefault: boolean;
@@ -124,6 +126,7 @@ export interface AppSettingsDto {
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettingsDto = {
+  language: "auto",
   theme: "system",
   rowDensity: "normal",
   showTreeByDefault: true,

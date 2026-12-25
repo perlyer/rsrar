@@ -2,6 +2,7 @@ import { createSignal, onMount } from "solid-js";
 import { type DecodedTaskSnapshot, decodeQueuePacket } from "../../ipc/binaryQueue";
 import { formatBytes } from "../../ipc/formatters";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { tr } from "../../stores/i18n";
 import { SparklineCanvas } from "./SparklineCanvas";
 
 function isTauriHost(): boolean {
@@ -49,7 +50,7 @@ export function QuickProgressMini() {
   return (
     <div class="mini-card">
       <div class="mini-top">
-        <span class="mini-title">{task()?.label ?? "rsrar — операция"}</span>
+        <span class="mini-title">{task()?.label ?? tr("rsrar — operation", "rsrar — операция")}</span>
         <span class="tabular" style={{ "font-weight": "600" }}>{pct().toFixed(1)}%</span>
       </div>
       <div class="progress-track">
@@ -67,17 +68,17 @@ export function QuickProgressMini() {
           <div>ETA {etaStr()}</div>
         </div>
       </div>
-      <div class="mini-entry">{task()?.current_entry || "Подготовка..."}</div>
+      <div class="mini-entry">{task()?.current_entry || tr("Preparing…", "Подготовка...")}</div>
       <div class="mini-actions">
         <button
           type="button"
           class="mini-btn"
           onClick={() => control(task()?.status === "paused" ? "resume" : "pause")}
         >
-          {task()?.status === "paused" ? "Продолжить" : "Пауза"}
+          {task()?.status === "paused" ? tr("Resume", "Продолжить") : tr("Pause", "Пауза")}
         </button>
         <button type="button" class="mini-btn mini-btn--danger" onClick={() => control("cancel")}>
-          Отмена
+          {tr("Cancel", "Отмена")}
         </button>
       </div>
     </div>

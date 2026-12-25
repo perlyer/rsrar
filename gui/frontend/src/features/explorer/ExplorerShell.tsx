@@ -1,5 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { TauriEvent, listen } from "@tauri-apps/api/event";
 import { Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { FLAG_DIR, type ViewportRow, decodeViewportPacket } from "../../ipc/binaryViewport";
 import { defaultExtractDirFor } from "../../ipc/formatters";
@@ -33,6 +32,7 @@ import {
   vfsGetViewport,
   vfsSetEncoding,
 } from "../../ipc/client";
+import { applyLanguageMode, tr } from "../../stores/i18n";
 import { Button } from "../../ui/primitives";
 import { ArchiveDiffDialog } from "../dialogs/ArchiveDiffDialog";
 import { BatchConvertDialog } from "../dialogs/BatchConvertDialog";
@@ -119,6 +119,7 @@ function rowHeightForDensity(density: AppSettingsDto["rowDensity"]): number {
 }
 
 function applyVisualSettings(s: AppSettingsDto) {
+  applyLanguageMode(s.language);
   applyThemeMode(s.theme);
   document.documentElement.style.setProperty("--row-height", `${rowHeightForDensity(s.rowDensity)}px`);
 }
@@ -381,7 +382,10 @@ export function ExplorerShell() {
         false,
       );
       setShowQueue(true);
-      setBanner({ tone: "ok", text: `Извлечение запущено в ${dest}` });
+      setBanner({
+        tone: "ok",
+        text: tr(`Extraction started to ${dest}`, `Извлечение запущено в ${dest}`),
+      });
     } catch (e) {
       setBanner({ tone: "error", text: String(e) });
     }
@@ -404,7 +408,10 @@ export function ExplorerShell() {
     if (!tab.session || id === undefined || !isTauri()) return;
     try {
       const tmp = await liveEditOpen(tab.session.sessionId, id);
-      setBanner({ tone: "info", text: `Открыто для правки: ${tmp}` });
+      setBanner({
+        tone: "info",
+        text: tr(`Opened for live edit: ${tmp}`, `Открыто для правки: ${tmp}`),
+      });
     } catch (e) {
       setBanner({ tone: "error", text: String(e) });
     }
@@ -421,7 +428,7 @@ export function ExplorerShell() {
         await loadViewport(tab.id, tab.startRow, 120);
       }
       setPendingLiveEdit(null);
-      setBanner({ tone: "ok", text: "Изменения сохранены в архив" });
+      setBanner({ tone: "ok", text: tr("Changes saved to archive", "Изменения сохранены в архив") });
     } catch (e) {
       setBanner({ tone: "error", text: String(e) });
     }
@@ -549,7 +556,10 @@ export function ExplorerShell() {
         "rsrar://live-edit-changed",
         (ev) => {
           setPendingLiveEdit({ sessionId: ev.payload.session_id, nodeId: ev.payload.node_id });
-          setBanner({ tone: "info", text: `Файл изменён: ${ev.payload.archive_path}` });
+          setBanner({
+            tone: "info",
+            text: tr(`File modified: ${ev.payload.archive_path}`, `Файл изменён: ${ev.payload.archive_path}`),
+          });
         },
       ).then((fn) => cleanups.push(fn));
       void listen<string>("rsrar://tray-action", (ev) => {
@@ -575,24 +585,20 @@ export function ExplorerShell() {
       })();
       const ARCHIVE_DROP_RE =
         /\.(rar|zip|7z|tar|tgz|tzst|txz|tbz2|zst|gz|xz|bz2|lz4|br|rsrar|iso|udf|dmg|wim|cab|msi|deb|rpm|squashfs|appimage|\d{3})$/i;
-      void getCurrentWebview()
-        .onDragDropEvent((ev) => {
-          if (ev.payload.type === "enter" || ev.payload.type === "over") {
-            setExternalDragOver(true);
-          } else if (ev.payload.type === "leave") {
-            setExternalDragOver(false);
-          } else if (ev.payload.type === "drop") {
-            setExternalDragOver(false);
-            const dropped = ev.payload.paths;
-            if (dropped.length === 1 && ARCHIVE_DROP_RE.test(dropped[0])) {
-              void openArchiveSource(dropped[0]);
-            } else if (dropped.length > 0) {
-              setCreateSeedPaths(dropped);
-              setModal("create");
-            }
-          }
-        })
-        .then((fn) => cleanups.push(fn));
+      const onEnterOver = () => setExternalDragOver(true);
+      void listen(TauriEvent.DRAG_ENTER, onEnterOver).then((fn) => cleanups.push(fn));
+      void listen(TauriEvent.DRAG_OVER, onEnterOver).then((fn) => cleanups.push(fn));
+      void listen(TauriEvent.DRAG_LEAVE, () => setExternalDragOver(false)).then((fn) => cleanups.push(fn));
+      void listen<{ paths: string[] }>(TauriEvent.DRAG_DROP, (ev) => {
+        setExternalDragOver(false);
+        const dropped = ev.payload.paths ?? [];
+        if (dropped.length === 1 && ARCHIVE_DROP_RE.test(dropped[0])) {
+          void openArchiveSource(dropped[0]);
+        } else if (dropped.length > 0) {
+          setCreateSeedPaths(dropped);
+          setModal("create");
+        }
+      }).then((fn) => cleanups.push(fn));
       onCleanup(() => cleanups.forEach((fn) => fn()));
     }
     onCleanup(() => window.removeEventListener("keydown", onKeyDown));
@@ -673,7 +679,7 @@ export function ExplorerShell() {
             <div style={{ display: "flex", gap: "6px" }}>
               <Show when={pendingLiveEdit()}>
                 <Button variant="primary" size="sm" onClick={() => void handleLiveEditCommit()}>
-                  Обновить в архиве
+                  {tr("Commit to archive", "Обновить в архиве")}
                 </Button>
               </Show>
               <Show when={pendingUpdate()}>
@@ -688,7 +694,10 @@ export function ExplorerShell() {
                             setPendingUpdate(null);
                             setBanner({
                               tone: "ok",
-                              text: `Обновление v${ver} установлено. Перезапустите rsrar.`,
+                              text: tr(
+                                `Update v${ver} installed. Restart rsrar.`,
+                                `Обновление v${ver} установлено. Перезапустите rsrar.`,
+                              ),
                             });
                           })
                           .catch((err) => setBanner({ tone: "error", text: String(err) }));
@@ -699,7 +708,9 @@ export function ExplorerShell() {
                       }
                     }}
                   >
-                    {upd().canInstall ? `Установить v${upd().latestVersion}` : "Открыть релиз"}
+                    {upd().canInstall
+                      ? tr(`Install v${upd().latestVersion}`, `Установить v${upd().latestVersion}`)
+                      : tr("Open release", "Открыть релиз")}
                   </Button>
                 )}
               </Show>
@@ -712,7 +723,7 @@ export function ExplorerShell() {
                   setPendingUpdate(null);
                 }}
               >
-                Скрыть
+                {tr("Dismiss", "Скрыть")}
               </Button>
             </div>
           </div>
@@ -890,7 +901,7 @@ export function ExplorerShell() {
             onSubmit={(pw, saveToVault) => {
               const label = prompt().source.split(/[/\\]/).pop() || "archive";
               if (saveToVault && isTauri()) {
-                void vaultSaveProfile(label, "Автосохранение", pw).catch(() => {});
+                void vaultSaveProfile(label, tr("Auto-saved", "Автосохранение"), pw).catch(() => {});
               }
               void openArchiveSource(prompt().source, prompt().tabId, pw);
             }}

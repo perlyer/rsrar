@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import type { BreadcrumbNode } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon, XIcon } from "../../ui/icons";
 import { IconButton, Kbd } from "../../ui/primitives";
 
@@ -44,13 +45,13 @@ export function NavigationBar(props: NavigationBarProps) {
   return (
     <div class="navbar">
       <div style={{ display: "flex", gap: "2px", "align-items": "center" }}>
-        <IconButton label="Назад" size="sm" disabled={!props.canGoBack} onClick={() => props.onBack()}>
+        <IconButton label={tr("Back", "Назад")} size="sm" disabled={!props.canGoBack} onClick={() => props.onBack()}>
           <ArrowLeftIcon size={13} />
         </IconButton>
-        <IconButton label="Вперёд" size="sm" disabled={!props.canGoForward} onClick={() => props.onForward()}>
+        <IconButton label={tr("Forward", "Вперёд")} size="sm" disabled={!props.canGoForward} onClick={() => props.onForward()}>
           <ArrowRightIcon size={13} />
         </IconButton>
-        <IconButton label="На уровень вверх (Backspace)" size="sm" disabled={!props.canGoUp} onClick={() => props.onUp()}>
+        <IconButton label={tr("Up one level (Backspace)", "На уровень вверх (Backspace)")} size="sm" disabled={!props.canGoUp} onClick={() => props.onUp()}>
           <ArrowUpIcon size={13} />
         </IconButton>
       </div>
@@ -70,7 +71,7 @@ export function NavigationBar(props: NavigationBarProps) {
                 props.addressInputRef?.(el);
               }}
               class="address-input"
-              placeholder="Путь к архиву или https:// / s3:// (Enter)"
+              placeholder={tr("Archive path or https:// / s3:// (Enter)", "Путь к архиву или https:// / s3:// (Enter)")}
               value={draft()}
               onInput={(e) => setDraft(e.currentTarget.value)}
               onBlur={() => {
@@ -120,8 +121,8 @@ export function NavigationBar(props: NavigationBarProps) {
         <input
           ref={props.filterInputRef}
           class="filter-input"
-          aria-label="Фильтр файлов"
-          placeholder="Фильтр…"
+          aria-label={tr("Filter entries", "Фильтр файлов")}
+          placeholder={tr("Filter…", "Фильтр…")}
           value={props.filterText}
           onInput={(e) => props.onFilterChange(e.currentTarget.value)}
         />
@@ -132,7 +133,7 @@ export function NavigationBar(props: NavigationBarProps) {
         </Show>
         <Show when={props.filterText.length > 0}>
           <div class="filter-clear">
-            <IconButton label="Очистить фильтр" size="sm" onClick={() => props.onFilterChange("")}>
+            <IconButton label={tr("Clear filter", "Очистить фильтр")} size="sm" onClick={() => props.onFilterChange("")}>
               <XIcon size={12} />
             </IconButton>
           </div>

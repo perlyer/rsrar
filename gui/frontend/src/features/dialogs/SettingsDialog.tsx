@@ -17,6 +17,7 @@ import {
   SlidersIcon,
   TerminalIcon,
 } from "../../ui/icons";
+import { tr } from "../../stores/i18n";
 import { Badge, Button, Dialog } from "../../ui/primitives";
 import {
   CompressionSettingsSection,
@@ -38,13 +39,17 @@ export interface SettingsDialogProps {
 
 type SettingsTabId = "interface" | "extract" | "compress" | "security" | "system" | "updates";
 
-const NAV_ITEMS: ReadonlyArray<{ id: SettingsTabId; label: string; icon: () => ReturnType<typeof SlidersIcon> }> = [
-  { id: "interface", label: "Интерфейс", icon: () => <SlidersIcon size={14} /> },
-  { id: "extract", label: "Извлечение", icon: () => <ExtractIcon size={14} /> },
-  { id: "compress", label: "Сжатие", icon: () => <LayersIcon size={14} /> },
-  { id: "security", label: "Безопасность", icon: () => <CheckShieldIcon size={14} /> },
-  { id: "system", label: "Система и кэш", icon: () => <TerminalIcon size={14} /> },
-  { id: "updates", label: "Обновления", icon: () => <RefreshIcon size={14} /> },
+const NAV_ITEMS: ReadonlyArray<{
+  id: SettingsTabId;
+  label: () => string;
+  icon: () => ReturnType<typeof SlidersIcon>;
+}> = [
+  { id: "interface", label: () => tr("Interface", "Интерфейс"), icon: () => <SlidersIcon size={14} /> },
+  { id: "extract", label: () => tr("Extraction", "Извлечение"), icon: () => <ExtractIcon size={14} /> },
+  { id: "compress", label: () => tr("Compression", "Сжатие"), icon: () => <LayersIcon size={14} /> },
+  { id: "security", label: () => tr("Security", "Безопасность"), icon: () => <CheckShieldIcon size={14} /> },
+  { id: "system", label: () => tr("System & Cache", "Система и кэш"), icon: () => <TerminalIcon size={14} /> },
+  { id: "updates", label: () => tr("Updates", "Обновления"), icon: () => <RefreshIcon size={14} /> },
 ];
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -87,19 +92,19 @@ export function SettingsDialog(props: SettingsDialogProps) {
 
   return (
     <Dialog
-      title="Настройки"
+      title={tr("Settings", "Настройки")}
       width="min(780px, 95vw)"
       bodyClass="ui-dialog-body--flush"
       onClose={() => props.onClose()}
       footer={
         <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", width: "100%" }}>
-          <Button variant="ghost" onClick={resetDefaults}>По умолчанию</Button>
-          <Button variant="primary" onClick={() => props.onClose()}>Готово</Button>
+          <Button variant="ghost" onClick={resetDefaults}>{tr("Reset defaults", "По умолчанию")}</Button>
+          <Button variant="primary" onClick={() => props.onClose()}>{tr("Done", "Готово")}</Button>
         </div>
       }
     >
       <div class="settings-layout">
-        <aside class="settings-sidebar" aria-label="Разделы настроек">
+        <aside class="settings-sidebar" aria-label={tr("Settings sections", "Разделы настроек")}>
           <nav class="settings-nav">
             <For each={NAV_ITEMS}>
               {(item) => (
@@ -110,7 +115,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   onClick={() => setActiveTab(item.id)}
                 >
                   {item.icon()}
-                  <span>{item.label}</span>
+                  <span>{item.label()}</span>
                 </button>
               )}
             </For>
@@ -137,7 +142,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               </div>
             </div>
 
-            <button type="button" class="sidebar-github-btn" onClick={openGithub} title="Открыть репозиторий на GitHub">
+            <button type="button" class="sidebar-github-btn" onClick={openGithub} title={tr("Open GitHub repository", "Открыть репозиторий на GitHub")}>
               <span style={{ display: "inline-flex", "align-items": "center", gap: "7px", "min-width": 0 }}>
                 <GithubIcon size={14} />
                 <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{repoSlug()}</span>

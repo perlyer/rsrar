@@ -1,5 +1,6 @@
 import { Show } from "solid-js";
 import type { SessionMeta } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { LockIcon, ShieldAlertIcon } from "../../ui/icons";
 import { Badge } from "../../ui/primitives";
 
@@ -14,11 +15,16 @@ export function StatusBar(props: StatusBarProps) {
   return (
     <footer class="statusbar">
       <div class="status-group">
-        <Show when={props.session} fallback={<span>Готово</span>}>
+        <Show when={props.session} fallback={<span>{tr("Ready", "Готово")}</span>}>
           {(s) => (
             <span class="tabular">
-              {props.filteredCount.toLocaleString()} из {s().entryCount.toLocaleString()}
-              {props.selectedCount > 0 ? ` · выделено ${props.selectedCount}` : ""}
+              {tr(
+                `${props.filteredCount.toLocaleString()} of ${s().entryCount.toLocaleString()} items`,
+                `${props.filteredCount.toLocaleString()} из ${s().entryCount.toLocaleString()}`,
+              )}
+              {props.selectedCount > 0
+                ? tr(` · ${props.selectedCount} selected`, ` · выделено ${props.selectedCount}`)
+                : ""}
             </span>
           )}
         </Show>
@@ -38,7 +44,7 @@ export function StatusBar(props: StatusBarProps) {
               </Show>
               <select
                 class="ui-select status-select"
-                aria-label="Кодировка"
+                aria-label={tr("Filename encoding", "Кодировка")}
                 value={s().activeEncoding}
                 onChange={(e) => props.onEncodingChange(e.currentTarget.value)}
               >

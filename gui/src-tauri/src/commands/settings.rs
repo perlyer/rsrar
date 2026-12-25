@@ -15,6 +15,9 @@ use rsrar_os_integration::{
 use serde::{Deserialize, Serialize};
 use tauri_plugin_updater::UpdaterExt;
 
+fn default_language() -> String {
+    "auto".to_owned()
+}
 fn default_theme() -> String {
     "system".to_owned()
 }
@@ -69,6 +72,8 @@ fn default_github_url() -> String {
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettingsDto {
     // Interface
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_row_density")]
@@ -138,6 +143,7 @@ pub struct AppSettingsDto {
 impl Default for AppSettingsDto {
     fn default() -> Self {
         Self {
+            language: default_language(),
             theme: default_theme(),
             row_density: default_row_density(),
             show_tree_by_default: true,
@@ -198,6 +204,19 @@ pub struct UpdateStatusDto {
     pub message: String,
 }
 
+/// Returns `true` when the active UI language resolves to Russian (`"ru"`).
+#[must_use]
+pub(crate) fn is_russian_locale(cfg: &AppSettingsDto) -> bool {
+    match cfg.language.as_str() {
+        "ru" => true,
+        "en" => false,
+        _ => ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .find_map(std::env::var_os)
+            .is_some_and(|v| v.to_string_lossy().to_ascii_lowercase().starts_with("ru")),
+    }
+}
+
 /// Maps the configured `io_priority` setting to [`IoPriority`].
 pub(crate) fn configured_io_priority(cfg: &AppSettingsDto) -> IoPriority {
     match cfg.io_priority.as_str() {
@@ -235,6 +254,9 @@ fn settings_file_path() -> Option<PathBuf> {
 }
 
 fn sanitize(mut s: AppSettingsDto) -> AppSettingsDto {
+    if !matches!(s.language.as_str(), "auto" | "en" | "ru") {
+        s.language = default_language();
+    }
     if !matches!(s.theme.as_str(), "system" | "light" | "dark") {
         s.theme = default_theme();
     }
@@ -354,6 +376,7 @@ pub fn settings_clear_cache() -> u64 {
 pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, String> {
     let current = env!("CARGO_PKG_VERSION").to_owned();
     let cfg = settings_get();
+    let ru = is_russian_locale(&cfg);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -369,7 +392,11 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
             can_install: false,
             download_url: None,
             notes: None,
-            message: "Обновления управляются пакетным менеджером вашей системы".to_owned(),
+            message: if ru {
+                "Обновления управляются пакетным менеджером вашей системы".to_owned()
+            } else {
+                "Updates are managed by your system package manager".to_owned()
+            },
         });
     }
 
@@ -402,7 +429,11 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
                         can_install: true,
                         download_url: Some(update.download_url.to_string()),
                         notes: update.body.clone(),
-                        message: format!("Доступно подписанное обновление v{}", update.version),
+                        message: if ru {
+                            format!("Доступно подписанное обновление v{}", update.version)
+                        } else {
+                            format!("Signed update v{} is available", update.version)
+                        },
                     });
                 }
                 Ok(None) => {
@@ -416,7 +447,11 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
                         can_install: false,
                         download_url: None,
                         notes: None,
-                        message: format!("Установлена последняя версия v{current}"),
+                        message: if ru {
+                            format!("Установлена последняя версия v{current}")
+                        } else {
+                            format!("You are running the latest version v{current}")
+                        },
                     });
                 }
                 Err(_) => {
@@ -436,18 +471,30 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
     .map_err(|e| e.to_string())?;
 
     match report_res {
-        Ok(r) => Ok(UpdateStatusDto {
-            can_install: false,
-            status: r.status,
-            current_version: r.current_version,
-            latest_version: r.latest_version,
-            auto_update_enabled: auto_enabled,
-            channel: r.channel,
-            checked_at_unix: now,
-            download_url: r.download_url,
-            notes: r.notes,
-            message: r.message,
-        }),
+        Ok(r) => {
+            let msg = if ru {
+                r.message
+            } else if r.status == "available" {
+                format!(
+                    "Update v{} is available (current v{})",
+                    r.latest_version, r.current_version
+                )
+            } else {
+                format!("You are running the latest version v{}", r.current_version)
+            };
+            Ok(UpdateStatusDto {
+                can_install: false,
+                status: r.status,
+                current_version: r.current_version,
+                latest_version: r.latest_version,
+                auto_update_enabled: auto_enabled,
+                channel: r.channel,
+                checked_at_unix: now,
+                download_url: r.download_url,
+                notes: r.notes,
+                message: msg,
+            })
+        }
         Err(e) => Ok(UpdateStatusDto {
             status: "error".to_owned(),
             current_version: current.clone(),
@@ -458,7 +505,11 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
             can_install: false,
             download_url: None,
             notes: None,
-            message: format!("Не удалось проверить обновления: {e}"),
+            message: if ru {
+                format!("Не удалось проверить обновления: {e}")
+            } else {
+                format!("Failed to check for updates: {e}")
+            },
         }),
     }
 }
@@ -480,12 +531,19 @@ pub async fn app_install_update(app: tauri::AppHandle) -> Result<String, String>
         ub = app.updater_builder();
     }
 
+    let ru = is_russian_locale(&settings_get());
     let updater = ub.build().map_err(|e| e.to_string())?;
     let update = updater
         .check()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Обновление уже установлено или более не доступно".to_owned())?;
+        .ok_or_else(|| {
+            if ru {
+                "Обновление уже установлено или более не доступно".to_owned()
+            } else {
+                "Update is already installed or no longer available".to_owned()
+            }
+        })?;
     let ver = update.version.clone();
     update
         .download_and_install(|_chunk_len, _content_len| {}, || {})

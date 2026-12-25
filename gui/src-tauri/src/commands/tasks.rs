@@ -72,14 +72,27 @@ pub fn task_enqueue_extract(
     };
 
     let cfg = super::settings::settings_get();
+    let ru = super::settings::is_russian_locale(&cfg);
     let prio = super::settings::configured_io_priority(&cfg);
     let label = local_path
         .as_deref()
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
         .map_or_else(
-            || "Извлечение архива".to_owned(),
-            |n| format!("Извлечение {n}"),
+            || {
+                if ru {
+                    "Извлечение архива".to_owned()
+                } else {
+                    "Extracting archive".to_owned()
+                }
+            },
+            |n| {
+                if ru {
+                    format!("Извлечение {n}")
+                } else {
+                    format!("Extracting {n}")
+                }
+            },
         );
     let handle = state.queue.register(label, backend.len(), prio);
     let task_id = handle.id.clone();
@@ -176,14 +189,22 @@ pub fn task_enqueue_compress(
         None
     };
     let resolved_output = expand_user_path(&output);
-    let prio = super::settings::configured_io_priority(&super::settings::settings_get());
+    let cfg_now = super::settings::settings_get();
+    let ru = super::settings::is_russian_locale(&cfg_now);
+    let prio = super::settings::configured_io_priority(&cfg_now);
     let out_label = resolved_output
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(&output);
-    let handle = state
-        .queue
-        .register(format!("Упаковка {out_label}"), 0, prio);
+    let handle = state.queue.register(
+        if ru {
+            format!("Упаковка {out_label}")
+        } else {
+            format!("Compressing {out_label}")
+        },
+        0,
+        prio,
+    );
     let task_id = handle.id.clone();
     let queue = Arc::clone(&state.queue);
     std::thread::spawn(move || {
@@ -351,13 +372,18 @@ pub fn task_enqueue_test(
             total,
         )
     };
+    let ru = super::settings::is_russian_locale(&super::settings::settings_get());
     let name = local_path
         .as_deref()
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
-        .unwrap_or("архива");
+        .unwrap_or(if ru { "архива" } else { "archive" });
     let handle = state.queue.register(
-        format!("Проверка целостности: {name}"),
+        if ru {
+            format!("Проверка целостности: {name}")
+        } else {
+            format!("Verifying integrity: {name}")
+        },
         total_bytes,
         IoPriority::Low,
     );
@@ -411,13 +437,23 @@ pub fn task_enqueue_batch_convert(
 ) -> Result<String, String> {
     let fmt =
         parse_format_flag(&target_format).ok_or_else(|| format!("unsupported: {target_format}"))?;
-    let prio = super::settings::configured_io_priority(&super::settings::settings_get());
+    let cfg_now = super::settings::settings_get();
+    let ru = super::settings::is_russian_locale(&cfg_now);
+    let prio = super::settings::configured_io_priority(&cfg_now);
     let handle = state.queue.register(
-        format!(
-            "Конвертация {} архив(ов) → {}",
-            archives.len(),
-            fmt.display_name()
-        ),
+        if ru {
+            format!(
+                "Конвертация {} архив(ов) → {}",
+                archives.len(),
+                fmt.display_name()
+            )
+        } else {
+            format!(
+                "Converting {} archive(s) → {}",
+                archives.len(),
+                fmt.display_name()
+            )
+        },
         archives.len() as u64,
         prio,
     );

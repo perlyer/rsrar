@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { SessionMeta } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CloudIcon, PlusIcon, SearchIcon, XIcon } from "../../ui/icons";
 import { Badge, IconButton, Kbd } from "../../ui/primitives";
@@ -29,10 +30,10 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
 
   return (
     <header class="titlebar">
-      <div class="tab-strip" role="tablist" aria-label="Вкладки архивов">
+      <div class="tab-strip" role="tablist" aria-label={tr("Archive tabs", "Вкладки архивов")}>
         <For each={props.tabs}>
           {(tab) => {
-            const name = () => (tab.session ? fileNameOf(tab.session.source) : "Новая вкладка");
+            const name = () => (tab.session ? fileNameOf(tab.session.source) : tr("New Tab", "Новая вкладка"));
             return (
               <div
                 role="tab"
@@ -48,7 +49,7 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
                   <button
                     type="button"
                     class="tab-close"
-                    aria-label="Закрыть вкладку"
+                    aria-label={tr("Close tab", "Закрыть вкладку")}
                     onClick={(e) => {
                       e.stopPropagation();
                       props.onCloseTab(tab.id);
@@ -61,7 +62,7 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
             );
           }}
         </For>
-        <IconButton label="Новая вкладка (⌘T)" size="sm" onClick={() => props.onNewTab()}>
+        <IconButton label={tr("New tab (⌘T)", "Новая вкладка (⌘T)")} size="sm" onClick={() => props.onNewTab()}>
           <PlusIcon size={13} />
         </IconButton>
       </div>
@@ -76,17 +77,17 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
         <Show when={props.activeTaskCount > 0}>
           <Badge>
             <span class="status-dot-live" aria-hidden="true" />
-            <span class="tabular">{props.activeTaskCount} в работе</span>
+            <span class="tabular">{tr(`${props.activeTaskCount} active`, `${props.activeTaskCount} в работе`)}</span>
           </Badge>
         </Show>
         <button
           type="button"
           class="cmd-trigger"
           onClick={() => props.onOpenPalette()}
-          title="Палитра команд (⌘K)"
+          title={tr("Command Palette (⌘K)", "Палитра команд (⌘K)")}
         >
           <SearchIcon size={12} />
-          <span>Команды</span>
+          <span>{tr("Commands", "Команды")}</span>
           <Kbd>⌘K</Kbd>
         </button>
       </div>

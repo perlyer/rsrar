@@ -1,6 +1,7 @@
 import { For } from "solid-js";
 import type { ConflictItemDto } from "../../ipc/client";
 import { formatBytes } from "../../ipc/formatters";
+import { tr } from "../../stores/i18n";
 import { Badge, Button, Dialog } from "../../ui/primitives";
 
 export function ConflictDialog(props: {
@@ -10,15 +11,15 @@ export function ConflictDialog(props: {
 }) {
   return (
     <Dialog
-      title={`Конфликты при извлечении (${props.conflicts.length})`}
+      title={tr(`Extraction Conflicts (${props.conflicts.length})`, `Конфликты при извлечении (${props.conflicts.length})`)}
       width="min(720px, 95vw)"
       onClose={() => props.onCancel()}
       footer={
         <>
-          <Button onClick={() => props.onCancel()}>Отмена</Button>
-          <Button onClick={() => props.onResolve("skip")}>Пропустить</Button>
-          <Button onClick={() => props.onResolve("rename")}>Переименовать</Button>
-          <Button variant="primary" onClick={() => props.onResolve("always")}>Перезаписать все</Button>
+          <Button onClick={() => props.onCancel()}>{tr("Cancel", "Отмена")}</Button>
+          <Button onClick={() => props.onResolve("skip")}>{tr("Skip", "Пропустить")}</Button>
+          <Button onClick={() => props.onResolve("rename")}>{tr("Auto-rename", "Переименовать")}</Button>
+          <Button variant="primary" onClick={() => props.onResolve("always")}>{tr("Overwrite all", "Перезаписать все")}</Button>
         </>
       }
     >
@@ -26,9 +27,9 @@ export function ConflictDialog(props: {
         <table class="csv-table">
           <thead>
             <tr>
-              <th>Файл</th>
-              <th>В архиве</th>
-              <th>На диске</th>
+              <th>{tr("File", "Файл")}</th>
+              <th>{tr("In archive", "В архиве")}</th>
+              <th>{tr("On disk", "На диске")}</th>
               <th>BLAKE3</th>
             </tr>
           </thead>
@@ -41,7 +42,7 @@ export function ConflictDialog(props: {
                   <td class="tabular">{formatBytes(c.dstSize)}</td>
                   <td>
                     <Badge tone={c.identicalBlake3 ? "ok" : "warn"}>
-                      {c.identicalBlake3 ? "совпадает" : "различается"}
+                      {c.identicalBlake3 ? tr("identical", "совпадает") : tr("differs", "различается")}
                     </Badge>
                   </td>
                 </tr>

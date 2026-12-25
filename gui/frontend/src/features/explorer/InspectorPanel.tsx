@@ -8,6 +8,7 @@ import {
   formatPermissions,
   methodLabel,
 } from "../../ipc/formatters";
+import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CheckIcon, CopyIcon, ExtractIcon, EyeIcon, LockIcon, ShieldAlertIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
@@ -41,7 +42,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
   };
 
   return (
-    <aside class="inspector" aria-label="Инспектор">
+    <aside class="inspector" aria-label={tr("Inspector", "Инспектор")}>
       <div class="insp-top">
         <Show
           when={props.selectedRow}
@@ -59,32 +60,32 @@ export function InspectorPanel(props: InspectorPanelProps) {
                 <Badge>{props.session.format}</Badge>
                 <Show when={props.session.isSolid}><Badge>SOLID</Badge></Show>
                 <Show when={props.session.isEncrypted}>
-                  <Badge tone="warn"><LockIcon size={10} />Шифрование</Badge>
+                  <Badge tone="warn"><LockIcon size={10} />{tr("Encrypted", "Шифрование")}</Badge>
                 </Show>
                 <Show when={props.session.hasTaint}>
-                  <Badge tone="warn"><ShieldAlertIcon size={10} />Карантин</Badge>
+                  <Badge tone="warn"><ShieldAlertIcon size={10} />{tr("Quarantine", "Карантин")}</Badge>
                 </Show>
               </div>
 
               <div class="insp-section">
-                <div class="insp-section-title">Паспорт архива</div>
+                <div class="insp-section-title">{tr("Archive Summary", "Паспорт архива")}</div>
                 <div class="insp-kv">
-                  <span class="insp-k">Объектов</span>
+                  <span class="insp-k">{tr("Entries", "Объектов")}</span>
                   <span class="insp-v tabular">{props.session.entryCount.toLocaleString()}</span>
-                  <span class="insp-k">Размер файла</span>
+                  <span class="insp-k">{tr("Archive Size", "Размер файла")}</span>
                   <span class="insp-v tabular">{formatBytes(props.session.totalArchiveBytes)}</span>
                   <Show when={props.session.isRemote}>
-                    <span class="insp-k">Передано</span>
+                    <span class="insp-k">{tr("Transferred", "Передано")}</span>
                     <span class="insp-v tabular">{formatBytes(props.session.bytesTransferred)}</span>
                   </Show>
                 </div>
               </div>
 
               <div class="insp-section">
-                <div class="insp-section-title">Кодировка имён</div>
+                <div class="insp-section-title">{tr("Filename Encoding", "Кодировка имён")}</div>
                 <select
                   class="ui-select"
-                  aria-label="Кодировка имён файлов"
+                  aria-label={tr("Filename encoding", "Кодировка имён файлов")}
                   value={props.session.activeEncoding}
                   onChange={(e) => props.onEncodingChange(e.currentTarget.value)}
                 >
@@ -100,7 +101,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
 
               <Show when={props.session.comment}>
                 <div class="insp-section">
-                  <div class="insp-section-title">Комментарий</div>
+                  <div class="insp-section-title">{tr("Comment", "Комментарий")}</div>
                   <pre class="code-block" style={{ "max-height": "120px" }}>{props.session.comment}</pre>
                 </div>
               </Show>
@@ -120,7 +121,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
                     <div class="insp-title">{row().name}</div>
                     <div class="insp-sub">
                       {props.selectedCount > 1
-                        ? `Выделено элементов: ${props.selectedCount}`
+                        ? tr(`${props.selectedCount} items selected`, `Выделено элементов: ${props.selectedCount}`)
                         : kindText()}
                     </div>
                   </div>
@@ -128,43 +129,43 @@ export function InspectorPanel(props: InspectorPanelProps) {
 
                 <div class="insp-section">
                   <Show when={row().uncompressedSize > 0n}>
-                    <div class="insp-section-title">Сжатие ({r().toFixed(1)}%)</div>
+                    <div class="insp-section-title">{tr("Ratio", "Сжатие")} ({r().toFixed(1)}%)</div>
                     <div class="insp-gauge-track">
                       <div class="insp-gauge-fill" style={{ transform: `scaleX(${Math.max(0.03, r() / 100)})` }} />
                     </div>
                   </Show>
                   <Show when={row().uncompressedSize === 0n}>
-                    <div class="insp-section-title">Сведения</div>
+                    <div class="insp-section-title">{tr("Details", "Сведения")}</div>
                   </Show>
                   <div class="insp-kv">
-                    <span class="insp-k">Тип</span>
+                    <span class="insp-k">{tr("Type", "Тип")}</span>
                     <span class="insp-v">{kindText()}</span>
                     <Show when={isDir()}>
-                      <span class="insp-k">Содержимое</span>
-                      <span class="insp-v tabular">{row().childCount} объектов</span>
+                      <span class="insp-k">{tr("Contents", "Содержимое")}</span>
+                      <span class="insp-v tabular">{tr(`${row().childCount} items`, `${row().childCount} объектов`)}</span>
                     </Show>
-                    <span class="insp-k">Исходный</span>
+                    <span class="insp-k">{tr("Original", "Исходный")}</span>
                     <span class="insp-v tabular">{formatBytes(row().uncompressedSize)}</span>
-                    <span class="insp-k">В архиве</span>
+                    <span class="insp-k">{tr("Packed", "В архиве")}</span>
                     <span class="insp-v tabular">
                       {row().compressedSize > 0n || !isDir() ? formatBytes(row().compressedSize) : "—"}
                     </span>
                     <Show when={!isDir()}>
-                      <span class="insp-k">Метод</span>
+                      <span class="insp-k">{tr("Method", "Метод")}</span>
                       <span class="insp-v">{methodLabel(row().methodCode)}</span>
                     </Show>
-                    <span class="insp-k">Изменён</span>
+                    <span class="insp-k">{tr("Modified", "Изменён")}</span>
                     <span class="insp-v tabular">{formatDateTime(row().mtimeUnixSec)}</span>
-                    <span class="insp-k">Создан</span>
+                    <span class="insp-k">{tr("Created", "Создан")}</span>
                     <span class="insp-v tabular">{formatDateTime(row().ctimeUnixSec)}</span>
-                    <span class="insp-k">Права</span>
+                    <span class="insp-k">{tr("Mode", "Права")}</span>
                     <span class="insp-v mono-tabular">{formatPermissions(row().modeShort, isDir(), isSymlink())}</span>
                     <Show when={!isDir()}>
                       <span class="insp-k">CRC32</span>
                       <span class="insp-v" style={{ display: "inline-flex", "justify-content": "flex-end", "align-items": "center", gap: "4px" }}>
                         <span class="mono-tabular">{row().crc32 ? row().crc32.toString(16).toUpperCase().padStart(8, "0") : "—"}</span>
                         <Show when={row().crc32 !== 0}>
-                          <IconButton label={copied() ? "Скопировано" : "Копировать CRC32"} size="sm" onClick={() => copyCrc(row().crc32)}>
+                          <IconButton label={copied() ? tr("Copied", "Скопировано") : tr("Copy CRC32", "Копировать CRC32")} size="sm" onClick={() => copyCrc(row().crc32)}>
                             <Show when={copied()} fallback={<CopyIcon size={12} />}>
                               <span class="icon-check-pop"><CheckIcon size={12} /></span>
                             </Show>
@@ -177,7 +178,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
 
                 <Show when={(row().flags & FLAG_ENCRYPTED) !== 0}>
                   <div class="insp-badges">
-                    <Badge tone="warn"><LockIcon size={10} />Зашифровано</Badge>
+                    <Badge tone="warn"><LockIcon size={10} />{tr("Encrypted", "Зашифровано")}</Badge>
                   </div>
                 </Show>
 
@@ -186,12 +187,12 @@ export function InspectorPanel(props: InspectorPanelProps) {
                     <Show when={!isDir()}>
                       <Button onClick={() => props.onPreview(row())}>
                         <EyeIcon size={13} />
-                        <span>Просмотр</span>
+                        <span>{tr("Preview", "Просмотр")}</span>
                       </Button>
                     </Show>
                     <Button variant="primary" onClick={() => props.onExtractSelected()}>
                       <ExtractIcon size={13} />
-                      <span>Извлечь</span>
+                      <span>{tr("Extract", "Извлечь")}</span>
                     </Button>
                   </div>
                 </div>

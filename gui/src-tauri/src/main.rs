@@ -109,18 +109,47 @@ fn main() {
             }
 
             // Native system tray / macOS Menu Bar integration
-            let item_open = MenuItemBuilder::with_id("open", "Открыть rsrar").build(app)?;
-            let item_create = MenuItemBuilder::with_id("create", "Создать архив...").build(app)?;
-            let item_convert =
-                MenuItemBuilder::with_id("convert", "Пакетный конвертер...").build(app)?;
-            let item_quit = MenuItemBuilder::with_id("quit", "Выход").build(app)?;
+            let ru = commands::settings::is_russian_locale(&commands::settings::settings_get());
+            let item_open = MenuItemBuilder::with_id(
+                "open",
+                if ru {
+                    "Открыть rsrar"
+                } else {
+                    "Open rsrar"
+                },
+            )
+            .build(app)?;
+            let item_create = MenuItemBuilder::with_id(
+                "create",
+                if ru {
+                    "Создать архив..."
+                } else {
+                    "Create Archive..."
+                },
+            )
+            .build(app)?;
+            let item_convert = MenuItemBuilder::with_id(
+                "convert",
+                if ru {
+                    "Пакетный конвертер..."
+                } else {
+                    "Batch Convert..."
+                },
+            )
+            .build(app)?;
+            let item_quit =
+                MenuItemBuilder::with_id("quit", if ru { "Выход" } else { "Quit" }).build(app)?;
             let menu = MenuBuilder::new(app)
                 .items(&[&item_open, &item_create, &item_convert, &item_quit])
                 .build()?;
 
             let mut tray = TrayIconBuilder::with_id("rsrar-tray")
                 .menu(&menu)
-                .tooltip("rsrar — готово")
+                .tooltip(if ru {
+                    "rsrar — готово"
+                } else {
+                    "rsrar — ready"
+                })
                 .on_menu_event(|app_handle, event| {
                     let id = event.id().as_ref();
                     if id == "quit" {
@@ -284,12 +313,18 @@ fn try_fast_headless_extract(args: &[String]) -> bool {
 fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf) {
     let queue = std::sync::Arc::clone(&app.state::<AppState>().queue);
     let total = path.metadata().map_or(0, |m| m.len());
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("архива");
+    let ru = commands::settings::is_russian_locale(&commands::settings::settings_get());
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or(if ru {
+        "архива"
+    } else {
+        "archive"
+    });
     let handle = queue.register(
-        format!("Распаковка {name}"),
+        if ru {
+            format!("Распаковка {name}")
+        } else {
+            format!("Extracting {name}")
+        },
         total,
         rsrar_core::IoPriority::Normal,
     );

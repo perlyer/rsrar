@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { tr } from "../../stores/i18n";
 import { Button, Dialog, Field } from "../../ui/primitives";
 
 export function RemoteOpenDialog(props: { onClose: () => void; onOpenUrl: (url: string) => void }) {
@@ -12,12 +13,12 @@ export function RemoteOpenDialog(props: { onClose: () => void; onOpenUrl: (url: 
 
   return (
     <Dialog
-      title="Открыть удалённый архив"
+      title={tr("Open Remote Archive", "Открыть удалённый архив")}
       onClose={() => props.onClose()}
       footer={
         <>
-          <Button onClick={() => props.onClose()}>Отмена</Button>
-          <Button variant="primary" onClick={open}>Открыть</Button>
+          <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
+          <Button variant="primary" onClick={open}>{tr("Open", "Открыть")}</Button>
         </>
       }
     >
@@ -29,7 +30,7 @@ export function RemoteOpenDialog(props: { onClose: () => void; onOpenUrl: (url: 
           value={url()}
           onInput={(e) => setUrl(e.currentTarget.value)}
           onKeyDown={(e) => e.key === "Enter" && open()}
-          placeholder="https://example.com/archive.zip или s3://bucket/key.tar.zst"
+          placeholder={tr("https://example.com/archive.zip or s3://bucket/key.tar.zst", "https://example.com/archive.zip или s3://bucket/key.tar.zst")}
         />
       </Field>
     </Dialog>

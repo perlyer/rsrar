@@ -13,6 +13,7 @@ import {
   settingsGetDiagnostics,
 } from "../../../ipc/client";
 import { formatBytes } from "../../../ipc/formatters";
+import { tr } from "../../../stores/i18n";
 import { GithubIcon, RefreshIcon } from "../../../ui/icons";
 import { Badge, Button, Field, SegmentedControl } from "../../../ui/primitives";
 import type { SettingsSectionProps } from "./GeneralAndArchiveSections";
@@ -21,8 +22,13 @@ export function SecuritySettingsSection(props: SettingsSectionProps) {
   return (
     <>
       <div class="settings-pane-header">
-        <h3 class="settings-pane-title">Безопасность</h3>
-        <p class="settings-pane-desc">Политики карантина, проверки ссылок и защиты от архивных бомб.</p>
+        <h3 class="settings-pane-title">{tr("Security", "Безопасность")}</h3>
+        <p class="settings-pane-desc">
+          {tr(
+            "Quarantine propagation, link confinement, and decompression bomb quotas.",
+            "Политики карантина, проверки ссылок и защиты от архивных бомб.",
+          )}
+        </p>
       </div>
 
       <section class="settings-section">
@@ -32,7 +38,7 @@ export function SecuritySettingsSection(props: SettingsSectionProps) {
             checked={props.settings.preserveMotw}
             onChange={(e) => props.onPatch({ preserveMotw: e.currentTarget.checked })}
           />
-          <span>Наследовать метку карантина (Mark-of-the-Web / com.apple.quarantine)</span>
+          <span>{tr("Propagate quarantine taint (Mark-of-the-Web / com.apple.quarantine)", "Наследовать метку карантина (Mark-of-the-Web / com.apple.quarantine)")}</span>
         </label>
         <label class="ui-checkbox">
           <input
@@ -40,35 +46,35 @@ export function SecuritySettingsSection(props: SettingsSectionProps) {
             checked={!props.settings.allowUnsafeLinks}
             onChange={(e) => props.onPatch({ allowUnsafeLinks: !e.currentTarget.checked })}
           />
-          <span>Строгая изоляция ссылок (блокировать симлинки и hardlink вне целевой папки)</span>
+          <span>{tr("Strict link confinement (reject symlinks & hardlinks escaping target dir)", "Строгая изоляция ссылок (блокировать симлинки и hardlink вне целевой папки)")}</span>
         </label>
       </section>
 
       <section class="settings-section">
         <div class="grid-2">
-          <Field label="Лимит защиты от Zip-бомб" forId="set-ratio">
+          <Field label={tr("Zip-bomb expansion ceiling", "Лимит защиты от Zip-бомб")} forId="set-ratio">
             <select
               id="set-ratio"
               class="ui-select"
               value={String(props.settings.zipBombMaxRatio)}
               onChange={(e) => props.onPatch({ zipBombMaxRatio: Number(e.currentTarget.value) })}
             >
-              <option value="200">200:1 (Строгий)</option>
-              <option value="1000">1000:1 (Стандартный)</option>
-              <option value="5000">5000:1 (Мягкий)</option>
+              <option value="200">{tr("200:1 (Strict)", "200:1 (Строгий)")}</option>
+              <option value="1000">{tr("1000:1 (Standard)", "1000:1 (Стандартный)")}</option>
+              <option value="5000">{tr("5000:1 (Permissive)", "5000:1 (Мягкий)")}</option>
             </select>
           </Field>
 
-          <Field label="Резерв свободного места" forId="set-reserve">
+          <Field label={tr("Free disk space reserve", "Резерв свободного места")} forId="set-reserve">
             <select
               id="set-reserve"
               class="ui-select"
               value={String(props.settings.freeSpaceReserveMb)}
               onChange={(e) => props.onPatch({ freeSpaceReserveMb: Number(e.currentTarget.value) })}
             >
-              <option value="256">256 МиБ</option>
-              <option value="512">512 МиБ</option>
-              <option value="2048">2 ГиБ</option>
+              <option value="256">{tr("256 MiB", "256 МиБ")}</option>
+              <option value="512">{tr("512 MiB", "512 МиБ")}</option>
+              <option value="2048">{tr("2 GiB", "2 ГиБ")}</option>
             </select>
           </Field>
         </div>
@@ -92,25 +98,34 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
     if (!isTauri()) return;
     try {
       const removed = await settingsClearCache();
-      setCacheMsg(removed > 0 ? `Очищено временных сессий: ${removed}` : "Временный кэш уже пуст");
+      setCacheMsg(
+        removed > 0
+          ? tr(`Cleared temporary sessions: ${removed}`, `Очищено временных сессий: ${removed}`)
+          : tr("Temporary cache is already empty", "Временный кэш уже пуст"),
+      );
       loadDiag();
     } catch (e) {
-      setCacheMsg(`Ошибка очистки: ${String(e)}`);
+      setCacheMsg(tr(`Cleanup error: ${String(e)}`, `Ошибка очистки: ${String(e)}`));
     }
   };
 
   const handleClearRecent = () => {
     props.onClearRecent();
-    setCacheMsg("Список недавних архивов очищен");
+    setCacheMsg(tr("Recent archives list cleared", "Список недавних архивов очищен"));
   };
 
   const handleRegisterAssoc = async () => {
     if (!isTauri()) return;
     try {
       const n = await osRegisterFileAssociations();
-      setCacheMsg(`rsrar назначен обработчиком по умолчанию (${n} форматов архивов)`);
+      setCacheMsg(
+        tr(
+          `rsrar registered as default handler (${n} archive types)`,
+          `rsrar назначен обработчиком по умолчанию (${n} форматов архивов)`,
+        ),
+      );
     } catch (e) {
-      setCacheMsg(`Не удалось обновить ассоциации: ${String(e)}`);
+      setCacheMsg(tr(`Failed to update associations: ${String(e)}`, `Не удалось обновить ассоциации: ${String(e)}`));
     }
   };
 
@@ -118,68 +133,78 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
     if (!isTauri()) return;
     try {
       const n = await osInstallContextMenu();
-      setCacheMsg(`Действия rsrar добавлены в контекстное меню ОС (${n} элементов)`);
+      setCacheMsg(
+        tr(
+          `Added rsrar actions to OS context menu (${n} items)`,
+          `Действия rsrar добавлены в контекстное меню ОС (${n} элементов)`,
+        ),
+      );
     } catch (e) {
-      setCacheMsg(`Не удалось добавить меню: ${String(e)}`);
+      setCacheMsg(tr(`Failed to install context menu: ${String(e)}`, `Не удалось добавить меню: ${String(e)}`));
     }
   };
 
   return (
     <>
       <div class="settings-pane-header">
-        <h3 class="settings-pane-title">Система и кэш</h3>
-        <p class="settings-pane-desc">Приоритет дисковых операций, удалённый кэш, диагностика движков и очистка.</p>
+        <h3 class="settings-pane-title">{tr("System & Cache", "Система и кэш")}</h3>
+        <p class="settings-pane-desc">
+          {tr(
+            "Disk I/O priority, remote HTTP/S3 range cache, sandbox diagnostics, and OS shell integration.",
+            "Приоритет дисковых операций, удалённый кэш, диагностика движков и очистка.",
+          )}
+        </p>
       </div>
 
       <section class="settings-section">
         <div class="settings-row">
-          <span class="settings-label">Приоритет потоков I/O</span>
+          <span class="settings-label">{tr("I/O thread priority", "Приоритет потоков I/O")}</span>
           <SegmentedControl<IoPriorityMode>
-            ariaLabel="Приоритет потоков I/O"
+            ariaLabel={tr("I/O thread priority", "Приоритет потоков I/O")}
             value={props.settings.ioPriority}
             onChange={(ioPriority) => props.onPatch({ ioPriority })}
             options={[
-              { value: "low", label: "Эко (Фон)" },
-              { value: "normal", label: "Обычный" },
-              { value: "high", label: "Высокий" },
+              { value: "low", label: tr("Eco (Bg)", "Эко (Фон)") },
+              { value: "normal", label: tr("Normal", "Обычный") },
+              { value: "high", label: tr("High", "Высокий") },
             ]}
           />
         </div>
 
         <div class="settings-row">
-          <span class="settings-label">Кэш страниц HTTP / S3 Range</span>
+          <span class="settings-label">{tr("HTTP / S3 Range page cache", "Кэш страниц HTTP / S3 Range")}</span>
           <select
             class="ui-select"
             style={{ width: "196px" }}
-            aria-label="Размер кэша удалённых архивов"
+            aria-label={tr("Remote archive cache size", "Размер кэша удалённых архивов")}
             value={String(props.settings.remoteCachePages)}
             onChange={(e) => props.onPatch({ remoteCachePages: Number(e.currentTarget.value) })}
           >
-            <option value="64">16 МиБ (64 стр.)</option>
-            <option value="256">64 МиБ (256 стр.)</option>
-            <option value="512">128 МиБ (512 стр.)</option>
-            <option value="1024">256 МиБ (1024 стр.)</option>
+            <option value="64">{tr("16 MiB (64 pages)", "16 МиБ (64 стр.)")}</option>
+            <option value="256">{tr("64 MiB (256 pages)", "64 МиБ (256 стр.)")}</option>
+            <option value="512">{tr("128 MiB (512 pages)", "128 МиБ (512 стр.)")}</option>
+            <option value="1024">{tr("256 MiB (1024 pages)", "256 МиБ (1024 стр.)")}</option>
           </select>
         </div>
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Диагностика среды</div>
+        <div class="insp-section-title">{tr("Runtime diagnostics", "Диагностика среды")}</div>
         <div class="settings-diag-box">
           <div class="insp-kv" style={{ "grid-template-columns": "144px 1fr", gap: "6px" }}>
-            <span class="insp-k">Платформа</span>
+            <span class="insp-k">{tr("Platform", "Платформа")}</span>
             <span class="insp-v tabular">{diag()?.osArch ?? "—"}</span>
-            <span class="insp-k">Изоляция воркера</span>
+            <span class="insp-k">{tr("Worker sandbox", "Изоляция воркера")}</span>
             <span class="insp-v">{diag()?.sandboxMechanism ?? "cap-std"}</span>
-            <span class="insp-k">Внешний unrar</span>
+            <span class="insp-k">{tr("External unrar", "Внешний unrar")}</span>
             <span class="insp-v" style={{ "word-break": "break-word" }}>
-              {diag()?.externalUnrar ?? "Не найден (Pure-Rust RO)"}
+              {diag()?.externalUnrar ?? tr("Not found (Pure-Rust RO)", "Не найден (Pure-Rust RO)")}
             </span>
-            <span class="insp-k">Внешний rar</span>
+            <span class="insp-k">{tr("External rar", "Внешний rar")}</span>
             <span class="insp-v" style={{ "word-break": "break-word" }}>
-              {diag()?.externalRar ?? "Не установлен"}
+              {diag()?.externalRar ?? tr("Not installed", "Не установлен")}
             </span>
-            <span class="insp-k">Кэш Drag-Out</span>
+            <span class="insp-k">{tr("Drag-Out cache", "Кэш Drag-Out")}</span>
             <span class="insp-v tabular">{diag() ? formatBytes(diag()!.dragStagingBytes) : "—"}</span>
           </div>
           <Show when={diag()?.settingsPath}>
@@ -193,25 +218,28 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Ассоциации файлов и контекстное меню</div>
+        <div class="insp-section-title">{tr("File associations & context menu", "Ассоциации файлов и контекстное меню")}</div>
         <p style={{ "font-size": "11.5px", color: "var(--text-muted)", "line-height": "1.45" }}>
-          Назначьте rsrar приложением по умолчанию для .rar, .7z, .zip, .tar.zst, .rsrar, .iso и добавьте быструю распаковку в контекстное меню проводника / Finder.
+          {tr(
+            "Set rsrar as the default handler for .rar, .7z, .zip, .tar.zst, .rsrar, .iso and install one-click Quick Extract in Finder / Explorer.",
+            "Назначьте rsrar приложением по умолчанию для .rar, .7z, .zip, .tar.zst, .rsrar, .iso и добавьте быструю распаковку в контекстное меню проводника / Finder.",
+          )}
         </p>
         <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
           <Button variant="primary" onClick={() => void handleRegisterAssoc()}>
-            Открывать все архивы в rsrar
+            {tr("Set rsrar as default archive app", "Открывать все архивы в rsrar")}
           </Button>
           <Button onClick={() => void handleInstallMenus()}>
-            Добавить в контекстное меню
+            {tr("Install OS context menu", "Добавить в контекстное меню")}
           </Button>
         </div>
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Обслуживание</div>
+        <div class="insp-section-title">{tr("Maintenance", "Обслуживание")}</div>
         <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
-          <Button onClick={() => void handleClearCache()}>Очистить временный кэш</Button>
-          <Button onClick={handleClearRecent}>Очистить недавние архивы</Button>
+          <Button onClick={() => void handleClearCache()}>{tr("Clear temporary cache", "Очистить временный кэш")}</Button>
+          <Button onClick={handleClearRecent}>{tr("Clear recent archives", "Очистить недавние архивы")}</Button>
         </div>
         <Show when={cacheMsg()}>
           {(m) => <span style={{ "font-size": "11.5px", color: "var(--text-secondary)" }}>{m()}</span>}
@@ -253,7 +281,7 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
         canInstall: false,
         downloadUrl: null,
         notes: null,
-        message: `Ошибка проверки: ${String(e)}`,
+        message: tr(`Check failed: ${String(e)}`, `Ошибка проверки: ${String(e)}`),
       });
     } finally {
       setChecking(false);
@@ -271,7 +299,10 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
               ...prev,
               status: "up_to_date",
               canInstall: false,
-              message: `Обновление v${ver} проверено по подписи и установлено. Перезапустите rsrar.`,
+              message: tr(
+                `Update v${ver} verified (Ed25519) and installed. Restart rsrar.`,
+                `Обновление v${ver} проверено по подписи и установлено. Перезапустите rsrar.`,
+              ),
             }
           : prev,
       );
@@ -292,8 +323,13 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
   return (
     <>
       <div class="settings-pane-header">
-        <h3 class="settings-pane-title">Обновления</h3>
-        <p class="settings-pane-desc">Управление версиями, каналом сборок и подписанным автообновлением через GitHub Releases.</p>
+        <h3 class="settings-pane-title">{tr("Updates", "Обновления")}</h3>
+        <p class="settings-pane-desc">
+          {tr(
+            "Release channel and Ed25519-signed automatic updates from GitHub Releases.",
+            "Управление версиями, каналом сборок и подписанным автообновлением через GitHub Releases.",
+          )}
+        </p>
       </div>
 
       <section class="settings-section">
@@ -305,12 +341,12 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
               <Badge>Pure Rust 2024</Badge>
             </div>
             <span style={{ "font-size": "11.5px", color: "var(--text-muted)" }}>
-              Канал обновлений: {props.settings.updateChannel === "beta" ? "Beta" : "Stable"} (Ed25519 · GitHub Releases)
+              {tr("Update channel:", "Канал обновлений:")} {props.settings.updateChannel === "beta" ? "Beta" : "Stable"} (Ed25519 · GitHub Releases)
             </span>
           </div>
           <Button disabled={checking() || installing()} onClick={() => void checkUpdates()}>
             <RefreshIcon size={13} class={checking() ? "icon-spin" : undefined} />
-            <span>{checking() ? "Проверка…" : "Проверить"}</span>
+            <span>{checking() ? tr("Checking…", "Проверка…") : tr("Check now", "Проверить")}</span>
           </Button>
         </div>
 
@@ -320,13 +356,13 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
             checked={props.settings.autoUpdate}
             onChange={(e) => props.onPatch({ autoUpdate: e.currentTarget.checked })}
           />
-          <span>Автоматически проверять обновления при запуске</span>
+          <span>{tr("Automatically check for updates on startup", "Автоматически проверять обновления при запуске")}</span>
         </label>
 
         <div class="settings-row">
-          <span class="settings-label">Канал обновлений</span>
+          <span class="settings-label">{tr("Release channel", "Канал обновлений")}</span>
           <SegmentedControl<"stable" | "beta">
-            ariaLabel="Канал обновлений"
+            ariaLabel={tr("Release channel", "Канал обновлений")}
             value={props.settings.updateChannel}
             onChange={(updateChannel) => props.onPatch({ updateChannel })}
             options={[
@@ -365,12 +401,14 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
                 <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
                   <Show when={info().canInstall}>
                     <Button variant="primary" disabled={installing()} onClick={() => void installUpdate()}>
-                      {installing() ? "Загрузка и проверка подписи…" : `Установить v${info().latestVersion}`}
+                      {installing()
+                        ? tr("Downloading & verifying signature…", "Загрузка и проверка подписи…")
+                        : tr(`Install v${info().latestVersion}`, `Установить v${info().latestVersion}`)}
                     </Button>
                   </Show>
                   <Show when={info().downloadUrl}>
                     {(u) => (
-                      <Button onClick={() => openUrl(u())}>Открыть страницу релиза</Button>
+                      <Button onClick={() => openUrl(u())}>{tr("Open release page", "Открыть страницу релиза")}</Button>
                     )}
                   </Show>
                 </div>
@@ -381,14 +419,14 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
       </section>
 
       <section class="settings-section">
-        <div class="insp-section-title">Репозиторий и поддержка</div>
+        <div class="insp-section-title">{tr("Repository & support", "Репозиторий и поддержка")}</div>
         <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
           <Button onClick={() => openUrl(`${props.settings.githubUrl}/releases`)}>
             <GithubIcon size={13} />
-            <span>Список релизов</span>
+            <span>{tr("Release notes", "Список релизов")}</span>
           </Button>
           <Button onClick={() => openUrl(`${props.settings.githubUrl}/issues`)}>
-            <span>Сообщить о проблеме</span>
+            <span>{tr("Report an issue", "Сообщить о проблеме")}</span>
           </Button>
         </div>
       </section>

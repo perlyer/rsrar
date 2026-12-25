@@ -9,6 +9,7 @@ import {
   pickDirectoryDialog,
   taskEnqueueExtract,
 } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { CheckIcon, CopyIcon, FolderInputIcon, TerminalIcon } from "../../ui/icons";
 import { Button, Dialog, Field } from "../../ui/primitives";
 import { ConflictDialog } from "./ConflictDialog";
@@ -99,21 +100,25 @@ export function ExtractDialog(props: ExtractDialogProps) {
       when={conflicts()}
       fallback={
         <Dialog
-          title={props.selectedNodeIds.length > 0 ? `Извлечь (${props.selectedNodeIds.length})` : "Извлечь архив"}
+          title={
+            props.selectedNodeIds.length > 0
+              ? tr(`Extract (${props.selectedNodeIds.length})`, `Извлечь (${props.selectedNodeIds.length})`)
+              : tr("Extract Archive", "Извлечь архив")
+          }
           onClose={() => props.onClose()}
           footer={
             <>
-              <Button onClick={() => props.onClose()}>Отмена</Button>
-              <Button variant="primary" onClick={() => void start()}>Извлечь</Button>
+              <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
+              <Button variant="primary" onClick={() => void start()}>{tr("Extract", "Извлечь")}</Button>
             </>
           }
         >
-          <Field label="Папка назначения" forId="extract-dir">
+          <Field label={tr("Destination folder", "Папка назначения")} forId="extract-dir">
             <div class="ui-input-row">
               <input id="extract-dir" class="ui-input" value={outputDir()} onInput={(e) => setOutputDir(e.currentTarget.value)} />
               <Button onClick={() => void browseDir()}>
                 <FolderInputIcon size={13} />
-                <span>Обзор…</span>
+                <span>{tr("Browse…", "Обзор…")}</span>
               </Button>
             </div>
           </Field>
@@ -121,30 +126,30 @@ export function ExtractDialog(props: ExtractDialogProps) {
           <div class="grid-2">
             <Field label="Smart Extract" forId="extract-smart">
               <select id="extract-smart" class="ui-select" value={smartExtract()} onChange={(e) => setSmartExtract(e.currentTarget.value)}>
-                <option value="auto">Авто (без двойной папки)</option>
-                <option value="always">Всегда создавать подпапку</option>
-                <option value="never">Прямо в папку назначения</option>
+                <option value="auto">{tr("Auto (no nested folder)", "Авто (без двойной папки)")}</option>
+                <option value="always">{tr("Always create subfolder", "Всегда создавать подпапку")}</option>
+                <option value="never">{tr("Directly into destination", "Прямо в папку назначения")}</option>
               </select>
             </Field>
-            <Field label="Перезапись" forId="extract-ow">
+            <Field label={tr("Overwrite policy", "Перезапись")} forId="extract-ow">
               <select id="extract-ow" class="ui-select" value={overwrite()} onChange={(e) => setOverwrite(e.currentTarget.value)}>
-                <option value="prompt">Спросить при конфликте</option>
-                <option value="always">Перезаписывать</option>
-                <option value="skip">Пропускать</option>
-                <option value="rename">Авто-переименование</option>
-                <option value="newer">Только новее</option>
-                <option value="fail">Ошибка при конфликте</option>
+                <option value="prompt">{tr("Ask on conflict", "Спросить при конфликте")}</option>
+                <option value="always">{tr("Overwrite", "Перезаписывать")}</option>
+                <option value="skip">{tr("Skip", "Пропускать")}</option>
+                <option value="rename">{tr("Auto-rename", "Авто-переименование")}</option>
+                <option value="newer">{tr("Only newer", "Только новее")}</option>
+                <option value="fail">{tr("Fail on conflict", "Ошибка при конфликте")}</option>
               </select>
             </Field>
           </div>
 
           <label class="ui-checkbox">
             <input type="checkbox" checked={preserveMotw()} onChange={(e) => setPreserveMotw(e.currentTarget.checked)} />
-            <span>Передавать метку карантина (MOTW / Quarantine)</span>
+            <span>{tr("Propagate quarantine taint (MOTW / Quarantine)", "Передавать метку карантина (MOTW / Quarantine)")}</span>
           </label>
           <label class="ui-checkbox">
             <input type="checkbox" checked={trashSource()} onChange={(e) => setTrashSource(e.currentTarget.checked)} />
-            <span>Переместить исходный архив в Корзину после проверки</span>
+            <span>{tr("Move source archive to Trash after verification", "Переместить исходный архив в Корзину после проверки")}</span>
           </label>
 
           <Show when={cliPreview()}>
@@ -156,7 +161,7 @@ export function ExtractDialog(props: ExtractDialogProps) {
                 <Show when={copiedCli()} fallback={<CopyIcon size={11} />}>
                   <span class="icon-check-pop"><CheckIcon size={11} /></span>
                 </Show>
-                <span>{copiedCli() ? "Скопировано" : "CLI"}</span>
+                <span>{copiedCli() ? tr("Copied", "Скопировано") : "CLI"}</span>
               </Button>
             </div>
           </Show>

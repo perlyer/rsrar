@@ -78,6 +78,8 @@ function buildRsrvPacket(name: string): ArrayBuffer {
   return buf;
 }
 
+import { applyLanguageMode, languageMode, locale, tr } from "../stores/i18n";
+
 describe("RSRV binary viewport protocol", () => {
   it("decodes header and UTF-8 row record without JSON", () => {
     const packet = decodeViewportPacket(buildRsrvPacket("отчёт_2026.txt"));
@@ -121,5 +123,23 @@ describe("RSRQ binary queue telemetry protocol", () => {
     expect(tasks[0].eta_ms).toBe(3000);
     expect(tasks[0].speed_history).toEqual([12.5, 25.0]);
     expect(tasks[0].ratio_history).toEqual([50.0]);
+  });
+});
+
+describe("EN/RU reactive localization store", () => {
+  it("switches active locale between English and Russian cleanly", () => {
+    applyLanguageMode("en");
+    expect(languageMode()).toBe("en");
+    expect(locale()).toBe("en");
+    expect(tr("Extract Archive", "Извлечь архив")).toBe("Extract Archive");
+
+    applyLanguageMode("ru");
+    expect(languageMode()).toBe("ru");
+    expect(locale()).toBe("ru");
+    expect(tr("Extract Archive", "Извлечь архив")).toBe("Извлечь архив");
+
+    applyLanguageMode("auto");
+    expect(languageMode()).toBe("auto");
+    expect(["en", "ru"]).toContain(locale());
   });
 });

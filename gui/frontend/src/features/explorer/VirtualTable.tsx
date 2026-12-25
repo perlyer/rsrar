@@ -14,6 +14,7 @@ import {
   formatPermissions,
   methodLabel,
 } from "../../ipc/formatters";
+import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ArrowUpIcon, ChevronDownIcon, LinkIcon, LockIcon } from "../../ui/icons";
 import { Button } from "../../ui/primitives";
@@ -248,21 +249,21 @@ export function VirtualTable(props: VirtualTableProps) {
         ref={scroller}
         tabIndex={0}
         role="grid"
-        aria-label="Содержимое архива"
+        aria-label={tr("Archive contents", "Содержимое архива")}
         onScroll={handleScroll}
         onPointerDown={handleViewportPointerDown}
         onKeyDown={handleKeyDown}
       >
         <div class="vt-header" role="row">
-          <button type="button" class={sortCls("name")} onClick={() => props.onSort("name")}>Имя {sortIcon("name")}</button>
-          <button type="button" class={sortCls("kind")} onClick={() => props.onSort("kind")}>Тип {sortIcon("kind")}</button>
-          <button type="button" class={sortCls("size", "num")} onClick={() => props.onSort("size")}>Размер {sortIcon("size")}</button>
-          <button type="button" class={sortCls("compressed", "num")} onClick={() => props.onSort("compressed")}>Сжатый {sortIcon("compressed")}</button>
-          <button type="button" class={sortCls("ratio", "num")} onClick={() => props.onSort("ratio")}>Сжатие {sortIcon("ratio")}</button>
-          <button type="button" class={sortCls("modified")} onClick={() => props.onSort("modified")}>Изменён {sortIcon("modified")}</button>
-          <button type="button" class={sortCls("created")} onClick={() => props.onSort("created")}>Создан {sortIcon("created")}</button>
-          <button type="button" class={sortCls("method")} onClick={() => props.onSort("method")}>Метод {sortIcon("method")}</button>
-          <button type="button" class={sortCls("attrs")} onClick={() => props.onSort("attrs")}>Права {sortIcon("attrs")}</button>
+          <button type="button" class={sortCls("name")} onClick={() => props.onSort("name")}>{tr("Name", "Имя")} {sortIcon("name")}</button>
+          <button type="button" class={sortCls("kind")} onClick={() => props.onSort("kind")}>{tr("Type", "Тип")} {sortIcon("kind")}</button>
+          <button type="button" class={sortCls("size", "num")} onClick={() => props.onSort("size")}>{tr("Size", "Размер")} {sortIcon("size")}</button>
+          <button type="button" class={sortCls("compressed", "num")} onClick={() => props.onSort("compressed")}>{tr("Packed", "Сжатый")} {sortIcon("compressed")}</button>
+          <button type="button" class={sortCls("ratio", "num")} onClick={() => props.onSort("ratio")}>{tr("Ratio", "Сжатие")} {sortIcon("ratio")}</button>
+          <button type="button" class={sortCls("modified")} onClick={() => props.onSort("modified")}>{tr("Modified", "Изменён")} {sortIcon("modified")}</button>
+          <button type="button" class={sortCls("created")} onClick={() => props.onSort("created")}>{tr("Created", "Создан")} {sortIcon("created")}</button>
+          <button type="button" class={sortCls("method")} onClick={() => props.onSort("method")}>{tr("Method", "Метод")} {sortIcon("method")}</button>
+          <button type="button" class={sortCls("attrs")} onClick={() => props.onSort("attrs")}>{tr("Mode", "Права")} {sortIcon("attrs")}</button>
           <button type="button" class={sortCls("crc32", "num")} onClick={() => props.onSort("crc32")}>CRC32 {sortIcon("crc32")}</button>
         </div>
 
@@ -270,9 +271,13 @@ export function VirtualTable(props: VirtualTableProps) {
           when={props.rows.length > 0 || (props.showParentRow && !props.filterText)}
           fallback={
             <div class="vt-empty">
-              <span>{props.filterText ? `По запросу «${props.filterText}» ничего не найдено` : "Папка пуста"}</span>
+              <span>
+                {props.filterText
+                  ? tr(`No matches for "${props.filterText}"`, `По запросу «${props.filterText}» ничего не найдено`)
+                  : tr("Folder is empty", "Папка пуста")}
+              </span>
               <Show when={props.filterText}>
-                <Button size="sm" onClick={() => props.onResetFilter()}>Сбросить фильтр</Button>
+                <Button size="sm" onClick={() => props.onResetFilter()}>{tr("Clear Filter", "Сбросить фильтр")}</Button>
               </Show>
             </div>
           }
@@ -293,7 +298,7 @@ export function VirtualTable(props: VirtualTableProps) {
                     <span class="vt-icon-file"><ArrowUpIcon size={13} /></span>
                     <span class="vt-name-text">..</span>
                   </div>
-                  <div class="vt-cell-text">Родительская</div>
+                  <div class="vt-cell-text">{tr("Parent folder", "Родительская")}</div>
                   <div class="vt-num">—</div>
                   <div class="vt-num">—</div>
                   <div class="vt-num">—</div>
@@ -337,7 +342,7 @@ export function VirtualTable(props: VirtualTableProps) {
                         </Show>
                         <span class="vt-name-text">{row.name}</span>
                         <Show when={(row.flags & FLAG_ENCRYPTED) !== 0}>
-                          <span style={{ color: "var(--text-muted)", display: "inline-flex" }} title="Зашифровано">
+                          <span style={{ color: "var(--text-muted)", display: "inline-flex" }} title={tr("Encrypted", "Зашифровано")}>
                             <LockIcon size={12} />
                           </span>
                         </Show>
@@ -397,7 +402,7 @@ export function VirtualTable(props: VirtualTableProps) {
                   props.onOpenRow(r);
                 }}
               >
-                <span>{isDir() ? "Открыть папку" : "Быстрый просмотр"}</span>
+                <span>{isDir() ? tr("Open Folder", "Открыть папку") : tr("Quick Look", "Быстрый просмотр")}</span>
                 <span class="ui-kbd">{isDir() ? "Enter" : "Space"}</span>
               </button>
               <Show when={props.onExtractSelection}>
@@ -410,7 +415,7 @@ export function VirtualTable(props: VirtualTableProps) {
                     props.onExtractSelection?.();
                   }}
                 >
-                  <span>Извлечь выделенное…</span>
+                  <span>{tr("Extract Selected…", "Извлечь выделенное…")}</span>
                   <span class="ui-kbd">⌘E</span>
                 </button>
               </Show>
@@ -424,7 +429,7 @@ export function VirtualTable(props: VirtualTableProps) {
                     props.onLiveEditSelection?.();
                   }}
                 >
-                  <span>Правка во внешнем редакторе</span>
+                  <span>{tr("Live Edit Externally", "Правка во внешнем редакторе")}</span>
                   <span class="ui-kbd">F4</span>
                 </button>
               </Show>
@@ -438,7 +443,7 @@ export function VirtualTable(props: VirtualTableProps) {
                   setCtxMenu(null);
                 }}
               >
-                <span>Копировать имя</span>
+                <span>{tr("Copy Name", "Копировать имя")}</span>
               </button>
               <Show when={!isDir() && m().row.crc32 !== 0}>
                 <button
@@ -451,7 +456,7 @@ export function VirtualTable(props: VirtualTableProps) {
                     setCtxMenu(null);
                   }}
                 >
-                  <span>Копировать CRC32</span>
+                  <span>{tr("Copy CRC32", "Копировать CRC32")}</span>
                 </button>
               </Show>
             </div>

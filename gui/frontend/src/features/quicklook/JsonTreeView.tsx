@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { tr } from "../../stores/i18n";
 import { CheckIcon, ChevronRightIcon, CopyIcon } from "../../ui/icons";
 
 export interface JsonTreeViewProps {
@@ -174,8 +175,8 @@ export function JsonTreeView(props: JsonTreeViewProps) {
   });
 
   const summaryLabel = () => {
-    if (isArr()) return `[ ] ${topEntries().length} эл.`;
-    if (isContainer()) return `{ } ${topEntries().length} полей`;
+    if (isArr()) return `[ ] ${topEntries().length} ${tr("items", "эл.")}`;
+    if (isContainer()) return `{ } ${topEntries().length} ${tr("keys", "полей")}`;
     return "JSON";
   };
 
@@ -202,14 +203,14 @@ export function JsonTreeView(props: JsonTreeViewProps) {
         <div style={{ display: "inline-flex", "align-items": "center", gap: "4px" }}>
           <Show when={isContainer()}>
             <button type="button" class="json-tool-btn" onClick={toggleExpandAll}>
-              {expandAllState() ? "Свернуть" : "Развернуть"}
+              {expandAllState() ? tr("Collapse", "Свернуть") : tr("Expand", "Развернуть")}
             </button>
           </Show>
-          <button type="button" class="json-tool-btn" onClick={copyJson} title="Копировать JSON">
+          <button type="button" class="json-tool-btn" onClick={copyJson} title={tr("Copy JSON", "Копировать JSON")}>
             <Show when={copied()} fallback={<CopyIcon size={11} />}>
               <span class="icon-check-pop"><CheckIcon size={11} /></span>
             </Show>
-            <span>{copied() ? "Скопировано" : "Копировать"}</span>
+            <span>{copied() ? tr("Copied", "Скопировано") : tr("Copy", "Копировать")}</span>
           </button>
         </div>
       </div>

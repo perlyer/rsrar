@@ -40,12 +40,17 @@ pub fn open_quick_progress_window(app: tauri::AppHandle) -> Result<(), String> {
         let _ = win.set_focus();
         return Ok(());
     }
+    let ru = super::settings::is_russian_locale(&super::settings::settings_get());
     tauri::WebviewWindowBuilder::new(
         &app,
         "quick-progress",
         tauri::WebviewUrl::App("quick-progress.html".into()),
     )
-    .title("rsrar — прогресс")
+    .title(if ru {
+        "rsrar — прогресс"
+    } else {
+        "rsrar — progress"
+    })
     .inner_size(360.0, 218.0)
     .resizable(false)
     .always_on_top(true)
@@ -94,8 +99,15 @@ pub fn subscribe_queue_channel(
                 }
             }
             if let Some(tray) = app.tray_by_id("rsrar-tray") {
+                let ru = super::settings::is_russian_locale(&super::settings::settings_get());
                 let tip = active.map_or_else(
-                    || "rsrar — готово".to_owned(),
+                    || {
+                        if ru {
+                            "rsrar — готово".to_owned()
+                        } else {
+                            "rsrar — ready".to_owned()
+                        }
+                    },
                     |t| {
                         let pct = t
                             .bytes_done

@@ -16,6 +16,7 @@ import {
   vfsGetViewport,
 } from "../../ipc/client";
 import { formatBytes } from "../../ipc/formatters";
+import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { LockIcon, MaximizeIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
@@ -244,10 +245,10 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
   });
 
   const heading = () => {
-    if (isSelectedDir()) return "Содержимое папки";
+    if (isSelectedDir()) return tr("Folder Contents", "Содержимое папки");
     if (!props.selectedRow && autoReadmeRow()) return autoReadmeRow()!.name;
-    if (!props.selectedRow) return "Обзор папки";
-    return "Предпросмотр";
+    if (!props.selectedRow) return tr("Folder Overview", "Обзор папки");
+    return tr("Preview", "Предпросмотр");
   };
 
   const statusBadge = () => {
@@ -267,7 +268,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
   };
 
   return (
-    <section class="insp-preview" aria-label="Предпросмотр">
+    <section class="insp-preview" aria-label={tr("Preview", "Предпросмотр")}>
       <div class="insp-preview-head">
         <span class="insp-preview-title">{heading()}</span>
         <div style={{ display: "inline-flex", "align-items": "center", gap: "4px", "flex-shrink": 0 }}>
@@ -275,7 +276,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
           <Show when={targetFileRow()}>
             {(row) => (
               <IconButton
-                label="Открыть в большом окне (Space)"
+                label={tr("Open Quick Look (Space)", "Открыть в большом окне (Space)")}
                 size="sm"
                 onClick={() => props.onOpenFullPreview(row())}
               >
@@ -287,7 +288,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
       </div>
 
       <Show when={mode() === "loading"}>
-        <div class="insp-skeleton" aria-label="Загрузка предпросмотра">
+        <div class="insp-skeleton" aria-label={tr("Loading preview", "Загрузка предпросмотра")}>
           <div class="insp-skeleton-bar" style={{ width: "68%" }} />
           <div class="insp-skeleton-bar" style={{ width: "92%" }} />
           <div class="insp-skeleton-bar" style={{ width: "54%" }} />
@@ -297,30 +298,30 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
       <Show when={mode() === "encrypted"}>
         <div class="insp-preview-placeholder">
           <LockIcon size={16} />
-          <span>Зашифрованный файл</span>
+          <span>{tr("Encrypted file", "Зашифрованный файл")}</span>
         </div>
       </Show>
 
       <Show when={mode() === "too-large" && targetFileRow()}>
         {(row) => (
           <div class="insp-preview-placeholder">
-            <span>Большой файл ({formatBytes(row().uncompressedSize)})</span>
+            <span>{tr(`Large file (${formatBytes(row().uncompressedSize)})`, `Большой файл (${formatBytes(row().uncompressedSize)})`)}</span>
             <Button size="sm" onClick={() => setForceNodeId(row().nodeId)}>
-              Показать превью
+              {tr("Load Preview", "Показать превью")}
             </Button>
           </div>
         )}
       </Show>
 
       <Show when={mode() === "error"}>
-        <div class="insp-preview-placeholder">Ошибка превью: {content()}</div>
+        <div class="insp-preview-placeholder">{tr("Preview error:", "Ошибка превью:")} {content()}</div>
       </Show>
 
       <Show when={mode() === "folder"}>
         <div class="insp-preview-list">
           <Show
             when={folderItems().length > 0}
-            fallback={<div class="insp-preview-placeholder">Папка пуста</div>}
+            fallback={<div class="insp-preview-placeholder">{tr("Folder is empty", "Папка пуста")}</div>}
           >
             <For each={folderItems()}>
               {(item) => {
@@ -349,7 +350,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
 
       <Show when={mode() === "image" && targetFileRow()}>
         {(row) => (
-          <div class="insp-preview-stage" onClick={() => props.onOpenFullPreview(row())} title="Открыть крупно">
+          <div class="insp-preview-stage" onClick={() => props.onOpenFullPreview(row())} title={tr("Expand", "Открыть крупно")}>
             <img
               src={previewUrl(row().nodeId)}
               alt={row().name}
@@ -416,9 +417,9 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
 
       <Show when={isTruncated() && (mode() === "code" || mode() === "text" || mode() === "markdown" || mode() === "hex")}>
         <div class="insp-preview-foot">
-          <span>Первые 16 КиБ</span>
+          <span>{tr("First 16 KiB", "Первые 16 КиБ")}</span>
           <button type="button" class="insp-preview-link" onClick={() => targetFileRow() && props.onOpenFullPreview(targetFileRow()!)}>
-            Развернуть
+            {tr("Expand", "Развернуть")}
           </button>
         </div>
       </Show>

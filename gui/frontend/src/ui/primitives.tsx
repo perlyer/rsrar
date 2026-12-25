@@ -1,5 +1,6 @@
 /* OpenUI declarative primitive library for SolidJS 1.9 (never destructure props). */
 import { For, type JSX, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { tr } from "../stores/i18n";
 import { XIcon } from "./icons";
 
 export interface ButtonProps {
@@ -297,7 +298,7 @@ export function Dialog(props: DialogProps) {
           <h2 class="ui-dialog-title">{props.title}</h2>
           <div style={{ display: "flex", "align-items": "center", gap: "6px" }}>
             <Show when={props.headerExtra}>{props.headerExtra}</Show>
-            <IconButton label="Закрыть" size="sm" onClick={() => props.onClose()}>
+            <IconButton label={tr("Close", "Закрыть")} size="sm" onClick={() => props.onClose()}>
               <XIcon size={14} />
             </IconButton>
           </div>

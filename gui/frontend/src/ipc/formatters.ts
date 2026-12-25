@@ -1,4 +1,5 @@
-// Human-readable size/date/method formatters and file-kind classifier.
+// Human-readable size/date/method formatters and localized file-kind classifier.
+import { tr } from "../stores/i18n";
 
 export function formatBytes(n: bigint | number): string {
   const v = typeof n === "bigint" ? Number(n) : n;
@@ -20,23 +21,23 @@ export function formatDateShort(sec: bigint): string {
   return formatDateTime(sec);
 }
 
-const FILE_TYPE_LABELS: Record<string, string> = {
-  rs: "Исходный код Rust",
-  toml: "Конфигурация TOML",
-  json: "Документ JSON",
-  yaml: "Конфигурация YAML",
-  yml: "Конфигурация YAML",
-  md: "Документ Markdown",
-  txt: "Текстовый файл",
-  log: "Журнал",
-  csv: "Таблица CSV",
-  tsv: "Таблица TSV",
-  pdf: "Документ PDF",
-  lock: "Файл блокировки",
-  xml: "Документ XML",
-  ini: "Конфигурация INI",
-  cfg: "Конфигурация CFG",
-  env: "Переменные среды",
+const FILE_TYPE_LABELS: Record<string, [string, string]> = {
+  rs: ["Rust Source", "Исходный код Rust"],
+  toml: ["TOML Config", "Конфигурация TOML"],
+  json: ["JSON Document", "Документ JSON"],
+  yaml: ["YAML Config", "Конфигурация YAML"],
+  yml: ["YAML Config", "Конфигурация YAML"],
+  md: ["Markdown", "Документ Markdown"],
+  txt: ["Plain Text", "Текстовый файл"],
+  log: ["Log File", "Журнал"],
+  csv: ["CSV Table", "Таблица CSV"],
+  tsv: ["TSV Table", "Таблица TSV"],
+  pdf: ["PDF Document", "Документ PDF"],
+  lock: ["Lockfile", "Файл блокировки"],
+  xml: ["XML Document", "Документ XML"],
+  ini: ["INI Config", "Конфигурация INI"],
+  cfg: ["Config File", "Конфигурация CFG"],
+  env: ["Env Variables", "Переменные среды"],
 };
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "bmp", "avif"]);
@@ -51,20 +52,24 @@ export function describeFileType(
   isSymlink: boolean,
   childCount?: number,
 ): string {
-  if (isSymlink) return "Симлинк";
-  if (isDir) return childCount !== undefined && childCount > 0 ? `Папка (${childCount})` : "Папка";
+  if (isSymlink) return tr("Symlink", "Симлинк");
+  if (isDir) {
+    return childCount !== undefined && childCount > 0
+      ? tr(`Folder (${childCount})`, `Папка (${childCount})`)
+      : tr("Folder", "Папка");
+  }
   const dot = name.lastIndexOf(".");
-  if (dot <= 0 || dot === name.length - 1) return "Файл";
+  if (dot <= 0 || dot === name.length - 1) return tr("File", "Файл");
   const ext = name.slice(dot + 1).toLowerCase();
   const known = FILE_TYPE_LABELS[ext];
-  if (known) return known;
+  if (known) return tr(known[0], known[1]);
   const upper = ext.toUpperCase();
-  if (IMAGE_EXTS.has(ext)) return `Изображение ${upper}`;
-  if (ARCHIVE_EXTS.has(ext)) return `Архив ${upper}`;
-  if (CODE_EXTS.has(ext)) return `Код ${upper}`;
-  if (AUDIO_EXTS.has(ext)) return `Аудио ${upper}`;
-  if (VIDEO_EXTS.has(ext)) return `Видео ${upper}`;
-  return `Файл ${upper}`;
+  if (IMAGE_EXTS.has(ext)) return tr(`${upper} Image`, `Изображение ${upper}`);
+  if (ARCHIVE_EXTS.has(ext)) return tr(`${upper} Archive`, `Архив ${upper}`);
+  if (CODE_EXTS.has(ext)) return tr(`${upper} Source`, `Код ${upper}`);
+  if (AUDIO_EXTS.has(ext)) return tr(`${upper} Audio`, `Аудио ${upper}`);
+  if (VIDEO_EXTS.has(ext)) return tr(`${upper} Video`, `Видео ${upper}`);
+  return tr(`${upper} File`, `Файл ${upper}`);
 }
 
 export function formatPermissions(modeShort: number, isDir: boolean, isSymlink: boolean): string {

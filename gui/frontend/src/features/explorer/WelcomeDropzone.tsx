@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import { isTauri } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CloudIcon, FolderOpenIcon, PlusIcon, RsrarBrandMark } from "../../ui/icons";
 import { Button, Kbd } from "../../ui/primitives";
@@ -45,16 +46,19 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
         </div>
         <h1 class="welcome-title">rsrar</h1>
         <p class="welcome-desc">
-          Перетащите архив сюда или выберите файл. Поддерживаются RAR, ZIP, 7z, TAR.ZST, ISO, DMG, WIM и удалённые URL / S3.
+          {tr(
+            "Drop an archive here or browse to open. Supports RAR, ZIP, 7z, TAR.ZST, .RSRAR AEAD, ISO, DMG, WIM, and remote HTTP / S3 Range.",
+            "Перетащите архив сюда или выберите файл. Поддерживаются RAR, ZIP, 7z, TAR.ZST, ISO, DMG, WIM и удалённые URL / S3.",
+          )}
         </p>
         <div class="welcome-actions">
           <Button variant="primary" size="lg" onClick={() => props.onPickArchive()}>
             <FolderOpenIcon size={15} />
-            <span>Открыть архив</span>
+            <span>{tr("Open Archive", "Открыть архив")}</span>
           </Button>
           <Button size="lg" onClick={() => props.onCreate()}>
             <PlusIcon size={15} />
-            <span>Создать</span>
+            <span>{tr("Create", "Создать")}</span>
           </Button>
           <Button size="lg" onClick={() => props.onRemote()}>
             <CloudIcon size={15} />
@@ -64,7 +68,7 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
 
         <Show when={props.recentPaths.length > 0}>
           <div class="recent-list">
-            <div class="recent-label">Недавние</div>
+            <div class="recent-label">{tr("Recent", "Недавние")}</div>
             <For each={props.recentPaths.slice(0, 5)}>
               {(p) => {
                 const name = () => p.split(/[/\\]/).pop() || p;
@@ -83,9 +87,9 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
         </Show>
 
         <div class="welcome-hints" aria-hidden="true">
-          <span class="welcome-hint"><Kbd>⌘O</Kbd><span>Открыть</span></span>
-          <span class="welcome-hint"><Kbd>⌘N</Kbd><span>Создать</span></span>
-          <span class="welcome-hint"><Kbd>⌘K</Kbd><span>Команды</span></span>
+          <span class="welcome-hint"><Kbd>⌘O</Kbd><span>{tr("Open", "Открыть")}</span></span>
+          <span class="welcome-hint"><Kbd>⌘N</Kbd><span>{tr("Create", "Создать")}</span></span>
+          <span class="welcome-hint"><Kbd>⌘K</Kbd><span>{tr("Commands", "Команды")}</span></span>
         </div>
       </div>
     </section>

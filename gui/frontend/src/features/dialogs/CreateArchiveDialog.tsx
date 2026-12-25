@@ -6,6 +6,7 @@ import {
   pickInputPathsDialog,
   taskEnqueueCompress,
 } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { CheckIcon, CopyIcon, FolderInputIcon, TerminalIcon } from "../../ui/icons";
 import { Badge, Button, Dialog, Field, SegmentedControl } from "../../ui/primitives";
 
@@ -17,10 +18,10 @@ export interface CreateArchiveDialogProps {
 }
 
 const PRESETS = [
-  { id: "fast", title: "Быстрый", meta: "TAR.ZST · L3", format: "tar.zst", level: 3 },
-  { id: "max", title: "Максимум", meta: "7z LZMA2 · L9", format: "7z", level: 9 },
-  { id: "zip", title: "Совместимый", meta: "ZIP · L6", format: "zip", level: 6 },
-  { id: "store", title: "Без сжатия", meta: "Store · L0", format: "zip", level: 0 },
+  { id: "fast", titleEn: "Fast", titleRu: "Быстрый", meta: "TAR.ZST · L3", format: "tar.zst", level: 3 },
+  { id: "max", titleEn: "Ultra", titleRu: "Максимум", meta: "7z LZMA2 · L9", format: "7z", level: 9 },
+  { id: "zip", titleEn: "Compatible", titleRu: "Совместимый", meta: "ZIP · L6", format: "zip", level: 6 },
+  { id: "store", titleEn: "Store", titleRu: "Без сжатия", meta: "Store · L0", format: "zip", level: 0 },
 ] as const;
 
 function randomPassword(len = 20): string {
@@ -140,23 +141,25 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
 
   return (
     <Dialog
-      title="Создать архив"
+      title={tr("Create Archive", "Создать архив")}
       onClose={() => props.onClose()}
       footer={
         <>
-          <Button onClick={() => props.onClose()}>Отмена</Button>
-          <Button variant="primary" disabled={!inputs().trim()} onClick={() => void start()}>Создать</Button>
+          <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
+          <Button variant="primary" disabled={!inputs().trim()} onClick={() => void start()}>
+            {tr("Create", "Создать")}
+          </Button>
         </>
       }
     >
       <SegmentedControl
-        ariaLabel="Раздел"
+        ariaLabel={tr("Section", "Раздел")}
         value={tab()}
         onChange={setTab}
         options={[
-          { value: "basic", label: "Основное" },
-          { value: "security", label: "Шифрование" },
-          { value: "cli", label: "CLI-команда" },
+          { value: "basic", label: tr("General", "Основное") },
+          { value: "security", label: tr("Encryption", "Шифрование") },
+          { value: "cli", label: tr("CLI Command", "CLI-команда") },
         ]}
       />
 
@@ -169,38 +172,38 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
                 class={`preset-card ${format() === p.format && level() === p.level ? "active" : ""}`}
                 onClick={() => applyPreset(p)}
               >
-                <span class="preset-title">{p.title}</span>
+                <span class="preset-title">{tr(p.titleEn, p.titleRu)}</span>
                 <span class="preset-meta tabular">{p.meta}</span>
               </button>
             )}
           </For>
         </div>
 
-        <Field label="Файлы и папки" forId="create-inputs">
+        <Field label={tr("Input files & folders", "Файлы и папки")} forId="create-inputs">
           <div class="ui-input-row">
             <input
               id="create-inputs"
               class="ui-input"
-              placeholder="Выберите файлы или папки…"
+              placeholder={tr("Choose files or folders…", "Выберите файлы или папки…")}
               value={inputs()}
               onInput={(e) => setInputs(e.currentTarget.value)}
             />
             <Button onClick={() => void pickInputs()}>
               <FolderInputIcon size={13} />
-              <span>Выбрать…</span>
+              <span>{tr("Select…", "Выбрать…")}</span>
             </Button>
           </div>
         </Field>
 
         <div class="grid-2">
-          <Field label="Файл архива" forId="create-output">
+          <Field label={tr("Output archive", "Файл архива")} forId="create-output">
             <input id="create-output" class="ui-input" value={output()} onInput={(e) => setOutput(e.currentTarget.value)} />
           </Field>
-          <Field label="Формат" forId="create-format">
+          <Field label={tr("Format", "Формат")} forId="create-format">
             <select id="create-format" class="ui-select" value={format()} onChange={(e) => setFormat(e.currentTarget.value)}>
-              <option value="tar.zst">TAR.ZST (быстрый)</option>
+              <option value="tar.zst">{tr("TAR.ZST (fast)", "TAR.ZST (быстрый)")}</option>
               <option value="7z">7z (LZMA2)</option>
-              <option value="zip">ZIP (совместимый)</option>
+              <option value="zip">{tr("ZIP (compatible)", "ZIP (совместимый)")}</option>
               <option value="tar.xz">TAR.XZ</option>
               <option value="tar.gz">TAR.GZ (zlib-rs)</option>
               <option value="tar.zst.rsrar">.RSRAR Vault (AEAD)</option>
@@ -208,27 +211,33 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
           </Field>
         </div>
 
-        <Field label={`Уровень сжатия: ${level()} · Оценка ОЗУ ~${estRamMb()} МиБ`} forId="create-level">
+        <Field
+          label={tr(
+            `Compression level: ${level()} · Est. RAM ~${estRamMb()} MiB`,
+            `Уровень сжатия: ${level()} · Оценка ОЗУ ~${estRamMb()} МиБ`,
+          )}
+          forId="create-level"
+        >
           <input id="create-level" class="ui-range" type="range" min="0" max="9" value={level()} onInput={(e) => setLevel(Number(e.currentTarget.value))} />
         </Field>
 
         <label class="ui-checkbox">
           <input type="checkbox" checked={smartCompress()} onChange={(e) => setSmartCompress(e.currentTarget.checked)} />
-          <span>Smart Compression (Store для медиа и высокой энтропии)</span>
+          <span>{tr("Smart Compression (store pre-compressed media & high-entropy blocks)", "Smart Compression (Store для медиа и высокой энтропии)")}</span>
         </label>
         <label class="ui-checkbox">
           <input type="checkbox" checked={gitignore()} onChange={(e) => setGitignore(e.currentTarget.checked)} />
-          <span>Учитывать правила .gitignore</span>
+          <span>{tr("Respect .gitignore rules", "Учитывать правила .gitignore")}</span>
         </label>
       </Show>
 
       <Show when={tab() === "security"}>
         <label class="ui-checkbox">
           <input type="checkbox" checked={encrypt()} onChange={(e) => setEncrypt(e.currentTarget.checked)} />
-          <span>Зашифровать архив</span>
+          <span>{tr("Encrypt archive", "Зашифровать архив")}</span>
         </label>
         <Show when={encrypt()}>
-          <Field label="Пароль" forId="create-pw">
+          <Field label={tr("Password", "Пароль")} forId="create-pw">
             <div class="ui-input-row">
               <input
                 id="create-pw"
@@ -237,7 +246,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
                 value={password()}
                 onInput={(e) => setPassword(e.currentTarget.value)}
               />
-              <Button onClick={() => setPassword(randomPassword())}>Сгенерировать</Button>
+              <Button onClick={() => setPassword(randomPassword())}>{tr("Generate", "Сгенерировать")}</Button>
             </div>
             <div class="entropy-bar">
               <div
@@ -252,10 +261,12 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
         </Show>
         <label class="ui-checkbox">
           <input type="checkbox" checked={encryptHeaders()} onChange={(e) => setEncryptHeaders(e.currentTarget.checked)} />
-          <span>Шифровать имена файлов и структуру (7z / .rsrar)</span>
+          <span>{tr("Encrypt filenames & directory structure (7z / .rsrar)", "Шифровать имена файлов и структуру (7z / .rsrar)")}</span>
         </label>
         <Show when={encrypt() && format() === "zip"}>
-          <Badge tone="warn">ZIP AE-2 оставляет имена файлов открытыми. Выберите 7z или .rsrar.</Badge>
+          <Badge tone="warn">
+            {tr("ZIP AE-2 leaves filenames unencrypted. Choose 7z or .rsrar for full header privacy.", "ZIP AE-2 оставляет имена файлов открытыми. Выберите 7z или .rsrar.")}
+          </Badge>
         </Show>
       </Show>
 
@@ -274,7 +285,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
             <Show when={copiedCli()} fallback={<CopyIcon size={12} />}>
               <span class="icon-check-pop"><CheckIcon size={12} /></span>
             </Show>
-            <span>{copiedCli() ? "Скопировано" : "Копировать"}</span>
+            <span>{copiedCli() ? tr("Copied", "Скопировано") : tr("Copy", "Копировать")}</span>
           </Button>
         </div>
         <pre class="code-block">

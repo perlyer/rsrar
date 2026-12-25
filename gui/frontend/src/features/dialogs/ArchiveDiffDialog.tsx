@@ -1,5 +1,6 @@
 import { Show, createSignal } from "solid-js";
 import { type DiffReport, archiveDiff, isTauri, pickArchiveFileDialog } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { Button, Dialog, Field } from "../../ui/primitives";
 
 export function ArchiveDiffDialog(props: { onClose: () => void }) {
@@ -20,25 +21,25 @@ export function ArchiveDiffDialog(props: { onClose: () => void }) {
 
   return (
     <Dialog
-      title="Сравнить архивы (Diff)"
+      title={tr("Compare Archives (Diff)", "Сравнить архивы (Diff)")}
       onClose={() => props.onClose()}
       footer={
         <>
-          <Button onClick={() => props.onClose()}>Закрыть</Button>
-          <Button variant="primary" disabled={!a() || !b()} onClick={() => void run()}>Сравнить</Button>
+          <Button onClick={() => props.onClose()}>{tr("Close", "Закрыть")}</Button>
+          <Button variant="primary" disabled={!a() || !b()} onClick={() => void run()}>{tr("Compare", "Сравнить")}</Button>
         </>
       }
     >
-      <Field label="Архив A">
+      <Field label={tr("Archive A", "Архив A")}>
         <div class="ui-input-row">
           <input class="ui-input" value={a()} onInput={(e) => setA(e.currentTarget.value)} />
-          <Button onClick={() => void pick(setA)}>Выбрать…</Button>
+          <Button onClick={() => void pick(setA)}>{tr("Select…", "Выбрать…")}</Button>
         </div>
       </Field>
-      <Field label="Архив B">
+      <Field label={tr("Archive B", "Архив B")}>
         <div class="ui-input-row">
           <input class="ui-input" value={b()} onInput={(e) => setB(e.currentTarget.value)} />
-          <Button onClick={() => void pick(setB)}>Выбрать…</Button>
+          <Button onClick={() => void pick(setB)}>{tr("Select…", "Выбрать…")}</Button>
         </div>
       </Field>
       <Show when={diff()}>
@@ -48,7 +49,7 @@ export function ArchiveDiffDialog(props: { onClose: () => void }) {
               ...d().added.map((x) => `+ ${x}`),
               ...d().removed.map((x) => `- ${x}`),
               ...d().changed.map((x) => `~ ${x}`),
-            ].join("\n") || "Архивы идентичны"}
+            ].join("\n") || tr("Archives are identical", "Архивы идентичны")}
           </pre>
         )}
       </Show>

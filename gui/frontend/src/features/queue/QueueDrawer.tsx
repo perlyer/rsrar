@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { formatBytes } from "../../ipc/formatters";
 import { type TaskSnapshot, isTauri, openQuickProgressWindow, taskControl } from "../../ipc/client";
+import { tr } from "../../stores/i18n";
 import { PauseIcon, PlayIcon, XIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
 import { SparklineCanvas } from "./SparklineCanvas";
@@ -27,15 +28,15 @@ export function QueueDrawer(props: QueueDrawerProps) {
   };
 
   const statusLabel = (s: TaskSnapshot["status"]) => {
-    const map: Record<TaskSnapshot["status"], string> = {
-      queued: "В очереди",
-      running: "Выполняется",
-      paused: "Пауза",
-      completed: "Готово",
-      failed: "Ошибка",
-      cancelled: "Отменено",
+    const map: Record<TaskSnapshot["status"], [string, string]> = {
+      queued: ["Queued", "В очереди"],
+      running: ["Running", "Выполняется"],
+      paused: ["Paused", "Пауза"],
+      completed: ["Done", "Готово"],
+      failed: ["Failed", "Ошибка"],
+      cancelled: ["Cancelled", "Отменено"],
     };
-    return map[s];
+    return tr(map[s][0], map[s][1]);
   };
 
   const hasFinished = () => props.tasks.some((t) => isFinished(t.status));
@@ -54,28 +55,31 @@ export function QueueDrawer(props: QueueDrawerProps) {
   };
 
   const completedSummary = (t: TaskSnapshot) => {
-    if (t.label.startsWith("Проверка")) {
-      return `Целостность подтверждена · проверено файлов: ${t.files_done}, ошибок CRC нет`;
+    if (t.label.startsWith("Проверка") || t.label.startsWith("Verifying")) {
+      return tr(
+        `Integrity verified · ${t.files_done} files checked, 0 CRC errors`,
+        `Целостность подтверждена · проверено файлов: ${t.files_done}, ошибок CRC нет`,
+      );
     }
-    return `${t.files_done} файл. · ${formatBytes(t.bytes_done)}`;
+    return tr(`${t.files_done} files · ${formatBytes(t.bytes_done)}`, `${t.files_done} файл. · ${formatBytes(t.bytes_done)}`);
   };
 
   return (
-    <div class="queue-drawer" role="region" aria-label="Очередь операций">
+    <div class="queue-drawer" role="region" aria-label={tr("Task queue", "Очередь операций")}>
       <div class="queue-drawer-head">
-        <span class="queue-drawer-title">Очередь операций ({props.tasks.length})</span>
+        <span class="queue-drawer-title">{tr("Task Queue", "Очередь операций")} ({props.tasks.length})</span>
         <div style={{ display: "inline-flex", "align-items": "center", gap: "6px" }}>
           <Show when={activeCount() > 0 && isTauri()}>
             <Button size="sm" variant="ghost" onClick={() => void openQuickProgressWindow()}>
-              Мини-окно
+              {tr("Mini Window", "Мини-окно")}
             </Button>
           </Show>
           <Show when={hasFinished()}>
             <Button size="sm" variant="ghost" onClick={handleClearFinished}>
-              Очистить готовые
+              {tr("Clear Finished", "Очистить готовые")}
             </Button>
           </Show>
-          <IconButton label="Скрыть очередь операций (⌘J)" size="sm" onClick={() => props.onClose()}>
+          <IconButton label={tr("Hide task queue (⌘J)", "Скрыть очередь операций (⌘J)")} size="sm" onClick={() => props.onClose()}>
             <XIcon size={13} />
           </IconButton>
         </div>
@@ -83,7 +87,7 @@ export function QueueDrawer(props: QueueDrawerProps) {
 
       <Show
         when={props.tasks.length > 0}
-        fallback={<span style={{ color: "var(--text-muted)", "font-size": "12px", padding: "4px 2px" }}>Очередь операций пуста</span>}
+        fallback={<span style={{ color: "var(--text-muted)", "font-size": "12px", padding: "4px 2px" }}>{tr("No active operations", "Очередь операций пуста")}</span>}
       >
         <For each={props.tasks}>
           {(t) => (
@@ -114,7 +118,7 @@ export function QueueDrawer(props: QueueDrawerProps) {
               </span>
               <Show when={t.status === "running" || t.status === "paused"}>
                 <IconButton
-                  label={t.status === "paused" ? "Продолжить" : "Пауза"}
+                  label={t.status === "paused" ? tr("Resume", "Продолжить") : tr("Pause", "Пауза")}
                   size="sm"
                   onClick={() => void taskControl(t.id, t.status === "paused" ? "resume" : "pause")}
                 >
@@ -122,12 +126,12 @@ export function QueueDrawer(props: QueueDrawerProps) {
                     <PlayIcon size={13} />
                   </Show>
                 </IconButton>
-                <IconButton label="Отменить задачу" size="sm" onClick={() => void taskControl(t.id, "cancel")}>
+                <IconButton label={tr("Cancel task", "Отменить задачу")} size="sm" onClick={() => void taskControl(t.id, "cancel")}>
                   <XIcon size={13} />
                 </IconButton>
               </Show>
               <Show when={isFinished(t.status)}>
-                <IconButton label="Убрать из списка" size="sm" onClick={() => handleDismissRow(t.id)}>
+                <IconButton label={tr("Dismiss", "Убрать из списка")} size="sm" onClick={() => handleDismissRow(t.id)}>
                   <XIcon size={13} />
                 </IconButton>
               </Show>
