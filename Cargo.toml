@@ -56,15 +56,15 @@ trivially_copy_pass_by_ref = "allow"
 
 [workspace.dependencies]
 # Internal workspace crates
-rsrar-core = { path = "crates/core" }
-rsrar-security = { path = "crates/security" }
-rsrar-crypto = { path = "crates/crypto" }
-rsrar-worker-sandbox = { path = "crates/worker-sandbox" }
-rsrar-formats = { path = "crates/formats" }
-rsrar-vfs = { path = "crates/vfs" }
-rsrar-scheduler = { path = "crates/scheduler" }
-rsrar-os-integration = { path = "crates/os-integration" }
-rsrar-cli = { path = "crates/cli" }
+rsrar-core = { version = "0.1.0", path = "crates/core" }
+rsrar-security = { version = "0.1.0", path = "crates/security" }
+rsrar-crypto = { version = "0.1.0", path = "crates/crypto" }
+rsrar-worker-sandbox = { version = "0.1.0", path = "crates/worker-sandbox" }
+rsrar-formats = { version = "0.1.0", path = "crates/formats" }
+rsrar-vfs = { version = "0.1.0", path = "crates/vfs" }
+rsrar-scheduler = { version = "0.1.0", path = "crates/scheduler" }
+rsrar-os-integration = { version = "0.1.0", path = "crates/os-integration" }
+rsrar-cli = { version = "0.1.0", path = "crates/cli" }
 
 # Core utilities
 bytes = "1.12.2"
@@ -119,7 +119,6 @@ getrandom = "0.3.4"
 
 # Archive codecs (100% Pure Rust, zero C zstd-sys / libz-sys / unrar_sys)
 zip = { version = "9.10.1", default-features = false, features = ["aes-crypto", "bzip2", "deflate", "deflate64", "lzma", "ppmd", "time", "xz"] }
-rawzip = "0.5.3"
 sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "util", "deflate", "lz4", "nt-time"] }
 lzma-rust2 = "0.27.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }

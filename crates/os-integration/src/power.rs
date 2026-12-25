@@ -96,6 +96,8 @@ pub fn apply_current_thread_io_priority(priority: IoPriority) -> Result<(), Core
             IoPriority::Normal => THREAD_PRIORITY_NORMAL,
             IoPriority::High => THREAD_PRIORITY_ABOVE_NORMAL,
         };
+        #[allow(unsafe_code)]
+        // SAFETY: Standard Win32 kernel32 thread priority FFI declarations.
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetCurrentThread() -> *mut std::ffi::c_void;
@@ -250,6 +252,8 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
         #[cfg(target_os = "windows")]
         PostQueuePowerAction::Sleep | PostQueuePowerAction::Hibernate => {
             let hibernate = i32::from(matches!(action, PostQueuePowerAction::Hibernate));
+            #[allow(unsafe_code)]
+            // SAFETY: Standard Win32 powrprof SetSuspendState FFI declaration.
             #[link(name = "powrprof")]
             unsafe extern "system" {
                 fn SetSuspendState(hibernate: i32, force: i32, disable_wake: i32) -> i32;
@@ -264,6 +268,8 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
         }
         #[cfg(target_os = "windows")]
         PostQueuePowerAction::Shutdown => {
+            #[allow(unsafe_code)]
+            // SAFETY: Standard Win32 advapi32 InitiateSystemShutdownExW FFI declaration.
             #[link(name = "advapi32")]
             unsafe extern "system" {
                 fn InitiateSystemShutdownExW(

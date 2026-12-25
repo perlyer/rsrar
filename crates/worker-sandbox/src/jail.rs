@@ -267,6 +267,7 @@ fn engage_windows_job_sandbox() -> Result<JailStatus, CoreError> {
         ui_restrictions_class: u32,
     }
 
+    // SAFETY: Standard Win32 kernel32 JobObject FFI declarations.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CreateJobObjectW(sa: *mut c_void, name: *const u16) -> *mut c_void;
@@ -280,6 +281,7 @@ fn engage_windows_job_sandbox() -> Result<JailStatus, CoreError> {
         fn GetCurrentProcess() -> *mut c_void;
         fn CloseHandle(h: *mut c_void) -> i32;
     }
+    // SAFETY: Standard Win32 advapi32 process token privilege FFI declarations.
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;

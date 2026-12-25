@@ -18,7 +18,6 @@ rar-rs.workspace = true
 postcard.workspace = true
 serde.workspace = true
 bytes.workspace = true
-uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

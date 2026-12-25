@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "dev.rsrar.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --dir frontend dev",
+    "beforeDevCommand": "pnpm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm --dir frontend build",
+    "beforeBuildCommand": "pnpm run build",
     "frontendDist": "../frontend/dist",
     "removeUnusedCommands": true
   },

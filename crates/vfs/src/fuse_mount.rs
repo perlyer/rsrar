@@ -210,7 +210,7 @@ pub mod linux_mount {
                 UNIX_EPOCH
             };
             FileAttr {
-                ino: INodeNo::from(entry.inode),
+                ino: INodeNo(entry.inode),
                 size: entry.size,
                 blocks: entry.size.div_ceil(512),
                 atime: mtime,
@@ -242,7 +242,7 @@ pub mod linux_mount {
             if let Some(&ino) = self.by_name.get(name_str)
                 && let Some(entry) = self.by_inode.get(&ino)
             {
-                reply.entry(&TTL, &self.entry_attr(entry), 0.into());
+                reply.entry(&TTL, &self.entry_attr(entry), fuser::Generation(0));
                 return;
             }
             reply.error(Errno::ENOENT);
@@ -287,7 +287,7 @@ pub mod linux_mount {
             for entry in &self.ordered {
                 if idx >= offset
                     && reply.add(
-                        INodeNo::from(entry.inode),
+                        INodeNo(entry.inode),
                         idx + 1,
                         FileType::RegularFile,
                         &entry.name,
@@ -310,7 +310,7 @@ pub mod linux_mount {
         ) {
             if self.by_inode.contains_key(&u64::from(ino)) {
                 self.tracker.on_open();
-                reply.opened(FileHandle::from(1), FopenFlags::empty());
+                reply.opened(FileHandle(1), FopenFlags::empty());
             } else {
                 reply.error(Errno::ENOENT);
             }

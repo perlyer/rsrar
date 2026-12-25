@@ -4,7 +4,7 @@
 
 #![deny(unsafe_code)]
 
-use std::io::{self, BufReader, BufWriter};
+use std::io::{self, BufWriter};
 use std::path::PathBuf;
 
 use rsrar_worker_sandbox::{
@@ -29,7 +29,7 @@ fn main() {
 
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut reader = BufReader::new(stdin.lock());
+    let mut reader = stdin.lock();
     let mut writer = BufWriter::new(stdout.lock());
 
     while let Ok(Some(req)) = read_frame::<_, WorkerRequest>(&mut reader) {

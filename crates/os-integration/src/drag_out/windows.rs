@@ -6,7 +6,12 @@ use rsrar_core::CoreError;
 
 use super::{DragOutMode, DragPromiseItem};
 
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    clippy::upper_case_acronyms,
+    clippy::collapsible_if
+)]
 mod windows_drag {
     use std::ffi::c_void;
     use std::io::Read;
@@ -16,9 +21,8 @@ mod windows_drag {
 
     use rsrar_core::{CancelToken, CoreError};
 
-    use super::{
-        DragOutMode, DragPromiseItem, build_cf_hdrop_payload, build_file_group_descriptor_w,
-    };
+    use super::super::{build_cf_hdrop_payload, build_file_group_descriptor_w};
+    use super::{DragOutMode, DragPromiseItem};
 
     type HRESULT = i32;
     const S_OK: HRESULT = 0;

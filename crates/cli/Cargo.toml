@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description.workspace = true
 
 [[bin]]
 name = "rsrar"
@@ -11,7 +14,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "rr"
-path = "src/main.rs"
+path = "src/bin/rr.rs"
 
 [lints]
 workspace = true

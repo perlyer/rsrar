@@ -128,13 +128,14 @@ pub fn stamp_taint_on_file(
     }
     #[cfg(target_os = "windows")]
     {
+        use std::fmt::Write as _;
         let _ = file;
         let mut body = format!("[ZoneTransfer]\r\nZoneId={}\r\n", origin.zone_id.max(3));
         if let Some(ref_url) = &origin.referrer_url {
-            body.push_str(&format!("ReferrerUrl={ref_url}\r\n"));
+            let _ = write!(body, "ReferrerUrl={ref_url}\r\n");
         }
         if let Some(host) = &origin.host_url {
-            body.push_str(&format!("HostUrl={host}\r\n"));
+            let _ = write!(body, "HostUrl={host}\r\n");
         }
         let ads_path = format!("{}:Zone.Identifier", temp_path_hint.display());
         match std::fs::write(ads_path, body) {

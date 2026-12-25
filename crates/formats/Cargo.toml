@@ -19,13 +19,11 @@ parking_lot.workspace = true
 winnow.workspace = true
 crc32fast.workspace = true
 blake3.workspace = true
-tempfile.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
 # Pure-Rust archive codecs
 zip.workspace = true
-rawzip.workspace = true
 sevenz-rust2.workspace = true
 lzma-rust2.workspace = true
 flate2.workspace = true

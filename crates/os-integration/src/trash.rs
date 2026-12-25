@@ -59,7 +59,7 @@ fn move_to_trash_macos(path: &Path) -> Result<(), CoreError> {
 }
 
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, clippy::upper_case_acronyms)]
 fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
     use std::ffi::c_void;
     use std::ptr;
@@ -82,19 +82,19 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
         data3: u16,
         data4: [u8; 8],
     }
-    const CLSID_FILE_OPERATION: GUID = GUID {
+    static CLSID_FILE_OPERATION: GUID = GUID {
         data1: 0x3AD0_5575,
         data2: 0x8857,
         data3: 0x4850,
         data4: [0x92, 0x77, 0x11, 0xB8, 0x5B, 0xDB, 0x8E, 0x09],
     };
-    const IID_IFILE_OPERATION: GUID = GUID {
+    static IID_IFILE_OPERATION: GUID = GUID {
         data1: 0x947A_AB5F,
         data2: 0x0A5C,
         data3: 0x4C13,
         data4: [0xB4, 0xD6, 0x4B, 0xF7, 0x83, 0x6F, 0xC9, 0xF8],
     };
-    const IID_ISHELL_ITEM: GUID = GUID {
+    static IID_ISHELL_ITEM: GUID = GUID {
         data1: 0x4382_6D1E,
         data2: 0xE718,
         data3: 0x42EE,
@@ -143,6 +143,7 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
         lpsz_progress_title: *const u16,
     }
 
+    // SAFETY: Standard Win32 ole32 COM initialization and activation FFI declarations.
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoInitializeEx(reserved: *mut c_void, init: u32) -> HRESULT;
@@ -155,6 +156,7 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
             out: *mut *mut c_void,
         ) -> HRESULT;
     }
+    // SAFETY: Standard Win32 shell32 Recycle Bin shell item FFI declarations.
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn SHCreateItemFromParsingName(
