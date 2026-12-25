@@ -16,6 +16,8 @@ fn worker_sandbox_blocks_write_and_network() {
         } => {
             #[cfg(target_os = "macos")]
             assert!(sandbox_active, "macOS Seatbelt should be active");
+            #[cfg(not(target_os = "macos"))]
+            let _ = sandbox_active;
             assert_eq!(platform, std::env::consts::OS);
         }
         other => panic!("unexpected ping response: {other:?}"),

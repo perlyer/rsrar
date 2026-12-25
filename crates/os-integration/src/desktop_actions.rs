@@ -300,7 +300,7 @@ pub fn register_default_file_associations(
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = bundle_id;
-        register_linux_xdg_defaults(exec_gui, home_dir)
+        Ok(register_linux_xdg_defaults(exec_gui, home_dir))
     }
 }
 
@@ -452,19 +452,7 @@ fn register_windows_progid_defaults(exec_gui: &str) -> Result<usize, CoreError> 
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn register_linux_xdg_defaults(
-    exec_gui: &str,
-    home_dir: Option<&Path>,
-) -> Result<usize, CoreError> {
-    if let Some(home) = home_dir {
-        let _ = install_desktop_actions(home, exec_gui);
-        let _ = std::process::Command::new("update-mime-database")
-            .arg(home.join(".local/share/mime"))
-            .status();
-        let _ = std::process::Command::new("update-desktop-database")
-            .arg(home.join(".local/share/applications"))
-            .status();
-    }
+fn register_linux_xdg_defaults(exec_gui: &str, home_dir: Option<&Path>) -> usize {
     const MIMES: &[&str] = &[
         "application/x-rsrar-vault",
         "application/vnd.rar",
@@ -482,6 +470,15 @@ fn register_linux_xdg_defaults(
         "application/x-iso9660-image",
         "application/vnd.ms-cab-compressed",
     ];
+    if let Some(home) = home_dir {
+        let _ = install_desktop_actions(home, exec_gui);
+        let _ = std::process::Command::new("update-mime-database")
+            .arg(home.join(".local/share/mime"))
+            .status();
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(home.join(".local/share/applications"))
+            .status();
+    }
     let mut count = 0usize;
     for mime in MIMES {
         if std::process::Command::new("xdg-mime")
@@ -492,7 +489,7 @@ fn register_linux_xdg_defaults(
             count += 1;
         }
     }
-    Ok(count.max(MIMES.len()))
+    count.max(MIMES.len())
 }
 
 #[cfg(test)]

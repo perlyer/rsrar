@@ -12,7 +12,7 @@ use super::{DragOutMode, DragSessionOutcome, drag_staging_root};
 #[cfg(target_os = "linux")]
 pub fn prepare_linux_drag_uri_list(
     mode: DragOutMode,
-    entries: Vec<rsrar_vfs::VirtualDragEntry>,
+    entries: &[rsrar_vfs::VirtualDragEntry],
     staged_dir: &Path,
     reader: rsrar_vfs::fuse_mount::linux_mount::LazyEntryReader,
 ) -> Result<
@@ -28,33 +28,28 @@ pub fn prepare_linux_drag_uri_list(
             mount_point: mount_point.clone(),
             grace_period_secs: 30,
         };
-        let uri_list = rsrar_vfs::build_uri_list(&mount_point, &entries);
-        match rsrar_vfs::fuse_mount::linux_mount::mount_ephemeral_drag_fs(
+        let uri_list = rsrar_vfs::build_uri_list(&mount_point, entries);
+        if let Ok(session) = rsrar_vfs::fuse_mount::linux_mount::mount_ephemeral_drag_fs(
             &cfg,
-            entries.clone(),
+            entries.to_vec(),
             reader,
         ) {
-            Ok(session) => {
-                // Inside Flatpak, verify session D-Bus availability for the FileTransfer portal.
-                if Path::new("/.flatpak-info").exists() {
-                    let _ = zbus::blocking::Connection::session();
-                }
-                return Ok((
-                    DragSessionOutcome {
-                        mode: DragOutMode::LazyStream,
-                        session_dir: Some(mount_point),
-                        native_loop_started: true,
-                        uri_list: Some(uri_list),
-                    },
-                    Some(session),
-                ));
+            // Inside Flatpak, verify session D-Bus availability for the FileTransfer portal.
+            if Path::new("/.flatpak-info").exists() {
+                let _ = zbus::blocking::Connection::session();
             }
-            Err(_) => {
-                // Graceful fallback to FastStaging below when fusermount3 is unavailable.
-            }
+            return Ok((
+                DragSessionOutcome {
+                    mode: DragOutMode::LazyStream,
+                    session_dir: Some(mount_point),
+                    native_loop_started: true,
+                    uri_list: Some(uri_list),
+                },
+                Some(session),
+            ));
         }
     }
-    let uri_list = rsrar_vfs::build_uri_list(staged_dir, &entries);
+    let uri_list = rsrar_vfs::build_uri_list(staged_dir, entries);
     Ok((
         DragSessionOutcome {
             mode: DragOutMode::FastStaging,

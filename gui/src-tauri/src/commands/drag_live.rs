@@ -211,7 +211,7 @@ pub fn start_native_drag_out(
                     });
                 let (outcome, maybe_fuse) = rsrar_os_integration::prepare_linux_drag_uri_list(
                     mode,
-                    entries,
+                    &entries,
                     &staged_dir,
                     lazy_reader,
                 )

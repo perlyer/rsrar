@@ -41,6 +41,9 @@ objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+bytes.workspace = true
+
 [dev-dependencies]
 base64 = "0.23.1"
 minisign-verify = "0.3.2"
