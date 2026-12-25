@@ -370,7 +370,7 @@ mod windows_drag {
                     }
                 }
                 let st = Box::into_raw(Box::new(MemoryStream {
-                    vtbl: &STREAM_VTBL,
+                    vtbl: &raw const STREAM_VTBL,
                     refs: AtomicU32::new(1),
                     data,
                     pos: 0,
@@ -454,7 +454,7 @@ mod windows_drag {
                     let cf_contents = RegisterClipboardFormatW(contents_name.as_ptr());
 
                     let data_obj = Box::into_raw(Box::new(DragDataObject {
-                        vtbl: &DATA_OBJ_VTBL,
+                        vtbl: &raw const DATA_OBJ_VTBL,
                         refs: AtomicU32::new(1),
                         cf_fgd,
                         cf_contents,
@@ -462,7 +462,7 @@ mod windows_drag {
                         promises,
                     }));
                     let drop_src = Box::into_raw(Box::new(DropSource {
-                        vtbl: &DROP_SOURCE_VTBL,
+                        vtbl: &raw const DROP_SOURCE_VTBL,
                         refs: AtomicU32::new(1),
                         cancel,
                     }));

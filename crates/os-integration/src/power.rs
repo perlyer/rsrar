@@ -86,6 +86,13 @@ pub fn apply_current_thread_io_priority(priority: IoPriority) -> Result<(), Core
     }
     #[cfg(target_os = "windows")]
     {
+        #[allow(unsafe_code)]
+        // SAFETY: Standard Win32 kernel32 thread priority FFI declarations.
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+        }
         const THREAD_PRIORITY_IDLE: i32 = -15;
         const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
         const THREAD_PRIORITY_NORMAL: i32 = 0;
@@ -96,13 +103,6 @@ pub fn apply_current_thread_io_priority(priority: IoPriority) -> Result<(), Core
             IoPriority::Normal => THREAD_PRIORITY_NORMAL,
             IoPriority::High => THREAD_PRIORITY_ABOVE_NORMAL,
         };
-        #[allow(unsafe_code)]
-        // SAFETY: Standard Win32 kernel32 thread priority FFI declarations.
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentThread() -> *mut std::ffi::c_void;
-            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
-        }
         #[allow(unsafe_code)]
         // SAFETY: `GetCurrentThread()` returns a valid pseudo-handle for this thread.
         let ok = unsafe { SetThreadPriority(GetCurrentThread(), prio) };
@@ -251,13 +251,13 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
         }
         #[cfg(target_os = "windows")]
         PostQueuePowerAction::Sleep | PostQueuePowerAction::Hibernate => {
-            let hibernate = i32::from(matches!(action, PostQueuePowerAction::Hibernate));
             #[allow(unsafe_code)]
             // SAFETY: Standard Win32 powrprof SetSuspendState FFI declaration.
             #[link(name = "powrprof")]
             unsafe extern "system" {
                 fn SetSuspendState(hibernate: i32, force: i32, disable_wake: i32) -> i32;
             }
+            let hibernate = i32::from(matches!(action, PostQueuePowerAction::Hibernate));
             #[allow(unsafe_code)]
             // SAFETY: Direct Win32 power state call taking scalar flags.
             let ok = unsafe { SetSuspendState(hibernate, 0, 0) };
