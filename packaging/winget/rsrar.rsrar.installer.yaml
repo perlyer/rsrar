@@ -1,0 +1,24 @@
+PackageIdentifier: rsrar.rsrar
+PackageVersion: 0.1.0
+Platform:
+  - Windows.Desktop
+InstallerType: wix
+Scope: machine
+FileExtensions:
+  - zip
+  - 7z
+  - rar
+  - tar
+  - zst
+  - gz
+  - xz
+  - rsrar
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/perlyer/rsrar/releases/download/v0.1.0/rsrar_0.1.0_x64_en-US.msi
+    InstallerSha256: REPLACE_WITH_SHA256
+  - Architecture: arm64
+    InstallerUrl: https://github.com/perlyer/rsrar/releases/download/v0.1.0/rsrar_0.1.0_arm64_en-US.msi
+    InstallerSha256: REPLACE_WITH_SHA256
+ManifestType: installer
+ManifestVersion: 1.9.0

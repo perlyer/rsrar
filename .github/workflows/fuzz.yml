@@ -1,0 +1,27 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz_path_sanitizer
+          - fuzz_zip_reader
+          - fuzz_7z_reader
+          - fuzz_tar_pax_sparse
+          - fuzz_zstd_ruzstd
+          - fuzz_iso_udf
+          - fuzz_cab_deb_rpm
+          - fuzz_rsrar_crypto_container
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo fuzz run ${{ matrix.target }} --manifest-path fuzz/Cargo.toml -- -max_total_time=900

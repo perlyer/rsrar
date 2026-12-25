@@ -1,0 +1,19 @@
+PackageIdentifier: rsrar.rsrar
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: perlyer
+PublisherUrl: https://github.com/perlyer/rsrar
+PackageName: rsrar
+PackageUrl: https://github.com/perlyer/rsrar
+License: MIT OR Apache-2.0
+ShortDescription: Fast, pure-Rust, zero-trust cross-platform archive manager
+Tags:
+  - archive
+  - zip
+  - 7z
+  - tar
+  - zstd
+  - rar
+  - rust
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

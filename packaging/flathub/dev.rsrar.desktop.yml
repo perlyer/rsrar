@@ -1,0 +1,21 @@
+id: dev.rsrar.desktop
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+command: rsrar-gui
+finish-args:
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+modules:
+  - name: rsrar
+    buildsystem: simple
+    build-options:
+      env:
+        RSRAR_PACKAGED_BY_DISTRO: "1"
+    build-commands:
+      - install -Dm755 rsrar-gui /app/bin/rsrar-gui
+      - install -Dm755 rsrar /app/bin/rsrar
+      - install -Dm755 rsrar-worker /app/bin/rsrar-worker

@@ -1,0 +1,17 @@
+{
+  "version": "0.1.0",
+  "description": "Fast, pure-Rust, zero-trust cross-platform archive manager",
+  "homepage": "https://github.com/perlyer/rsrar",
+  "license": "MIT|Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/perlyer/rsrar/releases/download/v0.1.0/rsrar-cli-x86_64-pc-windows-msvc.zip",
+      "hash": "REPLACE_WITH_SHA256"
+    },
+    "arm64": {
+      "url": "https://github.com/perlyer/rsrar/releases/download/v0.1.0/rsrar-cli-aarch64-pc-windows-msvc.zip",
+      "hash": "REPLACE_WITH_SHA256"
+    }
+  },
+  "bin": ["rsrar.exe", "rr.exe", "rsrar-worker.exe"]
+}

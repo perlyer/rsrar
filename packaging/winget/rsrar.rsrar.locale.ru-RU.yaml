@@ -1,0 +1,11 @@
+PackageIdentifier: rsrar.rsrar
+PackageVersion: 0.1.0
+PackageLocale: ru-RU
+Publisher: perlyer
+PublisherUrl: https://github.com/perlyer/rsrar
+PackageName: rsrar
+PackageUrl: https://github.com/perlyer/rsrar
+License: MIT OR Apache-2.0
+ShortDescription: Быстрый кроссплатформенный архиватор на чистом Rust с песочницей ОС
+ManifestType: locale
+ManifestVersion: 1.9.0
