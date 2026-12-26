@@ -67,11 +67,23 @@
 }
 
 .tab-item.active {
+  position: relative;
   background: var(--bg-elevated);
-  border-color: var(--border-hairline);
+  border-color: var(--border-selected);
   box-shadow: var(--shadow-tab);
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: 520;
+}
+
+.tab-item.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-primary);
 }
 
 .tab-label {
@@ -185,13 +197,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  height: 62px;
-  padding: 0 10px;
+  gap: 8px;
+  height: 58px;
+  padding: 0 8px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-hairline);
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
+  flex-shrink: 0;
 }
 
 .toolbar::-webkit-scrollbar {
@@ -202,13 +216,13 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .toolbar-sep {
   width: 1px;
   height: 28px;
-  margin: 0 5px;
+  margin: 0 4px;
   background: var(--border-hairline);
   flex-shrink: 0;
 }
@@ -219,17 +233,17 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-width: 64px;
-  height: 50px;
-  padding: 5px 9px;
+  gap: 4px;
+  min-width: 58px;
+  height: 48px;
+  padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
   font-size: var(--text-2xs);
-  font-weight: 450;
+  font-weight: 460;
   letter-spacing: -0.004em;
   white-space: nowrap;
   cursor: pointer;
@@ -242,9 +256,60 @@
     transform var(--dur-press) var(--ease-press);
 }
 
+.tool-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.tool-ico--rust {
+  color: var(--accent-primary);
+}
+
+.tool-ico--amber {
+  color: #f4b740;
+}
+
+.tool-ico--sky {
+  color: #38bdf8;
+}
+
+.tool-ico--emerald {
+  color: #34d399;
+}
+
+[data-theme="light"] .tool-ico--amber {
+  color: #c97c10;
+}
+
+[data-theme="light"] .tool-ico--sky {
+  color: #0284c7;
+}
+
+[data-theme="light"] .tool-ico--emerald {
+  color: #059669;
+}
+
+.tool-lbl--menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tool-tile--primary:not(:disabled) {
+  color: var(--text-primary);
+  font-weight: 520;
+}
+
 .tool-tile:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.tool-tile--primary:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--border-selected);
 }
 
 .tool-tile:active:not(:disabled) {
@@ -253,13 +318,17 @@
 }
 
 .tool-tile:disabled {
-  opacity: 0.3;
+  opacity: 0.32;
   cursor: not-allowed;
 }
 
+.tool-tile:disabled .tool-ico {
+  color: inherit;
+}
+
 .tool-tile--active {
-  background: var(--bg-active);
-  border-color: var(--border-subtle);
+  background: var(--accent-soft);
+  border-color: var(--border-selected);
   box-shadow: inset 0 0.5px 0 var(--inset-highlight);
   color: var(--text-primary);
 }
@@ -313,6 +382,13 @@
 .breadcrumb-box:focus-within {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.crumb-lead-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-right: 3px;
 }
 
 .crumb-btn {
@@ -370,9 +446,10 @@
 
 .filter-wrap {
   position: relative;
-  width: 246px;
+  width: clamp(148px, 23vw, 238px);
   display: flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .filter-icon {
@@ -456,10 +533,10 @@
   overflow: hidden;
 }
 
-/* Folder Tree Sidebar — translucent macOS Finder vibrancy */
+/* Folder Tree Sidebar — responsive fluid width */
 .sidebar {
-  width: 218px;
-  min-width: 168px;
+  width: clamp(164px, 19vw, 214px);
+  min-width: 154px;
   background: var(--bg-sidebar);
   backdrop-filter: saturate(160%) blur(20px);
   -webkit-backdrop-filter: saturate(160%) blur(20px);
@@ -501,6 +578,7 @@
 
 .tree-row.active {
   background: var(--bg-row-selected);
+  box-shadow: inset 0 0 0 1px var(--border-selected);
   color: var(--text-primary);
   font-weight: 500;
 }
@@ -544,16 +622,47 @@
   text-overflow: ellipsis;
 }
 
-/* Virtual Data Table (2D horizontal + vertical scroll with sticky glass header) */
+/* Virtual Data Table — fluid container-query columns without forced horizontal scroll */
 .table-pane {
-  --vt-cols: minmax(230px, 1.6fr) 148px 94px 94px 86px 132px 132px 80px 94px 86px;
-  --vt-min-width: 1334px;
+  --vt-cols: minmax(190px, 1.8fr) 92px 92px 86px minmax(110px, 0.9fr) 130px 76px 84px;
+  --vt-min-width: 100%;
+  container-type: inline-size;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--bg-canvas);
+}
+
+@container (max-width: 840px) {
+  .table-pane .vt-header,
+  .table-pane .vt-row {
+    --vt-cols: minmax(156px, 1.7fr) 82px 82px 80px minmax(96px, 0.85fr) 122px;
+  }
+  .table-pane .col-extra {
+    display: none !important;
+  }
+}
+
+@container (max-width: 640px) {
+  .table-pane .vt-header,
+  .table-pane .vt-row {
+    --vt-cols: minmax(145px, 1.9fr) 84px minmax(94px, 0.9fr) 122px;
+  }
+  .table-pane .col-pack {
+    display: none !important;
+  }
+}
+
+@container (max-width: 500px) {
+  .table-pane .vt-header,
+  .table-pane .vt-row {
+    --vt-cols: minmax(130px, 1fr) 84px 118px;
+  }
+  .table-pane .col-type {
+    display: none !important;
+  }
 }
 
 .vt-viewport {
@@ -585,6 +694,7 @@
 }
 
 .vt-header button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -599,9 +709,28 @@
   transition: color var(--dur-fast) var(--ease-out);
 }
 
-.vt-header button:hover,
-.vt-header button.sorted {
+.vt-header button:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: -7px;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--border-hairline);
+}
+
+@container (max-width: 840px) {
+  .vt-header button:nth-child(6)::after {
+    display: none;
+  }
+}
+
+.vt-header button:hover {
   color: var(--text-primary);
+}
+
+.vt-header button.sorted {
+  color: var(--accent-primary);
 }
 
 .vt-header button.num {
@@ -677,10 +806,10 @@
   background: var(--bg-hover);
 }
 
-/* Floating Finder-style rounded selection pill — zero harsh full-width box borders */
+/* Warm Rust-tinted rounded selection pill */
 .vt-row.selected::before {
   background: var(--bg-row-selected);
-  box-shadow: inset 0 0.5px 0 var(--inset-highlight);
+  box-shadow: inset 0 0 0 1px var(--border-selected), inset 0 0.5px 0 var(--inset-highlight);
 }
 
 .vt-name {
@@ -699,6 +828,10 @@
   font-weight: 400;
   letter-spacing: -0.006em;
   color: var(--text-primary);
+}
+
+.vt-name-text--dir {
+  font-weight: 500;
 }
 
 .vt-cell-text {
@@ -800,8 +933,8 @@
 
 /* Right Inspector Panel + Live Inline Preview */
 .inspector {
-  width: 308px;
-  min-width: 252px;
+  width: clamp(236px, 26vw, 298px);
+  min-width: 224px;
   background: var(--bg-surface);
   border-left: 1px solid var(--border-hairline);
   overflow: hidden;
@@ -1103,7 +1236,7 @@
 .insp-v {
   color: var(--text-primary);
   text-align: right;
-  word-break: break-all;
+  overflow-wrap: break-word;
 }
 
 .insp-actions {
@@ -2001,4 +2134,56 @@
   border-radius: 999px;
   transition: transform var(--dur-norm) var(--ease-spring);
   transform-origin: left center;
+}
+
+/* Compact & Small-Window Adaptation */
+@media (max-width: 960px) {
+  .toolbar {
+    height: 52px;
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .tool-tile {
+    min-width: 50px;
+    height: 44px;
+    padding: 3px 6px;
+    gap: 3px;
+    font-size: 10.5px;
+  }
+  .toolbar-sep {
+    margin: 0 2px;
+  }
+}
+
+@media (max-width: 780px) {
+  .cmd-trigger-lbl {
+    display: none;
+  }
+  .tool-tile--view {
+    min-width: 36px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .tool-tile--view .tool-lbl {
+    display: none;
+  }
+  .tool-badge {
+    right: 2px;
+    top: 1px;
+  }
+  .settings-sidebar {
+    width: 172px;
+  }
+}
+
+@media (max-height: 620px) {
+  .welcome-surface {
+    padding: 20px 22px;
+    gap: 10px;
+  }
+  .settings-layout {
+    height: min(480px, 74vh);
+    min-height: 340px;
+  }
 }

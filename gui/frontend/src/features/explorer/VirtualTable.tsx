@@ -11,15 +11,13 @@ import {
   describeFileType,
   formatBytes,
   formatDateTime,
-  formatPermissions,
   methodLabel,
 } from "../../ipc/formatters";
 import { modKey } from "../../ipc/client";
-import { Kbd } from "../../ui/primitives";
+import { Button, Kbd } from "../../ui/primitives";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
-import { ArrowUpIcon, ChevronDownIcon, LinkIcon, LockIcon } from "../../ui/icons";
-import { Button } from "../../ui/primitives";
+import { ChevronDownIcon, LinkIcon, LockIcon } from "../../ui/icons";
 
 export interface VirtualTableProps {
   dirNode: number;
@@ -258,15 +256,13 @@ export function VirtualTable(props: VirtualTableProps) {
       >
         <div class="vt-header" role="row">
           <button type="button" class={sortCls("name")} onClick={() => props.onSort("name")}>{tr("Name", "Имя")} {sortIcon("name")}</button>
-          <button type="button" class={sortCls("kind")} onClick={() => props.onSort("kind")}>{tr("Type", "Тип")} {sortIcon("kind")}</button>
           <button type="button" class={sortCls("size", "num")} onClick={() => props.onSort("size")}>{tr("Size", "Размер")} {sortIcon("size")}</button>
-          <button type="button" class={sortCls("compressed", "num")} onClick={() => props.onSort("compressed")}>{tr("Packed", "Сжатый")} {sortIcon("compressed")}</button>
-          <button type="button" class={sortCls("ratio", "num")} onClick={() => props.onSort("ratio")}>{tr("Ratio", "Сжатие")} {sortIcon("ratio")}</button>
+          <button type="button" class={sortCls("compressed", "num col-pack")} onClick={() => props.onSort("compressed")}>{tr("Packed", "Сжатый")} {sortIcon("compressed")}</button>
+          <button type="button" class={sortCls("ratio", "num col-pack")} onClick={() => props.onSort("ratio")}>{tr("Ratio", "Сжатие")} {sortIcon("ratio")}</button>
+          <button type="button" class={sortCls("kind", "col-type")} onClick={() => props.onSort("kind")}>{tr("Type", "Тип")} {sortIcon("kind")}</button>
           <button type="button" class={sortCls("modified")} onClick={() => props.onSort("modified")}>{tr("Modified", "Изменён")} {sortIcon("modified")}</button>
-          <button type="button" class={sortCls("created")} onClick={() => props.onSort("created")}>{tr("Created", "Создан")} {sortIcon("created")}</button>
-          <button type="button" class={sortCls("method")} onClick={() => props.onSort("method")}>{tr("Method", "Метод")} {sortIcon("method")}</button>
-          <button type="button" class={sortCls("attrs")} onClick={() => props.onSort("attrs")}>{tr("Mode", "Права")} {sortIcon("attrs")}</button>
-          <button type="button" class={sortCls("crc32", "num")} onClick={() => props.onSort("crc32")}>CRC32 {sortIcon("crc32")}</button>
+          <button type="button" class={sortCls("method", "col-extra")} onClick={() => props.onSort("method")}>{tr("Method", "Метод")} {sortIcon("method")}</button>
+          <button type="button" class={sortCls("crc32", "num col-extra")} onClick={() => props.onSort("crc32")}>CRC32 {sortIcon("crc32")}</button>
         </div>
 
         <Show
@@ -295,20 +291,18 @@ export function VirtualTable(props: VirtualTableProps) {
             </Show>
             <div class="vt-layer" style={{ transform: `translate3d(0, ${layerOffsetY()}px, 0)` }}>
               <Show when={props.showParentRow && props.startRow === 0}>
-                <div class="vt-row" role="row" onDblClick={() => props.onGoUp()}>
+                <div class="vt-row vt-row--parent" role="row" onDblClick={() => props.onGoUp()}>
                   <div class="vt-name">
-                    <span class="vt-icon-file"><ArrowUpIcon size={13} /></span>
-                    <span class="vt-name-text">..</span>
+                    <SystemFileIcon name=".." isDir isParent size={17} />
+                    <span class="vt-name-text vt-name-text--dir">..</span>
                   </div>
-                  <div class="vt-cell-text">{tr("Parent folder", "Родительская")}</div>
-                  <div class="vt-num">—</div>
-                  <div class="vt-num">—</div>
-                  <div class="vt-num">—</div>
-                  <div class="vt-cell-date">—</div>
-                  <div class="vt-cell-date">—</div>
-                  <div class="vt-cell-text">—</div>
-                  <div class="vt-cell-mono">—</div>
-                  <div class="vt-num">—</div>
+                  <div class="vt-num" />
+                  <div class="vt-num col-pack" />
+                  <div class="vt-num col-pack" />
+                  <div class="vt-cell-text col-type">{tr("File folder", "Папка с файлами")}</div>
+                  <div class="vt-cell-date" />
+                  <div class="vt-cell-text col-extra" />
+                  <div class="vt-num col-extra" />
                 </div>
               </Show>
               <For each={props.rows}>
@@ -340,26 +334,23 @@ export function VirtualTable(props: VirtualTableProps) {
                           when={!isSymlink()}
                           fallback={<span class="vt-icon-file"><LinkIcon size={14} /></span>}
                         >
-                          <SystemFileIcon name={row.name} isDir={isDir()} size={16} />
+                          <SystemFileIcon name={row.name} isDir={isDir()} size={17} />
                         </Show>
-                        <span class="vt-name-text">{row.name}</span>
+                        <span class={`vt-name-text ${isDir() ? "vt-name-text--dir" : ""}`}>{row.name}</span>
                         <Show when={(row.flags & FLAG_ENCRYPTED) !== 0}>
-                          <span style={{ color: "var(--text-muted)", display: "inline-flex" }} title={tr("Encrypted", "Зашифровано")}>
+                          <span style={{ color: "var(--accent-primary)", display: "inline-flex" }} title={tr("Encrypted", "Зашифровано")}>
                             <LockIcon size={12} />
                           </span>
                         </Show>
                       </div>
-                      <div class="vt-cell-text" title={describeFileType(row.name, isDir(), isSymlink(), row.childCount)}>
-                        {describeFileType(row.name, isDir(), isSymlink(), row.childCount)}
-                      </div>
                       <div class="vt-num">
-                        {row.uncompressedSize > 0n || !isDir() ? formatBytes(row.uncompressedSize) : "0 B"}
+                        {row.uncompressedSize > 0n ? formatBytes(row.uncompressedSize) : isDir() ? "" : "0 B"}
                       </div>
-                      <div class="vt-num">
-                        {row.compressedSize > 0n || !isDir() ? formatBytes(row.compressedSize) : "—"}
+                      <div class="vt-num col-pack">
+                        {row.compressedSize > 0n ? formatBytes(row.compressedSize) : isDir() ? "" : "0 B"}
                       </div>
-                      <div class="vt-num">
-                        <Show when={r() !== null} fallback="—">
+                      <div class="vt-num col-pack">
+                        <Show when={r() !== null && (!isDir() || row.uncompressedSize > 0n)} fallback="">
                           <div class="ratio-cell">
                             <span>{r()!.toFixed(0)}%</span>
                             <div class="ratio-bar-track">
@@ -368,12 +359,13 @@ export function VirtualTable(props: VirtualTableProps) {
                           </div>
                         </Show>
                       </div>
+                      <div class="vt-cell-text col-type" title={describeFileType(row.name, isDir(), isSymlink(), row.childCount)}>
+                        {describeFileType(row.name, isDir(), isSymlink(), row.childCount)}
+                      </div>
                       <div class="vt-cell-date">{formatDateTime(row.mtimeUnixSec)}</div>
-                      <div class="vt-cell-date">{formatDateTime(row.ctimeUnixSec)}</div>
-                      <div class="vt-cell-text">{isDir() ? "—" : methodLabel(row.methodCode)}</div>
-                      <div class="vt-cell-mono">{formatPermissions(row.modeShort, isDir(), isSymlink())}</div>
-                      <div class="vt-num vt-num--mono">
-                        {row.crc32 ? row.crc32.toString(16).toUpperCase().padStart(8, "0") : "—"}
+                      <div class="vt-cell-text col-extra">{isDir() ? "" : methodLabel(row.methodCode)}</div>
+                      <div class="vt-num vt-num--mono col-extra">
+                        {row.crc32 ? row.crc32.toString(16).toUpperCase().padStart(8, "0") : ""}
                       </div>
                     </div>
                   );

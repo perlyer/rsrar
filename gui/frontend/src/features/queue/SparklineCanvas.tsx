@@ -23,7 +23,7 @@ export function SparklineCanvas(props: SparklineCanvasProps) {
     if (!ctx) return;
 
     const styles = getComputedStyle(document.documentElement);
-    const accent = styles.getPropertyValue("--meter-fill").trim() || styles.getPropertyValue("--accent").trim() || "#a1a1aa";
+    const accent = styles.getPropertyValue("--accent-primary").trim() || "#e26d38";
     const muted = styles.getPropertyValue("--text-muted").trim() || styles.getPropertyValue("--muted").trim() || "#71717a";
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

@@ -193,7 +193,7 @@ fn cli_e2e_compress_list_cat_test_extract_diff_ndjson() {
         .unwrap();
     assert!(cfg_out.status.success());
     let cfg_json: serde_json::Value = serde_json::from_slice(&cfg_out.stdout).unwrap();
-    assert_eq!(cfg_json["version"], "0.1.0");
+    assert_eq!(cfg_json["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(cfg_json["repository"], "https://github.com/perlyer/rsrar");
 
     let distro_upd = Command::new(cli_bin())

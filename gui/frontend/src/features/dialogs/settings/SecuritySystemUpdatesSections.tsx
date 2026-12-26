@@ -252,7 +252,7 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
 export function UpdatesSettingsSection(props: SettingsSectionProps) {
   const [checking, setChecking] = createSignal(false);
   const [installing, setInstalling] = createSignal(false);
-  const [appVer, setAppVer] = createSignal("0.1.0");
+  const [appVer, setAppVer] = createSignal("0.1.1");
   const [updateInfo, setUpdateInfo] = createSignal<UpdateStatusDto | null>(null);
 
   onMount(() => {

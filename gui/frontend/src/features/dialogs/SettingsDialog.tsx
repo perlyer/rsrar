@@ -55,7 +55,7 @@ const NAV_ITEMS: ReadonlyArray<{
 
 export function SettingsDialog(props: SettingsDialogProps) {
   const [activeTab, setActiveTab] = createSignal<SettingsTabId>("interface");
-  const [appVer, setAppVer] = createSignal("0.1.0");
+  const [appVer, setAppVer] = createSignal("0.1.1");
   const [iconErr, setIconErr] = createSignal(false);
 
   onMount(() => {

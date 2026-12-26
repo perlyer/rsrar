@@ -48,7 +48,7 @@ Traditional archive utilities parse untrusted compressed streams inside the main
 | **2,000,000+ Entry VFS** | Flat `48-byte` Structure-of-Arrays (`ArchiveIndex`) arena with parallel `rayon` sorting and cascade charset detection (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`). Zero JSON arrays cross IPC — only visible rows stream via binary `"RSRV"` frames. |
 | **`.rsrar` STREAM AEAD Vault** | Chunked authenticated encryption (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 MiB`, `t=3`, `p=4`), optional `BLAKE3` 2FA keyfile, full filename/header encryption, `Zeroizing` + `mlock`/`VirtualLock`, and OS Keychain integration. |
 | **Remote HTTP & S3 Range** | Browse, search, preview, and extract single files from multi-gigabyte remote `.zip` archives over `HTTP/HTTPS` Byte-Range and `S3 SigV4` with sparse page caching and ETag mutation checks. |
-| **`< 65 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`< 65 KiB` total JS+CSS gzipped), `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
+| **`< 70 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~68 KiB` total JS+CSS gzipped), Rust-accented dark/light theme, full-color file & folder icons, `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
 
 ---
 

@@ -1,6 +1,7 @@
 import { For, Show, createSignal } from "solid-js";
 import { type BreadcrumbNode, modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
+import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon, XIcon } from "../../ui/icons";
 import { IconButton, Kbd } from "../../ui/primitives";
 
@@ -62,6 +63,13 @@ export function NavigationBar(props: NavigationBarProps) {
           if (!props.editingPath) startEdit();
         }}
       >
+        <span class="crumb-lead-icon" aria-hidden="true">
+          <SystemFileIcon
+            name={props.hasSession ? archiveLabel(props.source) : "folder"}
+            isDir={!props.hasSession || props.canGoUp}
+            size={15}
+          />
+        </span>
         <Show
           when={props.hasSession && !props.editingPath}
           fallback={

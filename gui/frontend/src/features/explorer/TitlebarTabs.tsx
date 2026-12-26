@@ -87,7 +87,7 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
           title={tr(`Command Palette (${modKey("K")})`, `Палитра команд (${modKey("K")})`)}
         >
           <SearchIcon size={12} />
-          <span>{tr("Commands", "Команды")}</span>
+          <span class="cmd-trigger-lbl">{tr("Commands", "Команды")}</span>
           <Kbd>{modKey("K")}</Kbd>
         </button>
       </div>

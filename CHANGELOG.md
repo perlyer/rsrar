@@ -5,6 +5,18 @@ All notable changes to `rsrar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-26
+
+### Added & Changed
+
+- **Signature Rust Accent Theme:** Warm terracotta-copper dark & light color tokens across active tabs, row selection pills, primary buttons, compression gauges, and live `"RSRQ"` `<canvas>` throughput sparklines.
+- **Full-Color File & Folder Icons:** Shaded two-tone golden folders (`..` parent folder + directory icons) and distinct semantic vector icons for archives, images, code/config, executables, media, PDFs, spreadsheets, and documents on Windows and Linux with zero 404 protocol lookups.
+- **WinRAR-Ergonomic Toolbar & Compact Window Support:** Grouped secondary utilities (`Live Edit`, `URL / S3`, `Batch Converter`, `Archive Diff`, `Password Vault`) under a clean `Tools ▾` (`Утилиты ▾`) popover menu, added archive/folder icon in the address bar and total size in the status bar, reordered columns (`Name`, `Size`, `Packed`, `Ratio`, `Type`, `Modified`), and added CSS `@container` column queries plus responsive breakpoints down to `660×460` without toolbar overlap or forced horizontal scrolling.
+
+### Fixed
+
+- Fixed flexbox overlap between left action tiles and right panel toggles in `ActionToolbar` on narrower windows.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

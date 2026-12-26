@@ -64,6 +64,7 @@ interface TabState {
   historyPos: number;
   rows: ViewportRow[];
   totalRows: number;
+  totalUncompressedBytes: bigint;
   startRow: number;
   sortField: string;
   sortAsc: boolean;
@@ -82,6 +83,7 @@ function makeTab(): TabState {
     historyPos: 0,
     rows: [],
     totalRows: 0,
+    totalUncompressedBytes: 0n,
     startRow: 0,
     sortField: "name",
     sortAsc: true,
@@ -147,8 +149,10 @@ export function ExplorerShell() {
   const initialTab = makeTab();
   const [tabs, setTabs] = createSignal<TabState[]>([initialTab]);
   const [activeTabId, setActiveTabId] = createSignal(initialTab.id);
-  const [showTree, setShowTree] = createSignal(true);
-  const [showInspector, setShowInspector] = createSignal(true);
+  const initialWide = typeof window === "undefined" || window.innerWidth >= 980;
+  const initialMed = typeof window === "undefined" || window.innerWidth >= 820;
+  const [showTree, setShowTree] = createSignal(initialWide);
+  const [showInspector, setShowInspector] = createSignal(initialMed);
   const [showQueue, setShowQueue] = createSignal(false);
   const [editingPath, setEditingPath] = createSignal(false);
   const [tasks, setTasks] = createSignal<TaskSnapshot[]>([]);
@@ -231,6 +235,7 @@ export function ExplorerShell() {
       patchTab(tabId, (t) => ({
         ...t,
         totalRows: packet.totalFilteredRows,
+        totalUncompressedBytes: packet.totalUncompressedBytes,
         startRow: offset,
         rows: packet.rows,
       }));
@@ -305,6 +310,7 @@ export function ExplorerShell() {
           selectedIds: [],
           breadcrumbs: crumbs,
           totalRows: packet.totalFilteredRows,
+          totalUncompressedBytes: packet.totalUncompressedBytes,
           startRow: 0,
           rows: packet.rows,
         }));
@@ -332,6 +338,7 @@ export function ExplorerShell() {
           selectedIds: [],
           breadcrumbs: crumbs,
           totalRows: packet.totalFilteredRows,
+          totalUncompressedBytes: packet.totalUncompressedBytes,
           startRow: 0,
           rows: packet.rows,
         }));
@@ -584,8 +591,8 @@ export function ExplorerShell() {
           const merged = { ...DEFAULT_APP_SETTINGS, ...loaded };
           setSettings(merged);
           applyVisualSettings(merged);
-          setShowTree(merged.showTreeByDefault);
-          setShowInspector(merged.showInspectorByDefault);
+          setShowTree(merged.showTreeByDefault && window.innerWidth >= 980);
+          setShowInspector(merged.showInspectorByDefault && window.innerWidth >= 820);
           if (merged.autoUpdate) {
             void appCheckUpdate()
               .then((u) => {
@@ -861,6 +868,7 @@ export function ExplorerShell() {
         session={activeTab().session}
         selectedCount={activeTab().selectedIds.length}
         filteredCount={activeTab().totalRows}
+        totalUncompressedBytes={activeTab().totalUncompressedBytes}
         onEncodingChange={(lbl) => void handleEncodingChange(lbl)}
       />
 

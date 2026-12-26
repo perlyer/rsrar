@@ -4887,7 +4887,7 @@ checksum = "986fe31ac10f996887f6d41df5ab1a952537eb8b170808a02cd9690f8f9f1393"
 
 [[package]]
 name = "rsrar-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "clap",
@@ -4915,7 +4915,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "parking_lot 0.13.0",
@@ -4927,7 +4927,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -4950,7 +4950,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-formats"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ar",
  "backhand",
@@ -4988,7 +4988,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -5024,7 +5024,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-os-integration"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "block2",
@@ -5046,7 +5046,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-scheduler"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "bytes",
@@ -5063,7 +5063,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-security"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "bytes",
@@ -5081,7 +5081,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-vfs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "bumpalo",
@@ -5116,7 +5116,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-worker-sandbox"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "landlock",
@@ -7751,7 +7751,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "sha2 0.10.9",

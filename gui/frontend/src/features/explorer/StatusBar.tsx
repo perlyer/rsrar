@@ -1,5 +1,6 @@
 import { Show } from "solid-js";
 import type { SessionMeta } from "../../ipc/client";
+import { formatBytes } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { LockIcon, ShieldAlertIcon } from "../../ui/icons";
 import { Badge } from "../../ui/primitives";
@@ -8,6 +9,7 @@ export interface StatusBarProps {
   session: SessionMeta | null;
   selectedCount: number;
   filteredCount: number;
+  totalUncompressedBytes?: bigint;
   onEncodingChange: (label: string) => void;
 }
 
@@ -20,10 +22,13 @@ export function StatusBar(props: StatusBarProps) {
             <span class="tabular">
               {tr(
                 `${props.filteredCount.toLocaleString()} of ${s().entryCount.toLocaleString()} items`,
-                `${props.filteredCount.toLocaleString()} из ${s().entryCount.toLocaleString()}`,
+                `Элементов: ${props.filteredCount.toLocaleString()} из ${s().entryCount.toLocaleString()}`,
               )}
+              {props.totalUncompressedBytes && props.totalUncompressedBytes > 0n
+                ? ` · ${formatBytes(props.totalUncompressedBytes)}`
+                : ""}
               {props.selectedCount > 0
-                ? tr(` · ${props.selectedCount} selected`, ` · выделено ${props.selectedCount}`)
+                ? tr(` · ${props.selectedCount} selected`, ` · выделено: ${props.selectedCount}`)
                 : ""}
             </span>
           )}

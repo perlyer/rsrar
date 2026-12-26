@@ -16,7 +16,7 @@ members = [
 exclude = ["platform/windows-shell", "fuzz"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT OR Apache-2.0"
@@ -55,15 +55,15 @@ trivially_copy_pass_by_ref = "allow"
 
 [workspace.dependencies]
 # Internal workspace crates
-rsrar-core = { version = "0.1.0", path = "crates/core" }
-rsrar-security = { version = "0.1.0", path = "crates/security" }
-rsrar-crypto = { version = "0.1.0", path = "crates/crypto" }
-rsrar-worker-sandbox = { version = "0.1.0", path = "crates/worker-sandbox" }
-rsrar-formats = { version = "0.1.0", path = "crates/formats" }
-rsrar-vfs = { version = "0.1.0", path = "crates/vfs" }
-rsrar-scheduler = { version = "0.1.0", path = "crates/scheduler" }
-rsrar-os-integration = { version = "0.1.0", path = "crates/os-integration" }
-rsrar-cli = { version = "0.1.0", path = "crates/cli" }
+rsrar-core = { version = "0.1.1", path = "crates/core" }
+rsrar-security = { version = "0.1.1", path = "crates/security" }
+rsrar-crypto = { version = "0.1.1", path = "crates/crypto" }
+rsrar-worker-sandbox = { version = "0.1.1", path = "crates/worker-sandbox" }
+rsrar-formats = { version = "0.1.1", path = "crates/formats" }
+rsrar-vfs = { version = "0.1.1", path = "crates/vfs" }
+rsrar-scheduler = { version = "0.1.1", path = "crates/scheduler" }
+rsrar-os-integration = { version = "0.1.1", path = "crates/os-integration" }
+rsrar-cli = { version = "0.1.1", path = "crates/cli" }
 
 # Core utilities
 bytes = "1.12.2"
