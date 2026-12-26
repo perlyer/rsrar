@@ -483,8 +483,8 @@ fn notify_windows_shell_assoc_changed() {
             SHCNF_IDLIST,
             std::ptr::null(),
             std::ptr::null(),
-        )
-    };
+        );
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

@@ -273,7 +273,9 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
         fn drop(&mut self) {
             if self.0 {
                 // SAFETY: Matches a successful `CoInitializeEx` on this thread.
-                unsafe { CoUninitialize() };
+                unsafe {
+                    CoUninitialize();
+                }
             }
         }
     }
@@ -283,7 +285,7 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 // SAFETY: Destroys valid `HICON` returned by `SHGetFileInfoW`.
-                unsafe { DestroyIcon(self.0) };
+                let _ = unsafe { DestroyIcon(self.0) };
             }
         }
     }
@@ -293,7 +295,7 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 // SAFETY: Deletes valid `HBITMAP` returned by `GetIconInfo`.
-                unsafe { DeleteObject(self.0) };
+                let _ = unsafe { DeleteObject(self.0) };
             }
         }
     }
@@ -303,7 +305,7 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 // SAFETY: Releases screen DC acquired via `GetDC(null_mut())`.
-                unsafe { ReleaseDC(ptr::null_mut(), self.0) };
+                let _ = unsafe { ReleaseDC(ptr::null_mut(), self.0) };
             }
         }
     }
@@ -450,10 +452,7 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
 
     let mut rgba = Vec::with_capacity(pixel_count.saturating_mul(4));
     for px in color_bits {
-        let b = (px & 0xFF) as u8;
-        let g = ((px >> 8) & 0xFF) as u8;
-        let r = ((px >> 16) & 0xFF) as u8;
-        let a = ((px >> 24) & 0xFF) as u8;
+        let [b, g, r, a] = px.to_le_bytes();
         rgba.extend_from_slice(&[r, g, b, a]);
     }
     encode_rgba_png(w_u32, h_u32, &rgba)

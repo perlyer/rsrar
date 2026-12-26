@@ -217,10 +217,13 @@ pub fn archive_close(state: tauri::State<'_, AppState>, session_id: u32) {
         .lock()
         .retain(|w| w.session_id != session_id);
     #[cfg(target_os = "linux")]
-    state
-        .fuse_sessions
-        .lock()
-        .retain(|s| !s.tracker.should_unmount());
+    {
+        let now = std::time::Instant::now();
+        state
+            .fuse_sessions
+            .lock()
+            .retain(|s| !s.tracker.should_unmount(now));
+    }
 }
 
 #[tauri::command]

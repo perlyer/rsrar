@@ -412,9 +412,8 @@ mod windows_drag {
                 }
                 buf
             };
-            let len_u32 = match u32::try_from(data.len()) {
-                Ok(n) => n,
-                Err(_) => return E_FAIL,
+            let Ok(len_u32) = u32::try_from(data.len()) else {
+                return E_FAIL;
             };
             let st = unsafe { SHCreateMemStream(data.as_ptr(), len_u32) };
             if st.is_null() {

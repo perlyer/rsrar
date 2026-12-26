@@ -231,24 +231,18 @@ pub async fn check_extract_conflicts(
                 .and_then(|d| i64::try_from(d.as_secs()).ok())
                 .unwrap_or(0);
 
-            let identical = if dst_size == uncompressed_size && dst_size <= 8 * 1024 * 1024 {
-                if entry_idx == u32::MAX {
-                    false
-                } else {
+            let identical = dst_size == uncompressed_size
+                && dst_size <= 8 * 1024 * 1024
+                && entry_idx != u32::MAX
+                && {
                     let mut src_bytes = Vec::new();
-                    if reader
+                    reader
                         .read_entry_stream(entry_idx, &mut src_bytes, None, &CancelToken::new())
                         .is_ok()
-                        && let Ok(dst_bytes) = std::fs::read(&dst)
-                    {
-                        blake3::hash(&src_bytes) == blake3::hash(&dst_bytes)
-                    } else {
-                        false
-                    }
-                }
-            } else {
-                false
-            };
+                        && std::fs::read(&dst).is_ok_and(|dst_bytes| {
+                            blake3::hash(&src_bytes) == blake3::hash(&dst_bytes)
+                        })
+                };
 
             conflicts.push(ConflictItemDto {
                 archive_path: safe.as_posix(),

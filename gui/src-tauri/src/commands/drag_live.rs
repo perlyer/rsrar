@@ -3,15 +3,15 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::collections::{HashMap, HashSet};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rsrar_core::{
-    ArchiveEntry, CancelToken, CompressionMethod, EntryKind, LocalFileBackend, SafeEntrySink,
-    StorageBackend,
-};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use rsrar_core::{ArchiveEntry, CompressionMethod, EntryKind};
+use rsrar_core::{CancelToken, LocalFileBackend, SafeEntrySink, StorageBackend};
 use rsrar_formats::{open_archive, repack_archive_with_updates};
 use rsrar_os_integration::{
     DragOutMode, create_drag_session_dir, open_path_in_default_app, select_drag_mode,
@@ -480,7 +480,8 @@ pub async fn start_native_drag_out(
                 .map_err(|e| e.to_string())?;
                 {
                     let mut fuse = state.fuse_sessions.lock();
-                    fuse.retain(|s| !s.tracker.should_unmount());
+                    let now = std::time::Instant::now();
+                    fuse.retain(|s| !s.tracker.should_unmount(now));
                     if let Some(fuse_sess) = maybe_fuse {
                         fuse.push(fuse_sess);
                     }
