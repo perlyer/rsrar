@@ -166,7 +166,7 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code, clippy::upper_case_acronyms)]
+#[allow(unsafe_code, clippy::upper_case_acronyms, clippy::struct_field_names)]
 fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
@@ -433,7 +433,7 @@ fn fetch_os_icon_png(key: &str) -> Option<Vec<u8>> {
         };
         if mask_copied != 0 {
             for (px, &m) in color_bits.iter_mut().zip(mask_bits.iter()) {
-                if (m & 0x00FF_FFFF) == 0 {
+                if m.trailing_zeros() >= 24 {
                     *px |= 0xFF00_0000;
                 } else {
                     *px = 0;
