@@ -17,6 +17,16 @@
   </p>
 
   <p>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe"><img src="docs/assets/os-windows.svg" width="16" height="16" align="absmiddle" alt="Windows" /> <strong>Windows x64</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg"><img src="docs/assets/os-macos.svg" width="16" height="16" align="absmiddle" alt="macOS Apple Silicon" /> <strong>macOS (Apple Silicon)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg"><img src="docs/assets/os-macos-intel.svg" width="16" height="16" align="absmiddle" alt="macOS Intel" /> <strong>macOS (Intel)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage"><img src="docs/assets/os-linux.svg" width="16" height="16" align="absmiddle" alt="Linux" /> <strong>Linux x64</strong></a>
+  </p>
+
+  <p>
     <strong>English</strong> · <a href="README.ru.md">Русский</a>
     &nbsp;&nbsp;|&nbsp;&nbsp;
     <a href="#highlights">Highlights</a> ·
@@ -48,7 +58,7 @@ Traditional archive utilities parse untrusted compressed streams inside the main
 | **2,000,000+ Entry VFS** | Flat `48-byte` Structure-of-Arrays (`ArchiveIndex`) arena with parallel `rayon` sorting and cascade charset detection (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`). Zero JSON arrays cross IPC — only visible rows stream via binary `"RSRV"` frames. |
 | **`.rsrar` STREAM AEAD Vault** | Chunked authenticated encryption (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 MiB`, `t=3`, `p=4`), optional `BLAKE3` 2FA keyfile, full filename/header encryption, `Zeroizing` + `mlock`/`VirtualLock`, and OS Keychain integration. |
 | **Remote HTTP & S3 Range** | Browse, search, preview, and extract single files from multi-gigabyte remote `.zip` archives over `HTTP/HTTPS` Byte-Range and `S3 SigV4` with sparse page caching and ETag mutation checks. |
-| **`< 70 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~68 KiB` total JS+CSS gzipped), Rust-accented dark/light theme, full-color file & folder icons, `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
+| **`< 75 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~70 KiB` total JS+CSS gzipped), warm obsidian &amp; terracotta Rust theme, native OS file &amp; folder icons (`SHGetFileInfoW` / `NSWorkspace`), `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
 
 ---
 
@@ -95,7 +105,61 @@ Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` s
 
 ### Prebuilt Binaries & Desktop Installers
 
-Download signed builds for **macOS** (`.dmg` / `.tar.gz`, Apple Silicon & Intel), **Windows** (`.msi` / `.exe`, x64), and **Linux** (`.deb` / `.AppImage` / `.tar.gz`, x64) from [**GitHub Releases**](https://github.com/perlyer/rsrar/releases/latest).
+<table align="center">
+  <tr>
+    <td align="center" width="25%">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe">
+        <img src="docs/assets/os-windows.svg" width="44" height="44" alt="Windows" /><br />
+        <strong>Windows</strong>
+      </a><br />
+      <sub>x64 · Windows 10 / 11</sub><br /><br />
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe"><strong>Setup (.exe)</strong></a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64_en-US.msi">.msi</a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-pc-windows-msvc.zip">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-pc-windows-msvc.zip">CLI ARM64</a></sub>
+    </td>
+    <td align="center" width="25%">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg">
+        <img src="docs/assets/os-macos.svg" width="44" height="44" alt="macOS Apple Silicon" /><br />
+        <strong>macOS (Apple Silicon)</strong>
+      </a><br />
+      <sub>M1 / M2 / M3 / M4</sub><br /><br />
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg"><strong>.dmg (aarch64)</strong></a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-apple-darwin.tar.gz">CLI aarch64</a></sub>
+    </td>
+    <td align="center" width="25%">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg">
+        <img src="docs/assets/os-macos-intel.svg" width="44" height="44" alt="macOS Intel" /><br />
+        <strong>macOS (Intel)</strong>
+      </a><br />
+      <sub>x86_64 Macs</sub><br /><br />
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg"><strong>.dmg (x64)</strong></a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-apple-darwin.tar.gz">CLI x86_64</a></sub>
+    </td>
+    <td align="center" width="25%">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage">
+        <img src="docs/assets/os-linux.svg" width="44" height="44" alt="Linux" /><br />
+        <strong>Linux</strong>
+      </a><br />
+      <sub>x64 / ARM64 CLI</sub><br /><br />
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage"><strong>.AppImage</strong></a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.deb">.deb</a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-0.1.1-1.x86_64.rpm">.rpm</a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-unknown-linux-gnu.tar.gz">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-unknown-linux-gnu.tar.gz">CLI ARM64</a></sub>
+    </td>
+  </tr>
+</table>
+
+All releases, SHA-256 / BLAKE3 checksums, and `.sig` updater signatures are published on [**GitHub Releases**](https://github.com/perlyer/rsrar/releases/latest).
+
+> [!NOTE]
+> **macOS Gatekeeper (unsigned open-source build):** After dragging `rsrar.app` into `/Applications`, if macOS says the app cannot be opened or is "damaged", clear the download quarantine attribute once:
+> ```bash
+> xattr -cr /Applications/rsrar.app
+> ```
+> On `v0.1.1`, if Gatekeeper still complains about bundle resources, also apply a local ad-hoc signature:
+> ```bash
+> codesign --force --deep --sign - /Applications/rsrar.app
+> ```
 
 ### Package Managers
 

@@ -144,6 +144,15 @@ jobs:
           fi
           jq '.bundle.externalBin = ["binaries/rsrar-worker", "binaries/rsrar"]' gui/src-tauri/tauri.conf.json > gui/src-tauri/tauri.conf.tmp
           mv gui/src-tauri/tauri.conf.tmp gui/src-tauri/tauri.conf.json
+      - name: Configure macOS ad-hoc bundle signing when no Developer ID is set
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          SIGN_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [[ -z "${SIGN_ID}" ]]; then
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+          fi
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
