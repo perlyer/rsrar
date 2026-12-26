@@ -69,78 +69,13 @@
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.08), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
   --shadow-dialog: 0 24px 68px rgba(0, 0, 0, 0.68), 0 0 0 0.5px rgba(255, 255, 255, 0.09), inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
   --shadow-card: 0 14px 40px rgba(0, 0, 0, 0.32), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
-}
 
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg-canvas: #ffffff;
-    --bg-surface: #f6f6f8;
-    --bg-elevated: #ffffff;
-    --bg-chrome: rgba(246, 246, 248, 0.88);
-    --bg-sidebar: rgba(245, 245, 247, 0.86);
-    --bg-header-glass: rgba(248, 248, 250, 0.88);
-    --bg-input: #ffffff;
-    --bg-hover: rgba(0, 0, 0, 0.045);
-    --bg-active: rgba(0, 0, 0, 0.08);
-    --bg-row-selected: rgba(0, 0, 0, 0.072);
-    --bg-row-alt: rgba(0, 0, 0, 0.015);
-    --bg-scrim: rgba(24, 24, 27, 0.28);
-
-    --border-hairline: rgba(0, 0, 0, 0.06);
-    --border-subtle: rgba(0, 0, 0, 0.095);
-    --border-strong: rgba(0, 0, 0, 0.17);
-    --border-selected: rgba(0, 0, 0, 0.14);
-    --focus-ring: rgba(0, 0, 0, 0.11);
-    --inset-highlight: rgba(255, 255, 255, 0.8);
-
-    --text-primary: rgba(0, 0, 0, 0.88);
-    --text-secondary: rgba(0, 0, 0, 0.58);
-    --text-muted: rgba(0, 0, 0, 0.4);
-    --text-on-accent: #ffffff;
-
-    --accent-primary: rgba(0, 0, 0, 0.84);
-    --accent-hover: #000000;
-    --accent-active: rgba(0, 0, 0, 0.72);
-    --accent-soft: rgba(0, 0, 0, 0.06);
-    --meter-fill: rgba(0, 0, 0, 0.46);
-
-    --btn-primary-bg: #e7e7ec;
-    --btn-primary-hover: #dddde4;
-    --btn-primary-active: #d2d2dc;
-    --btn-primary-border: rgba(0, 0, 0, 0.16);
-    --btn-primary-text: var(--text-primary);
-
-    --welcome-halo: rgba(0, 0, 0, 0.045);
-    --shimmer-a: rgba(0, 0, 0, 0.035);
-    --shimmer-b: rgba(0, 0, 0, 0.075);
-
-    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='rgba(0,0,0,0.52)' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.2 3.5 3.6 3.5-3.6'/%3E%3C/svg%3E");
-    --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.2 2.3 2.3 4.7-5'/%3E%3C/svg%3E");
-
-    --json-key: #18181b;
-    --json-punct: rgba(0, 0, 0, 0.4);
-    --json-string: #15803d;
-    --json-number: #b45309;
-    --json-boolean: #1d4ed8;
-    --json-null: rgba(0, 0, 0, 0.45);
-
-    --status-ok: var(--ok-light);
-    --status-ok-bg: rgba(21, 128, 61, 0.08);
-    --status-ok-border: rgba(21, 128, 61, 0.24);
-    --status-warn: var(--warn-light);
-    --status-warn-bg: rgba(161, 98, 7, 0.08);
-    --status-warn-border: rgba(161, 98, 7, 0.24);
-    --status-danger: var(--danger-light);
-    --status-danger-bg: rgba(185, 28, 28, 0.08);
-    --status-danger-border: rgba(185, 28, 28, 0.24);
-
-    --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
-    --shadow-seg-thumb: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
-    --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
-    --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
-    --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
-  }
+  /* Voxi-style tactile 3D keycaps */
+  --keycap-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.028) 100%);
+  --keycap-border: rgba(255, 255, 255, 0.15);
+  --keycap-border-bottom: rgba(255, 255, 255, 0.09);
+  --keycap-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1.5px 0 rgba(0, 0, 0, 0.92);
+  --keycap-hover-border: rgba(228, 138, 56, 0.52);
 }
 
 [data-theme="light"] {
@@ -211,6 +146,12 @@
   --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
   --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+
+  --keycap-bg: linear-gradient(180deg, #ffffff 0%, #f1f1f5 100%);
+  --keycap-border: rgba(0, 0, 0, 0.15);
+  --keycap-border-bottom: rgba(0, 0, 0, 0.22);
+  --keycap-shadow: inset 0 1px 0 #ffffff, 0 1.5px 0 rgba(0, 0, 0, 0.14);
+  --keycap-hover-border: rgba(216, 100, 46, 0.52);
 }
 
 *,

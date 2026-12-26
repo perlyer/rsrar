@@ -12,9 +12,13 @@ export default defineConfig({
   test: {
     environment: "node",
   },
+  esbuild: {
+    legalComments: "none",
+  },
   build: {
     target: "es2022",
     minify: "esbuild",
+    modulePreload: { polyfill: false },
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {

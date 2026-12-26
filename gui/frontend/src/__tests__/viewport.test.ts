@@ -78,6 +78,7 @@ function buildRsrvPacket(name: string): ArrayBuffer {
   return buf;
 }
 
+import { IS_MAC, modKey, previewProtocolUrl, splitKeyCombo } from "../ipc/client";
 import { applyLanguageMode, languageMode, locale, tr } from "../stores/i18n";
 
 describe("RSRV binary viewport protocol", () => {
@@ -141,5 +142,23 @@ describe("EN/RU reactive localization store", () => {
     applyLanguageMode("auto");
     expect(languageMode()).toBe("auto");
     expect(["en", "ru"]).toContain(locale());
+  });
+});
+
+describe("Platform shortcuts & custom URI protocol helpers", () => {
+  it("splits Windows/Linux and macOS shortcut combos into tactile keycaps", () => {
+    expect(splitKeyCombo("Ctrl+Shift+F")).toEqual(["Ctrl", "Shift", "F"]);
+    expect(splitKeyCombo("Ctrl+K")).toEqual(["Ctrl", "K"]);
+    expect(splitKeyCombo("⌘⇧F")).toEqual(["⌘", "⇧", "F"]);
+    expect(splitKeyCombo("⌘K")).toEqual(["⌘", "K"]);
+    expect(splitKeyCombo("Space")).toEqual(["Space"]);
+    expect(modKey("K", true)).toBe(IS_MAC ? "⌘⇧K" : "Ctrl+Shift+K");
+  });
+
+  it("normalizes rsrar-preview custom protocol paths cleanly", () => {
+    expect(previewProtocolUrl("/icon/app")).toMatch(
+      /^(rsrar-preview:\/\/localhost|http:\/\/rsrar-preview\.localhost)\/icon\/app$/,
+    );
+    expect(previewProtocolUrl("1/42")).toMatch(/\/1\/42$/);
   });
 });

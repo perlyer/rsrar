@@ -59,6 +59,22 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
         </div>
 
         <div class="settings-row">
+          <span class="settings-label">{tr("Interface scale", "Масштаб интерфейса")}</span>
+          <SegmentedControl<string>
+            ariaLabel={tr("Interface scale", "Масштаб интерфейса")}
+            value={String(props.settings.uiScale || 100)}
+            onChange={(v) => props.onPatch({ uiScale: Number(v) })}
+            options={[
+              { value: "90", label: "90%" },
+              { value: "100", label: "100%" },
+              { value: "110", label: "110%" },
+              { value: "125", label: "125%" },
+              { value: "140", label: "140%" },
+            ]}
+          />
+        </div>
+
+        <div class="settings-row">
           <span class="settings-label">{tr("Table row density", "Плотность строк таблицы")}</span>
           <SegmentedControl<RowDensity>
             ariaLabel={tr("Table row density", "Плотность строк таблицы")}

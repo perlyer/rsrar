@@ -1,5 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
-import { isTauri } from "../../ipc/client";
+import { isTauri, modKey, previewProtocolUrl } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CloudIcon, FolderOpenIcon, PlusIcon, RsrarBrandMark } from "../../ui/icons";
@@ -16,6 +16,7 @@ export interface WelcomeDropzoneProps {
 
 export function WelcomeDropzone(props: WelcomeDropzoneProps) {
   const [dragOver, setDragOver] = createSignal(false);
+  const [iconErr, setIconErr] = createSignal(false);
   const isOver = () => dragOver() || !!props.externalDragOver;
 
   return (
@@ -33,14 +34,15 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
     >
       <div class={`welcome-surface ${isOver() ? "dragover" : ""}`}>
         <div class="welcome-icon-wrap">
-          <Show when={isTauri()} fallback={<RsrarBrandMark size={84} />}>
+          <Show when={isTauri() && !iconErr()} fallback={<RsrarBrandMark size={84} />}>
             <img
-              src="rsrar-preview://localhost/icon/app"
+              src={previewProtocolUrl("/icon/app")}
               width={84}
               height={84}
               alt="rsrar"
               draggable={false}
               style={{ width: "84px", height: "84px", "border-radius": "19px", display: "block" }}
+              onError={() => setIconErr(true)}
             />
           </Show>
         </div>
@@ -87,9 +89,9 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
         </Show>
 
         <div class="welcome-hints" aria-hidden="true">
-          <span class="welcome-hint"><Kbd>⌘O</Kbd><span>{tr("Open", "Открыть")}</span></span>
-          <span class="welcome-hint"><Kbd>⌘N</Kbd><span>{tr("Create", "Создать")}</span></span>
-          <span class="welcome-hint"><Kbd>⌘K</Kbd><span>{tr("Commands", "Команды")}</span></span>
+          <span class="welcome-hint"><Kbd>{modKey("O")}</Kbd><span>{tr("Open", "Открыть")}</span></span>
+          <span class="welcome-hint"><Kbd>{modKey("N")}</Kbd><span>{tr("Create", "Создать")}</span></span>
+          <span class="welcome-hint"><Kbd>{modKey("K")}</Kbd><span>{tr("Commands", "Команды")}</span></span>
         </div>
       </div>
     </section>

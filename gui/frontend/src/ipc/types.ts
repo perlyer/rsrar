@@ -92,6 +92,7 @@ export interface AppSettingsDto {
   // Interface
   language: LanguageMode;
   theme: ThemeMode;
+  uiScale: number;
   rowDensity: RowDensity;
   showTreeByDefault: boolean;
   showInspectorByDefault: boolean;
@@ -128,6 +129,7 @@ export interface AppSettingsDto {
 export const DEFAULT_APP_SETTINGS: AppSettingsDto = {
   language: "auto",
   theme: "system",
+  uiScale: 100,
   rowDensity: "normal",
   showTreeByDefault: true,
   showInspectorByDefault: true,

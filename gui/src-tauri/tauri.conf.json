@@ -16,10 +16,10 @@
         "label": "explorer",
         "title": "rsrar",
         "url": "explorer.html",
-        "width": 1200,
-        "height": 760,
-        "minWidth": 780,
-        "minHeight": 500,
+        "width": 1280,
+        "height": 820,
+        "minWidth": 820,
+        "minHeight": 540,
         "decorations": true,
         "transparent": true,
         "acceptFirstMouse": true,
@@ -49,6 +49,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "nsis": {
+        "languages": ["English", "Russian"],
+        "displayLanguageSelector": false,
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    },
     "fileAssociations": [
       {
         "ext": ["rsrar"],

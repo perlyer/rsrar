@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { formatBytes } from "../../ipc/formatters";
-import { type TaskSnapshot, isTauri, openQuickProgressWindow, taskControl } from "../../ipc/client";
+import { type TaskSnapshot, isTauri, modKey, openQuickProgressWindow, taskControl } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { PauseIcon, PlayIcon, XIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
@@ -79,7 +79,7 @@ export function QueueDrawer(props: QueueDrawerProps) {
               {tr("Clear Finished", "Очистить готовые")}
             </Button>
           </Show>
-          <IconButton label={tr("Hide task queue (⌘J)", "Скрыть очередь операций (⌘J)")} size="sm" onClick={() => props.onClose()}>
+          <IconButton label={tr(`Hide task queue (${modKey("J")})`, `Скрыть очередь операций (${modKey("J")})`)} size="sm" onClick={() => props.onClose()}>
             <XIcon size={13} />
           </IconButton>
         </div>

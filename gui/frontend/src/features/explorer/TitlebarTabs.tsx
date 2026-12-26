@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { SessionMeta } from "../../ipc/client";
+import { type SessionMeta, modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CloudIcon, PlusIcon, SearchIcon, XIcon } from "../../ui/icons";
@@ -62,7 +62,7 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
             );
           }}
         </For>
-        <IconButton label={tr("New tab (⌘T)", "Новая вкладка (⌘T)")} size="sm" onClick={() => props.onNewTab()}>
+        <IconButton label={tr(`New tab (${modKey("T")})`, `Новая вкладка (${modKey("T")})`)} size="sm" onClick={() => props.onNewTab()}>
           <PlusIcon size={13} />
         </IconButton>
       </div>
@@ -84,11 +84,11 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
           type="button"
           class="cmd-trigger"
           onClick={() => props.onOpenPalette()}
-          title={tr("Command Palette (⌘K)", "Палитра команд (⌘K)")}
+          title={tr(`Command Palette (${modKey("K")})`, `Палитра команд (${modKey("K")})`)}
         >
           <SearchIcon size={12} />
           <span>{tr("Commands", "Команды")}</span>
-          <Kbd>⌘K</Kbd>
+          <Kbd>{modKey("K")}</Kbd>
         </button>
       </div>
     </header>

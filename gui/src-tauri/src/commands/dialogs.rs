@@ -202,6 +202,9 @@ fn run_linux_picker(zenity_args: &[&str]) -> Vec<String> {
 
 #[cfg(target_os = "windows")]
 fn run_windows_picker(directory: bool, multiple: bool) -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let script = if directory {
         "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.WriteLine($d.SelectedPath) }"
     } else if multiple {
@@ -210,6 +213,7 @@ fn run_windows_picker(directory: bool, multiple: bool) -> Vec<String> {
         "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.WriteLine($d.FileName) }"
     };
     if let Ok(out) = std::process::Command::new("powershell")
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["-NoProfile", "-STA", "-Command", script])
         .output()
         && out.status.success()

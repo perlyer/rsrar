@@ -408,7 +408,11 @@ fn register_macos_uti_defaults(bundle_id: &str) -> Result<usize, CoreError> {
 
 #[cfg(target_os = "windows")]
 fn run_reg_add(key: &str, value_name: Option<&str>, data: &str) -> Result<(), CoreError> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let mut cmd = std::process::Command::new("reg");
+    cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.args(["add", key]);
     if let Some(vn) = value_name {
         cmd.args(["/v", vn]);

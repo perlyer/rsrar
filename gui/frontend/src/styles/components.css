@@ -5,8 +5,8 @@
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 30px;
-  padding: 0 12px;
+  height: 33px;
+  padding: 0 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
@@ -43,15 +43,15 @@
 }
 
 .ui-btn--sm {
-  height: 26px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius-xs);
   font-size: var(--text-xs);
 }
 
 .ui-btn--lg {
-  height: 34px;
-  padding: 0 16px;
+  height: 38px;
+  padding: 0 19px;
   border-radius: var(--radius-sm);
   font-size: var(--text-base);
 }
@@ -104,8 +104,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
@@ -121,8 +121,8 @@
 }
 
 .ui-icon-btn--sm {
-  width: 22px;
-  height: 22px;
+  width: 25px;
+  height: 25px;
   border-radius: var(--radius-xs);
 }
 
@@ -147,21 +147,51 @@
   cursor: not-allowed;
 }
 
-.ui-kbd {
+.key-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.keycap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  box-shadow: 0 1px 0 var(--border-hairline);
-  color: var(--text-muted);
+  min-width: 23px;
+  height: 23px;
+  padding: 0 6px;
+  border: 1px solid var(--keycap-border);
+  border-bottom-color: var(--keycap-border-bottom);
+  border-radius: 5px;
+  background: var(--keycap-bg);
+  box-shadow: var(--keycap-shadow);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 520;
+  line-height: 1;
+  color: var(--text-primary);
+  user-select: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.keycap--sym {
   font-family: var(--font-sans);
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: 0.01em;
+  font-size: 12.5px;
+}
+
+.keycap--wide {
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+.ui-menu-item:hover .keycap,
+.ui-menu-item.active .keycap,
+.cmd-trigger:hover .keycap,
+.welcome-hint:hover .keycap {
+  border-color: var(--keycap-hover-border);
 }
 
 .ui-badge {
@@ -223,8 +253,8 @@
 .ui-input,
 .ui-select,
 .ui-textarea {
-  height: 30px;
-  padding: 0 9px;
+  height: 33px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-input);
@@ -278,6 +308,13 @@
 .ui-input-row .ui-input {
   flex: 1;
   min-width: 0;
+}
+
+.btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Custom Apple-style checkbox */

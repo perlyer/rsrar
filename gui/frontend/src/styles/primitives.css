@@ -13,20 +13,20 @@
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 
-  /* Refined type scale */
-  --text-2xs: 10.5px;
-  --text-xs: 11.5px;
-  --text-sm: 12.5px;
-  --text-base: 13px;
-  --text-md: 15px;
-  --text-lg: 20px;
+  /* Refined type scale (comfortably legible on high-DPI Windows & macOS displays) */
+  --text-2xs: 11.5px;
+  --text-xs: 12.5px;
+  --text-sm: 13.5px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 22px;
 
   /* Geometry & rhythm */
   --radius-xs: 5px;
   --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --row-height: 28px;
+  --row-height: 31px;
 
   /* Apple fluid motion tokens (all routine transitions <= 150ms) */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);

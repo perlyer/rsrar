@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import {
   CheckShieldIcon,
@@ -44,58 +45,58 @@ export function ActionToolbar(props: ActionToolbarProps) {
   return (
     <div class="toolbar" role="toolbar" aria-label={tr("Archive actions", "Действия с архивом")}>
       <div class="toolbar-group">
-        <button type="button" class="tool-tile" title={tr("Open archive (⌘O)", "Открыть архив (⌘O)")} onClick={() => props.onToolAction("open")}>
-          <FolderOpenIcon size={18} />
+        <button type="button" class="tool-tile" title={tr(`Open archive (${modKey("O")})`, `Открыть архив (${modKey("O")})`)} onClick={() => props.onToolAction("open")}>
+          <FolderOpenIcon size={20} />
           <span>{tr("Open", "Открыть")}</span>
         </button>
         <button type="button" class="tool-tile" disabled={!props.hasSession} title={tr("Extract Here (Smart Extract)", "Извлечь сюда (Smart Extract)")} onClick={() => props.onExtractHere()}>
-          <ExtractIcon size={18} />
+          <ExtractIcon size={20} />
           <span>{tr("Extract", "Извлечь")}</span>
         </button>
-        <button type="button" class="tool-tile" disabled={!props.hasSession} title={tr("Extract to folder (⌘E)", "Извлечь в выбранную папку")} onClick={() => props.onExtractDialog()}>
-          <FolderInputIcon size={18} />
+        <button type="button" class="tool-tile" disabled={!props.hasSession} title={tr(`Extract to folder (${modKey("E")})`, `Извлечь в выбранную папку (${modKey("E")})`)} onClick={() => props.onExtractDialog()}>
+          <FolderInputIcon size={20} />
           <span>{tr("Extract To", "Извлечь в")}</span>
         </button>
-        <button type="button" class="tool-tile" title={tr("Create archive (⌘N)", "Создать архив (⌘N)")} onClick={() => props.onCreate()}>
-          <PlusIcon size={18} />
+        <button type="button" class="tool-tile" title={tr(`Create archive (${modKey("N")})`, `Создать архив (${modKey("N")})`)} onClick={() => props.onCreate()}>
+          <PlusIcon size={20} />
           <span>{tr("Create", "Создать")}</span>
         </button>
 
         <div class="toolbar-sep" aria-hidden="true" />
 
         <button type="button" class="tool-tile" disabled={!props.hasSession || !props.hasSelection} title={tr("Quick Look (Space)", "Предпросмотр (Space)")} onClick={() => props.onPreview()}>
-          <EyeIcon size={18} />
+          <EyeIcon size={20} />
           <span>{tr("View", "Просмотр")}</span>
         </button>
         <button type="button" class="tool-tile" disabled={!props.hasSession} title={tr("Verify archive integrity and checksums", "Проверить целостность архива и контрольные суммы (без распаковки на диск)")} onClick={() => props.onTest()}>
-          <CheckShieldIcon size={18} />
+          <CheckShieldIcon size={20} />
           <span>{tr("Test", "Проверка")}</span>
         </button>
         <button type="button" class="tool-tile" disabled={!props.hasSession || !props.hasSelection} title={tr("Live Edit in external editor (F4)", "Правка во внешнем редакторе (F4)")} onClick={() => props.onLiveEdit()}>
-          <EditExternalIcon size={18} />
+          <EditExternalIcon size={20} />
           <span>{tr("Edit", "Правка")}</span>
         </button>
-        <button type="button" class="tool-tile" disabled={!props.hasSession} title={tr("Search inside contents (⌘⇧F)", "Поиск внутри файлов (⌘⇧F)")} onClick={() => props.onSearchContent()}>
-          <SearchIcon size={18} />
+        <button type="button" class="tool-tile" disabled={!props.hasSession} title={tr(`Search inside contents (${modKey("F", true)})`, `Поиск внутри файлов (${modKey("F", true)})`)} onClick={() => props.onSearchContent()}>
+          <SearchIcon size={20} />
           <span>{tr("Search", "Поиск")}</span>
         </button>
 
         <div class="toolbar-sep" aria-hidden="true" />
 
         <button type="button" class="tool-tile" title={tr("Batch converter", "Пакетный конвертер")} onClick={() => props.onToolAction("convert")}>
-          <LayersIcon size={18} />
+          <LayersIcon size={20} />
           <span>{tr("Convert", "Конвертер")}</span>
         </button>
         <button type="button" class="tool-tile" title={tr("Compare two archives", "Сравнить два архива")} onClick={() => props.onToolAction("diff")}>
-          <GitCompareIcon size={18} />
+          <GitCompareIcon size={20} />
           <span>Diff</span>
         </button>
-        <button type="button" class="tool-tile" title={tr("Open URL / S3 (⌘U)", "Открыть URL / S3 (⌘U)")} onClick={() => props.onToolAction("remote")}>
-          <CloudIcon size={18} />
+        <button type="button" class="tool-tile" title={tr(`Open URL / S3 (${modKey("U")})`, `Открыть URL / S3 (${modKey("U")})`)} onClick={() => props.onToolAction("remote")}>
+          <CloudIcon size={20} />
           <span>URL / S3</span>
         </button>
         <button type="button" class="tool-tile" title={tr("Password Vault", "Сейф паролей")} onClick={() => props.onToolAction("vault")}>
-          <KeyIcon size={18} />
+          <KeyIcon size={20} />
           <span>{tr("Vault", "Пароли")}</span>
         </button>
       </div>
@@ -106,10 +107,10 @@ export function ActionToolbar(props: ActionToolbarProps) {
           class={`tool-tile ${props.showTree ? "tool-tile--active" : ""}`}
           disabled={!props.hasSession}
           aria-pressed={props.showTree}
-          title={tr("Folder tree (⌘B)", "Дерево каталогов (⌘B)")}
+          title={tr(`Folder tree (${modKey("B")})`, `Дерево каталогов (${modKey("B")})`)}
           onClick={() => props.onToggleTree()}
         >
-          <SidebarIcon size={18} />
+          <SidebarIcon size={20} />
           <span>{tr("Tree", "Дерево")}</span>
         </button>
         <button
@@ -117,27 +118,27 @@ export function ActionToolbar(props: ActionToolbarProps) {
           class={`tool-tile ${props.showInspector ? "tool-tile--active" : ""}`}
           disabled={!props.hasSession}
           aria-pressed={props.showInspector}
-          title={tr("Inspector (⌘I)", "Инспектор (⌘I)")}
+          title={tr(`Inspector (${modKey("I")})`, `Инспектор (${modKey("I")})`)}
           onClick={() => props.onToggleInspector()}
         >
-          <InspectorIcon size={18} />
+          <InspectorIcon size={20} />
           <span>{tr("Info", "Инфо")}</span>
         </button>
         <button
           type="button"
           class={`tool-tile ${props.showQueue ? "tool-tile--active" : ""}`}
           aria-pressed={props.showQueue}
-          title={tr("Task queue (⌘J)", "Очередь задач (⌘J)")}
+          title={tr(`Task queue (${modKey("J")})`, `Очередь задач (${modKey("J")})`)}
           onClick={() => props.onToggleQueue()}
         >
           <Show when={props.activeTaskCount > 0}>
             <span class="tool-badge tabular">{props.activeTaskCount}</span>
           </Show>
-          <QueueIcon size={18} />
+          <QueueIcon size={20} />
           <span>{tr("Queue", "Очередь")}</span>
         </button>
-        <button type="button" class="tool-tile" title={tr("Settings (⌘,)", "Настройки (⌘,)")} onClick={() => props.onToolAction("settings")}>
-          <SlidersIcon size={18} />
+        <button type="button" class="tool-tile" title={tr(`Settings (${modKey(",")})`, `Настройки (${modKey(",")})`)} onClick={() => props.onToolAction("settings")}>
+          <SlidersIcon size={20} />
           <span>{tr("Settings", "Настройки")}</span>
         </button>
       </div>

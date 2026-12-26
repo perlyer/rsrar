@@ -1,5 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
-import type { BreadcrumbNode } from "../../ipc/client";
+import { type BreadcrumbNode, modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon, XIcon } from "../../ui/icons";
 import { IconButton, Kbd } from "../../ui/primitives";
@@ -128,7 +128,7 @@ export function NavigationBar(props: NavigationBarProps) {
         />
         <Show when={props.filterText.length === 0}>
           <span class="filter-kbd">
-            <Kbd>⌘F</Kbd>
+            <Kbd>{modKey("F")}</Kbd>
           </span>
         </Show>
         <Show when={props.filterText.length > 0}>

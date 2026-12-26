@@ -13,6 +13,7 @@ import {
   previewHighlightCode,
   previewInspectExif,
   previewInspectHeader,
+  previewProtocolUrl,
   vfsGetViewport,
 } from "../../ipc/client";
 import { formatBytes } from "../../ipc/formatters";
@@ -22,6 +23,7 @@ import { LockIcon, MaximizeIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
 import { CsvTableView, formatHexDump, parseCsv } from "../quicklook/HexAndCsvView";
 import { JsonTreeView } from "../quicklook/JsonTreeView";
+import { CODE_EXT_RE as CODE_RE, IMAGE_EXT_RE as IMAGE_RE } from "../quicklook/QuickLookModal";
 import { SafeMarkdown } from "../quicklook/SafeMarkdown";
 
 export interface InspectorPreviewPaneProps {
@@ -50,10 +52,8 @@ type InlineMode =
   | "hex"
   | "error";
 
-const IMAGE_RE = /\.(png|jpe?g|webp|gif|svg|bmp|ico|avif)$/i;
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|m4a|aac)$/i;
 const VIDEO_RE = /\.(mp4|webm|mov)$/i;
-const CODE_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml|yaml|yml|xml|css|html|sql|ini)$/i;
 const README_RE = /^readme(\.|$)/i;
 const PREVIEW_RANGE_BYTES = 16_384;
 const SOLID_AUTO_LIMIT = 8n * 1024n * 1024n;
@@ -96,7 +96,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
     return sel !== null && (sel.flags & FLAG_DIR) !== 0;
   });
 
-  const previewUrl = (nodeId: number) => `rsrar-preview://localhost/${props.session.sessionId}/${nodeId}`;
+  const previewUrl = (nodeId: number) => previewProtocolUrl(`/${props.session.sessionId}/${nodeId}`);
 
   createEffect(() => {
     const sessionId = props.session.sessionId;

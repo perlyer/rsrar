@@ -225,7 +225,7 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
             "Назначьте rsrar приложением по умолчанию для .rar, .7z, .zip, .tar.zst, .rsrar, .iso и добавьте быструю распаковку в контекстное меню проводника / Finder.",
           )}
         </p>
-        <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+        <div class="btn-row">
           <Button variant="primary" onClick={() => void handleRegisterAssoc()}>
             {tr("Set rsrar as default archive app", "Открывать все архивы в rsrar")}
           </Button>
@@ -237,7 +237,7 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
 
       <section class="settings-section">
         <div class="insp-section-title">{tr("Maintenance", "Обслуживание")}</div>
-        <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+        <div class="btn-row">
           <Button onClick={() => void handleClearCache()}>{tr("Clear temporary cache", "Очистить временный кэш")}</Button>
           <Button onClick={handleClearRecent}>{tr("Clear recent archives", "Очистить недавние архивы")}</Button>
         </div>
@@ -335,7 +335,7 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
       <section class="settings-section">
         <div class="settings-diag-box" style={{ display: "flex", "align-items": "center", "justify-content": "space-between", gap: "12px" }}>
           <div style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
-            <div style={{ display: "flex", "align-items": "center", gap: "7px", "flex-wrap": "wrap" }}>
+            <div class="btn-row">
               <strong class="tabular" style={{ "font-size": "13.5px" }}>rsrar v{appVer()}</strong>
               <Badge>MIT OR Apache-2.0</Badge>
               <Badge>Pure Rust 2024</Badge>
@@ -398,7 +398,7 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
                 )}
               </Show>
               <Show when={info().status === "available"}>
-                <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                <div class="btn-row">
                   <Show when={info().canInstall}>
                     <Button variant="primary" disabled={installing()} onClick={() => void installUpdate()}>
                       {installing()
@@ -420,7 +420,7 @@ export function UpdatesSettingsSection(props: SettingsSectionProps) {
 
       <section class="settings-section">
         <div class="insp-section-title">{tr("Repository & support", "Репозиторий и поддержка")}</div>
-        <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+        <div class="btn-row">
           <Button onClick={() => openUrl(`${props.settings.githubUrl}/releases`)}>
             <GithubIcon size={13} />
             <span>{tr("Release notes", "Список релизов")}</span>

@@ -1,5 +1,5 @@
 import { Show, createSignal } from "solid-js";
-import { isTauri } from "../ipc/client";
+import { isTauri, previewProtocolUrl } from "../ipc/client";
 import { FileTextIcon, FolderIcon } from "./icons";
 
 export interface SystemFileIconProps {
@@ -21,8 +21,8 @@ export function SystemFileIcon(props: SystemFileIconProps) {
   const sz = () => props.size ?? 16;
   const src = () =>
     props.isDir
-      ? "rsrar-preview://localhost/icon/dir"
-      : `rsrar-preview://localhost/icon/ext/${extensionOf(props.name)}`;
+      ? previewProtocolUrl("/icon/dir")
+      : previewProtocolUrl(`/icon/ext/${extensionOf(props.name)}`);
 
   return (
     <Show

@@ -21,6 +21,9 @@ fn default_language() -> String {
 fn default_theme() -> String {
     "system".to_owned()
 }
+fn default_ui_scale() -> u16 {
+    100
+}
 fn default_row_density() -> String {
     "normal".to_owned()
 }
@@ -76,6 +79,8 @@ pub struct AppSettingsDto {
     pub language: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: u16,
     #[serde(default = "default_row_density")]
     pub row_density: String,
     #[serde(default = "default_true")]
@@ -145,6 +150,7 @@ impl Default for AppSettingsDto {
         Self {
             language: default_language(),
             theme: default_theme(),
+            ui_scale: default_ui_scale(),
             row_density: default_row_density(),
             show_tree_by_default: true,
             show_inspector_by_default: true,
@@ -260,6 +266,11 @@ fn sanitize(mut s: AppSettingsDto) -> AppSettingsDto {
     if !matches!(s.theme.as_str(), "system" | "light" | "dark") {
         s.theme = default_theme();
     }
+    s.ui_scale = if s.ui_scale == 0 {
+        default_ui_scale()
+    } else {
+        s.ui_scale.clamp(80, 160)
+    };
     if !matches!(s.row_density.as_str(), "compact" | "normal" | "comfortable") {
         s.row_density = default_row_density();
     }

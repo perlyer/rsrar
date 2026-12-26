@@ -106,10 +106,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: macos-latest, args: "--target aarch64-apple-darwin" }
-          - { platform: macos-latest, args: "--target x86_64-apple-darwin" }
-          - { platform: ubuntu-latest, args: "" }
-          - { platform: windows-latest, args: "" }
+          - { platform: macos-latest, target: aarch64-apple-darwin, args: "--target aarch64-apple-darwin" }
+          - { platform: macos-latest, target: x86_64-apple-darwin, args: "--target x86_64-apple-darwin" }
+          - { platform: ubuntu-latest, target: x86_64-unknown-linux-gnu, args: "" }
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc, args: "" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -130,6 +130,20 @@ jobs:
           cache: pnpm
           cache-dependency-path: gui/frontend/pnpm-lock.yaml
       - run: pnpm --dir gui/frontend install --frozen-lockfile
+      - name: Build & bundle CLI and sandboxed RAR worker sidecars
+        shell: bash
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} -p rsrar-cli -p rsrar-worker-sandbox
+          mkdir -p gui/src-tauri/binaries
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            cp "target/${{ matrix.target }}/release/rsrar-worker.exe" "gui/src-tauri/binaries/rsrar-worker-${{ matrix.target }}.exe"
+            cp "target/${{ matrix.target }}/release/rsrar.exe" "gui/src-tauri/binaries/rsrar-${{ matrix.target }}.exe"
+          else
+            cp "target/${{ matrix.target }}/release/rsrar-worker" "gui/src-tauri/binaries/rsrar-worker-${{ matrix.target }}"
+            cp "target/${{ matrix.target }}/release/rsrar" "gui/src-tauri/binaries/rsrar-${{ matrix.target }}"
+          fi
+          jq '.bundle.externalBin = ["binaries/rsrar-worker", "binaries/rsrar"]' gui/src-tauri/tauri.conf.json > gui/src-tauri/tauri.conf.tmp
+          mv gui/src-tauri/tauri.conf.tmp gui/src-tauri/tauri.conf.json
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

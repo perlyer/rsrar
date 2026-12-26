@@ -1,5 +1,6 @@
 /* OpenUI declarative primitive library for SolidJS 1.9 (never destructure props). */
 import { For, type JSX, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { MAC_KEY_SYMBOLS, splitKeyCombo } from "../ipc/client";
 import { tr } from "../stores/i18n";
 import { XIcon } from "./icons";
 
@@ -62,7 +63,24 @@ export interface KbdProps {
 }
 
 export function Kbd(props: KbdProps) {
-  return <kbd class="ui-kbd">{props.children}</kbd>;
+  const keys = () => (typeof props.children === "string" ? splitKeyCombo(props.children) : null);
+  return (
+    <Show when={keys()} fallback={<kbd class="keycap">{props.children}</kbd>}>
+      {(list) => (
+        <span class="key-combo">
+          <For each={list()}>
+            {(k) => (
+              <kbd
+                class={`keycap${MAC_KEY_SYMBOLS.has(k) ? " keycap--sym" : ""}${k.length > 2 ? " keycap--wide" : ""}`}
+              >
+                {k}
+              </kbd>
+            )}
+          </For>
+        </span>
+      )}
+    </Show>
+  );
 }
 
 export interface BadgeProps {

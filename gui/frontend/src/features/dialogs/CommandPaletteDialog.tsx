@@ -1,21 +1,22 @@
 import { For, Show, createSignal } from "solid-js";
+import { modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { CheckShieldIcon, CloudIcon, ExtractIcon, FolderOpenIcon, FolderInputIcon, GitCompareIcon, KeyIcon, LayersIcon, PlusIcon, SearchIcon, SlidersIcon } from "../../ui/icons";
 import { Dialog, Kbd } from "../../ui/primitives";
 
 function getActions() {
   return [
-    { id: "open", label: tr("Open Archive…", "Открыть архив…"), shortcut: "⌘O", icon: <FolderOpenIcon size={14} /> },
+    { id: "open", label: tr("Open Archive…", "Открыть архив…"), shortcut: modKey("O"), icon: <FolderOpenIcon size={14} /> },
     { id: "extract-here", label: tr("Extract Here (Smart Extract)", "Извлечь сюда (Smart Extract)"), shortcut: "", icon: <ExtractIcon size={14} /> },
-    { id: "extract", label: tr("Extract To…", "Извлечь в…"), shortcut: "⌘E", icon: <FolderInputIcon size={14} /> },
-    { id: "create", label: tr("Create Archive", "Создать архив"), shortcut: "⌘N", icon: <PlusIcon size={14} /> },
+    { id: "extract", label: tr("Extract To…", "Извлечь в…"), shortcut: modKey("E"), icon: <FolderInputIcon size={14} /> },
+    { id: "create", label: tr("Create Archive", "Создать архив"), shortcut: modKey("N"), icon: <PlusIcon size={14} /> },
     { id: "test", label: tr("Test Archive Integrity", "Проверить целостность архива"), shortcut: "", icon: <CheckShieldIcon size={14} /> },
-    { id: "search-content", label: tr("Search Inside Files", "Поиск внутри файлов"), shortcut: "⌘⇧F", icon: <SearchIcon size={14} /> },
-    { id: "remote", label: tr("Open Remote URL / S3", "Открыть URL / S3"), shortcut: "⌘U", icon: <CloudIcon size={14} /> },
+    { id: "search-content", label: tr("Search Inside Files", "Поиск внутри файлов"), shortcut: modKey("F", true), icon: <SearchIcon size={14} /> },
+    { id: "remote", label: tr("Open Remote URL / S3", "Открыть URL / S3"), shortcut: modKey("U"), icon: <CloudIcon size={14} /> },
     { id: "convert", label: tr("Batch Converter", "Пакетный конвертер"), shortcut: "", icon: <LayersIcon size={14} /> },
     { id: "diff", label: tr("Compare Archives (Diff)", "Сравнить архивы (Diff)"), shortcut: "", icon: <GitCompareIcon size={14} /> },
     { id: "vault", label: tr("Password Vault", "Сейф паролей"), shortcut: "", icon: <KeyIcon size={14} /> },
-    { id: "settings", label: tr("Settings", "Настройки"), shortcut: "⌘,", icon: <SlidersIcon size={14} /> },
+    { id: "settings", label: tr("Settings", "Настройки"), shortcut: modKey(","), icon: <SlidersIcon size={14} /> },
   ];
 }
 

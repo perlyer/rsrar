@@ -4,6 +4,7 @@ import {
   DEFAULT_APP_SETTINGS,
   appOpenUrl,
   isTauri,
+  previewProtocolUrl,
   settingsGetDiagnostics,
   settingsSave,
 } from "../../ipc/client";
@@ -55,6 +56,7 @@ const NAV_ITEMS: ReadonlyArray<{
 export function SettingsDialog(props: SettingsDialogProps) {
   const [activeTab, setActiveTab] = createSignal<SettingsTabId>("interface");
   const [appVer, setAppVer] = createSignal("0.1.0");
+  const [iconErr, setIconErr] = createSignal(false);
 
   onMount(() => {
     if (isTauri()) {
@@ -93,7 +95,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
   return (
     <Dialog
       title={tr("Settings", "Настройки")}
-      width="min(780px, 95vw)"
+      width="min(820px, 95vw)"
       bodyClass="ui-dialog-body--flush"
       onClose={() => props.onClose()}
       footer={
@@ -123,14 +125,15 @@ export function SettingsDialog(props: SettingsDialogProps) {
 
           <div class="settings-sidebar-footer">
             <div class="settings-version-row">
-              <Show when={isTauri()} fallback={<RsrarBrandMark size={28} />}>
+              <Show when={isTauri() && !iconErr()} fallback={<RsrarBrandMark size={28} />}>
                 <img
-                  src="rsrar-preview://localhost/icon/app"
+                  src={previewProtocolUrl("/icon/app")}
                   width={28}
                   height={28}
                   alt="rsrar"
                   draggable={false}
                   style={{ width: "28px", height: "28px", "border-radius": "7px", "flex-shrink": 0 }}
+                  onError={() => setIconErr(true)}
                 />
               </Show>
               <div style={{ "min-width": 0 }}>

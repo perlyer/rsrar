@@ -180,9 +180,15 @@ impl ArchiveReader for SandboxedRarReader {
         max_bytes: Option<u64>,
         cancel: &CancelToken,
     ) -> Result<u64, CoreError> {
+        #[cfg(target_os = "windows")]
+        use std::os::windows::process::CommandExt;
+
         let mut written = 0u64;
         let bin = locate_worker_exe()?;
-        let mut child = std::process::Command::new(bin)
+        let mut cmd = std::process::Command::new(bin);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let mut child = cmd
             .arg("--archive")
             .arg(&self.path)
             .stdin(std::process::Stdio::piped())
@@ -248,8 +254,14 @@ fn extract_via_worker_pipe(
     progress: &dyn ProgressSink,
     cancel: &CancelToken,
 ) -> Result<(), CoreError> {
+    #[cfg(target_os = "windows")]
+    use std::os::windows::process::CommandExt;
+
     let bin = locate_worker_exe()?;
-    let mut child = std::process::Command::new(bin)
+    let mut cmd = std::process::Command::new(bin);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut child = cmd
         .arg("--archive")
         .arg(path)
         .stdin(std::process::Stdio::piped())

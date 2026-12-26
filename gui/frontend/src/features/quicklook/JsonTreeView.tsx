@@ -27,23 +27,26 @@ function summarizeContainer(value: unknown): string {
   return "";
 }
 
+function toEntries(val: unknown, nullArrKeys: boolean): Array<[string | null, unknown]> {
+  if (Array.isArray(val)) return val.map((v, i) => [nullArrKeys ? null : String(i), v]);
+  if (val !== null && typeof val === "object") return Object.entries(val as Record<string, unknown>);
+  return [];
+}
+
 function JsonPrimitive(props: { value: unknown }) {
-  return (
-    <>
-      <Show when={typeof props.value === "string"}>
-        <span class="json-val-str">"{props.value as string}"</span>
-      </Show>
-      <Show when={typeof props.value === "number"}>
-        <span class="json-val-num tabular">{String(props.value)}</span>
-      </Show>
-      <Show when={typeof props.value === "boolean"}>
-        <span class="json-val-bool">{String(props.value)}</span>
-      </Show>
-      <Show when={props.value === null}>
-        <span class="json-val-null">null</span>
-      </Show>
-    </>
-  );
+  const cls = () => {
+    const t = typeof props.value;
+    if (t === "string") return "json-val-str";
+    if (t === "number") return "json-val-num tabular";
+    return t === "boolean" ? "json-val-bool" : "json-val-null";
+  };
+  const text = () =>
+    typeof props.value === "string"
+      ? `"${props.value}"`
+      : props.value === null
+        ? "null"
+        : String(props.value);
+  return <span class={cls()}>{text()}</span>;
 }
 
 interface JsonBranchProps {
@@ -58,15 +61,7 @@ interface JsonBranchProps {
 function JsonBranch(props: JsonBranchProps) {
   const isContainer = () => props.value !== null && typeof props.value === "object";
   const isArr = () => Array.isArray(props.value);
-  const entries = createMemo<Array<[string | null, unknown]>>(() => {
-    if (Array.isArray(props.value)) {
-      return props.value.map((v, i) => [String(i), v]);
-    }
-    if (props.value !== null && typeof props.value === "object") {
-      return Object.entries(props.value as Record<string, unknown>);
-    }
-    return [];
-  });
+  const entries = createMemo(() => toEntries(props.value, false));
 
   const [open, setOpen] = createSignal(props.depth < 1);
 
@@ -164,15 +159,7 @@ export function JsonTreeView(props: JsonTreeViewProps) {
 
   const isContainer = () => props.value !== null && typeof props.value === "object";
   const isArr = () => Array.isArray(props.value);
-  const topEntries = createMemo<Array<[string | null, unknown]>>(() => {
-    if (Array.isArray(props.value)) {
-      return props.value.map((v) => [null, v]);
-    }
-    if (props.value !== null && typeof props.value === "object") {
-      return Object.entries(props.value as Record<string, unknown>);
-    }
-    return [];
-  });
+  const topEntries = createMemo(() => toEntries(props.value, true));
 
   const summaryLabel = () => {
     if (isArr()) return `[ ] ${topEntries().length} ${tr("items", "эл.")}`;

@@ -9,6 +9,7 @@
 node_modules/
 /gui/frontend/dist/
 /gui/src-tauri/gen/
+/gui/src-tauri/binaries/
 
 # Generated benchmark & release staging directories
 /tests/benchmarks/corpora/

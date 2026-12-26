@@ -21,8 +21,13 @@ impl WorkerClient {
     /// # Errors
     /// Returns [`CoreError::Worker`] if the worker binary cannot be launched.
     pub fn spawn(read_only_archive: Option<&Path>) -> Result<Self, CoreError> {
+        #[cfg(target_os = "windows")]
+        use std::os::windows::process::CommandExt;
+
         let bin = locate_worker_binary()?;
         let mut cmd = Command::new(bin);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

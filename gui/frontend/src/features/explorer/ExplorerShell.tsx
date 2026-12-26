@@ -21,6 +21,7 @@ import {
   liveEditOpen,
   pickArchiveFileDialog,
   settingsGet,
+  settingsSave,
   startNativeDragOut,
   subscribeQueueChannel,
   takePendingOpenPaths,
@@ -93,6 +94,8 @@ function makeTab(): TabState {
 
 const RECENT_KEY = "rsrar.recentArchives";
 const THEME_KEY = "rsrar.theme";
+const SCALE_KEY = "rsrar.uiScale";
+const UI_SCALE_STEPS = [90, 100, 110, 125, 140] as const;
 
 function loadRecent(): string[] {
   try {
@@ -105,22 +108,31 @@ function loadRecent(): string[] {
 }
 
 function applyThemeMode(mode: ThemeMode) {
-  if (mode === "system") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", mode);
-  }
+  const effective =
+    mode === "system"
+      ? typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
+        ? "light"
+        : "dark"
+      : mode;
+  document.documentElement.setAttribute("data-theme", effective);
 }
 
 function rowHeightForDensity(density: AppSettingsDto["rowDensity"]): number {
-  if (density === "compact") return 24;
-  if (density === "comfortable") return 32;
-  return 28;
+  if (density === "compact") return 27;
+  if (density === "comfortable") return 37;
+  return 31;
+}
+
+function applyUiScale(scale: number) {
+  const clamped = Math.max(80, Math.min(160, Math.round(scale || 100)));
+  const rootStyle = document.documentElement.style as unknown as { zoom?: string };
+  rootStyle.zoom = clamped === 100 ? "" : String(clamped / 100);
 }
 
 function applyVisualSettings(s: AppSettingsDto) {
   applyLanguageMode(s.language);
   applyThemeMode(s.theme);
+  applyUiScale(s.uiScale);
   document.documentElement.style.setProperty("--row-height", `${rowHeightForDensity(s.rowDensity)}px`);
 }
 
@@ -182,9 +194,24 @@ export function ExplorerShell() {
     applyVisualSettings(next);
     try {
       localStorage.setItem(THEME_KEY, next.theme);
+      localStorage.setItem(SCALE_KEY, String(next.uiScale));
     } catch {
       // Ignore storage quota issues.
     }
+  };
+
+  const stepUiScale = (dir: -1 | 0 | 1) => {
+    const cur = settings().uiScale || 100;
+    let nextScale = 100;
+    if (dir !== 0) {
+      const idx = UI_SCALE_STEPS.findIndex((s) => s >= cur);
+      const baseIdx = idx === -1 ? UI_SCALE_STEPS.length - 1 : idx;
+      const targetIdx = Math.max(0, Math.min(UI_SCALE_STEPS.length - 1, baseIdx + dir));
+      nextScale = UI_SCALE_STEPS[targetIdx]!;
+    }
+    const next = { ...settings(), uiScale: nextScale };
+    updateSettings(next);
+    if (isTauri()) void settingsSave(next).catch(() => {});
   };
 
   const loadViewport = async (tabId: string, offset = 0, limit = 120) => {
@@ -487,6 +514,15 @@ export function ExplorerShell() {
     } else if (mod && key === "j") {
       e.preventDefault();
       setShowQueue(!showQueue());
+    } else if (mod && (e.key === "=" || e.key === "+")) {
+      e.preventDefault();
+      stepUiScale(1);
+    } else if (mod && e.key === "-") {
+      e.preventDefault();
+      stepUiScale(-1);
+    } else if (mod && e.key === "0") {
+      e.preventDefault();
+      stepUiScale(0);
     } else if (mod && key === ",") {
       e.preventDefault();
       setModal("settings");
@@ -522,13 +558,25 @@ export function ExplorerShell() {
     }
     try {
       const savedTheme = localStorage.getItem(THEME_KEY) as ThemeMode | null;
+      const savedScale = Number(localStorage.getItem(SCALE_KEY));
       if (savedTheme === "dark" || savedTheme === "light" || savedTheme === "system") {
         setSettings((prev) => ({ ...prev, theme: savedTheme }));
         applyThemeMode(savedTheme);
       }
+      if (Number.isFinite(savedScale) && savedScale >= 80 && savedScale <= 160) {
+        setSettings((prev) => ({ ...prev, uiScale: savedScale }));
+        applyUiScale(savedScale);
+      }
     } catch {
       // Ignore storage errors.
     }
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const onScheme = () => {
+      if (settings().theme === "system") applyThemeMode("system");
+    };
+    mq?.addEventListener?.("change", onScheme);
+    onCleanup(() => mq?.removeEventListener?.("change", onScheme));
+    applyThemeMode(settings().theme);
     window.addEventListener("keydown", onKeyDown);
     if (isTauri()) {
       void settingsGet()

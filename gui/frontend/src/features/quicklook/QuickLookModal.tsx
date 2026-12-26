@@ -7,6 +7,7 @@ import {
   previewHighlightCode,
   previewInspectExif,
   previewInspectHeader,
+  previewProtocolUrl,
 } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { Badge, Button, Dialog, SegmentedControl, type SegmentedOption } from "../../ui/primitives";
@@ -21,7 +22,8 @@ export interface QuickLookModalProps {
 }
 
 type PreviewMode = "code" | "markdown" | "json" | "csv" | "text" | "hex" | "image";
-const CODE_EXT_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml|yaml|yml|xml|css|html|sql|ini)$/;
+export const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp|ico|avif)$/i;
+export const CODE_EXT_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml|yaml|yml|xml|css|html|sql|ini)$/i;
 
 export function QuickLookModal(props: QuickLookModalProps) {
   const [mode, setMode] = createSignal<PreviewMode>("text");
@@ -34,7 +36,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
   const [zoom, setZoom] = createSignal(1);
   const [headerInfo, setHeaderInfo] = createSignal<BinaryHeaderInfo | null>(null);
 
-  const previewUrl = () => `rsrar-preview://localhost/${props.sessionId}/${props.row.nodeId}`;
+  const previewUrl = () => previewProtocolUrl(`/${props.sessionId}/${props.row.nodeId}`);
 
   createEffect(() => {
     const name = props.row.name.toLowerCase();
@@ -45,7 +47,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
     setExifTags([]);
     setHeaderInfo(null);
 
-    if (/\.(png|jpe?g|webp|gif|svg|bmp|ico)$/.test(name)) {
+    if (IMAGE_EXT_RE.test(name)) {
       setMode("image");
       if (isTauri()) {
         void previewInspectExif(props.sessionId, props.row.nodeId).then(setExifTags).catch(() => setExifTags([]));

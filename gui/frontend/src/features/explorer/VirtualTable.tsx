@@ -14,6 +14,8 @@ import {
   formatPermissions,
   methodLabel,
 } from "../../ipc/formatters";
+import { modKey } from "../../ipc/client";
+import { Kbd } from "../../ui/primitives";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ArrowUpIcon, ChevronDownIcon, LinkIcon, LockIcon } from "../../ui/icons";
@@ -403,7 +405,7 @@ export function VirtualTable(props: VirtualTableProps) {
                 }}
               >
                 <span>{isDir() ? tr("Open Folder", "Открыть папку") : tr("Quick Look", "Быстрый просмотр")}</span>
-                <span class="ui-kbd">{isDir() ? "Enter" : "Space"}</span>
+                <Kbd>{isDir() ? "Enter" : "Space"}</Kbd>
               </button>
               <Show when={props.onExtractSelection}>
                 <button
@@ -416,7 +418,7 @@ export function VirtualTable(props: VirtualTableProps) {
                   }}
                 >
                   <span>{tr("Extract Selected…", "Извлечь выделенное…")}</span>
-                  <span class="ui-kbd">⌘E</span>
+                  <Kbd>{modKey("E")}</Kbd>
                 </button>
               </Show>
               <Show when={!isDir() && props.onLiveEditSelection}>
@@ -430,7 +432,7 @@ export function VirtualTable(props: VirtualTableProps) {
                   }}
                 >
                   <span>{tr("Live Edit Externally", "Правка во внешнем редакторе")}</span>
-                  <span class="ui-kbd">F4</span>
+                  <Kbd>F4</Kbd>
                 </button>
               </Show>
               <div class="ui-menu-sep" role="separator" />

@@ -24,6 +24,44 @@ export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+export const IS_MAC =
+  typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+
+const USE_HTTP_SCHEME_HOST =
+  typeof window !== "undefined" &&
+  (window.location.hostname.endsWith(".localhost") || /windows/i.test(navigator.userAgent));
+
+/** Builds a cross-platform `rsrar-preview` URI (`http://rsrar-preview.localhost/...` on Windows WebView2). */
+export function previewProtocolUrl(path: string): string {
+  const clean = path.startsWith("/") ? path : `/${path}`;
+  return USE_HTTP_SCHEME_HOST
+    ? `http://rsrar-preview.localhost${clean}`
+    : `rsrar-preview://localhost${clean}`;
+}
+
+/** Formats a platform-native modifier shortcut (`⌘K` on macOS, `Ctrl+K` on Windows/Linux). */
+export function modKey(key: string, shift = false): string {
+  return IS_MAC ? `⌘${shift ? "⇧" : ""}${key}` : `Ctrl+${shift ? "Shift+" : ""}${key}`;
+}
+
+export const MAC_KEY_SYMBOLS = new Set(["⌘", "⇧", "⌥", "⌃", "←", "→"]);
+
+/** Splits a shortcut string (`"Ctrl+Shift+F"` or `"⌘⇧F"`) into individual keycap tokens. */
+export function splitKeyCombo(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed.includes("+")) return trimmed.split("+").filter(Boolean);
+  const parts: string[] = [];
+  let i = 0;
+  while (i < trimmed.length && MAC_KEY_SYMBOLS.has(trimmed[i]!)) {
+    parts.push(trimmed[i]!);
+    i += 1;
+  }
+  const rest = trimmed.slice(i).trim();
+  if (rest) parts.push(rest);
+  return parts.length > 0 ? parts : [trimmed];
+}
+
 export async function archiveOpen(
   source: string,
   encoding?: string,
