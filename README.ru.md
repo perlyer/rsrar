@@ -152,13 +152,9 @@
 Все релизы, контрольные суммы SHA-256 / BLAKE3 и подписи автообновления `.sig` доступны на [**GitHub Releases**](https://github.com/perlyer/rsrar/releases/latest).
 
 > [!NOTE]
-> **macOS Gatekeeper (неподписанная open-source сборка):** после переноса `rsrar.app` в `/Applications`, если macOS пишет, что приложение «повреждено» или не может быть открыто, снимите атрибут карантина одной командой:
+> **macOS Gatekeeper (open-source сборка с ad-hoc подписью):** после переноса `rsrar.app` в `/Applications`, если macOS пишет, что приложение «повреждено» или не может быть открыто, снимите атрибут карантина одной командой:
 > ```bash
 > xattr -cr /Applications/rsrar.app
-> ```
-> Для `v0.1.1`, если система всё ещё ругается на подпись ресурсов бандла, дополнительно переподпишите локально (ad-hoc):
-> ```bash
-> codesign --force --deep --sign - /Applications/rsrar.app
 > ```
 
 ### Пакетные менеджеры

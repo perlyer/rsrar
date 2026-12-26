@@ -149,8 +149,9 @@ jobs:
         shell: bash
         env:
           SIGN_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          CERT_B64: ${{ secrets.APPLE_CERTIFICATE }}
         run: |
-          if [[ -z "${SIGN_ID}" ]]; then
+          if [[ -z "${SIGN_ID}" && -z "${CERT_B64}" ]]; then
             echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
           fi
       - uses: tauri-apps/tauri-action@v0

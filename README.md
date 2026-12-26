@@ -152,13 +152,9 @@ Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` s
 All releases, SHA-256 / BLAKE3 checksums, and `.sig` updater signatures are published on [**GitHub Releases**](https://github.com/perlyer/rsrar/releases/latest).
 
 > [!NOTE]
-> **macOS Gatekeeper (unsigned open-source build):** After dragging `rsrar.app` into `/Applications`, if macOS says the app cannot be opened or is "damaged", clear the download quarantine attribute once:
+> **macOS Gatekeeper (ad-hoc signed open-source build):** After dragging `rsrar.app` into `/Applications`, if macOS says the app cannot be opened or is "damaged", clear the browser quarantine attribute once:
 > ```bash
 > xattr -cr /Applications/rsrar.app
-> ```
-> On `v0.1.1`, if Gatekeeper still complains about bundle resources, also apply a local ad-hoc signature:
-> ```bash
-> codesign --force --deep --sign - /Applications/rsrar.app
 > ```
 
 ### Package Managers
