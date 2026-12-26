@@ -4923,7 +4923,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.24",
- "zeroize",
 ]
 
 [[package]]
@@ -5051,12 +5050,10 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "bytes",
- "globset",
  "parking_lot 0.13.0",
  "rayon",
  "rsrar-core",
  "rsrar-crypto",
- "rsrar-formats",
  "rsrar-security",
  "serde",
  "tempfile",
@@ -7757,8 +7754,6 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "rsrar-core",
- "serde_json",
  "sha2 0.10.9",
 ]
 

@@ -12,13 +12,11 @@ workspace = true
 rsrar-core.workspace = true
 rsrar-security.workspace = true
 rsrar-crypto.workspace = true
-rsrar-formats.workspace = true
 bytes.workspace = true
 parking_lot.workspace = true
 rayon.workspace = true
 serde.workspace = true
 uuid.workspace = true
-globset.workspace = true
 blake3.workspace = true
 zeroize.workspace = true
 

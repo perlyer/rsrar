@@ -1,7 +1,7 @@
 //! Native OS file and directory picker dialogs (`NSOpenPanel` on macOS, `zenity`/`kdialog` on
 //! Linux, WinForms dialog via `powershell -NoProfile` on Windows).
 
-#![allow(clippy::needless_pass_by_value)]
+#![allow(clippy::needless_pass_by_value, clippy::unnecessary_wraps)]
 
 /// Opens a native OS file-picker dialog to select a single archive.
 #[tauri::command]

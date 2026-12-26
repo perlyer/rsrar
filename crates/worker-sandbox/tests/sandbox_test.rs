@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::path::Path;
+
 use rsrar_worker_sandbox::{WorkerClient, WorkerRequest, WorkerResponse};
 
 #[test]
@@ -7,7 +9,8 @@ fn worker_sandbox_blocks_write_and_network() {
     let td = tempfile::tempdir().unwrap();
     let forbidden = td.path().join("escaped.txt");
 
-    let mut client = WorkerClient::spawn(None).unwrap();
+    let mut client =
+        WorkerClient::spawn_with_bin(Path::new(env!("CARGO_BIN_EXE_rsrar-worker")), None).unwrap();
     let pong = client.call(&WorkerRequest::Ping).unwrap();
     match pong {
         WorkerResponse::Pong {

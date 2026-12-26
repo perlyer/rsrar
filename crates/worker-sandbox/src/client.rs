@@ -21,10 +21,18 @@ impl WorkerClient {
     /// # Errors
     /// Returns [`CoreError::Worker`] if the worker binary cannot be launched.
     pub fn spawn(read_only_archive: Option<&Path>) -> Result<Self, CoreError> {
+        let bin = locate_worker_binary()?;
+        Self::spawn_with_bin(&bin, read_only_archive)
+    }
+
+    /// Spawns a specific `rsrar-worker` binary path over anonymous pipes.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Worker`] if the worker binary cannot be launched.
+    pub fn spawn_with_bin(bin: &Path, read_only_archive: Option<&Path>) -> Result<Self, CoreError> {
         #[cfg(target_os = "windows")]
         use std::os::windows::process::CommandExt;
 
-        let bin = locate_worker_binary()?;
         let mut cmd = Command::new(bin);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -135,18 +143,19 @@ fn locate_worker_binary() -> Result<PathBuf, CoreError> {
     } else {
         "rsrar-worker"
     };
-    if let Ok(cur) = std::env::current_exe()
-        && let Some(dir) = cur.parent()
-    {
-        let sibling = dir.join(exe_name);
-        if sibling.is_file() {
-            return Ok(sibling);
+    if let Some(explicit) = std::env::var_os("RSRAR_WORKER_BIN") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Ok(p);
         }
-        // Cargo unit tests run from `target/debug/deps/`.
-        if let Some(parent) = dir.parent() {
-            let target_bin = parent.join(exe_name);
-            if target_bin.is_file() {
-                return Ok(target_bin);
+    }
+    if let Ok(cur) = std::env::current_exe() {
+        // Walk up ancestors to handle both `target/debug/deps/` and Cargo 1.98+
+        // `target/debug/build/<pkg>/<hash>/out/` test runner layouts.
+        for dir in cur.ancestors().skip(1).take(6) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Ok(candidate);
             }
         }
     }
