@@ -149,7 +149,10 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
             .entry_indices
             .get(node_id as usize)
             .copied()
-            .unwrap_or(node_id);
+            .ok_or_else(|| "node not found".to_owned())?;
+        if entry_idx == u32::MAX {
+            return Err("entry has no backing stream".to_owned());
+        }
         let uncompressed = sess
             .index
             .nodes

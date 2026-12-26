@@ -4993,6 +4993,8 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "bytes",
+ "crc32fast",
+ "flate2",
  "ignore",
  "minisign-verify",
  "objc2",

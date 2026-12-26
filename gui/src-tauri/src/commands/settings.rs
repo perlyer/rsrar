@@ -338,7 +338,10 @@ pub fn settings_get() -> AppSettingsDto {
 
 /// Persists validated user settings to the OS application config directory.
 #[tauri::command]
-pub fn settings_save(settings: AppSettingsDto) -> Result<AppSettingsDto, String> {
+pub fn settings_save(
+    state: tauri::State<'_, crate::state::AppState>,
+    settings: AppSettingsDto,
+) -> Result<AppSettingsDto, String> {
     let clean = sanitize(settings);
     let path = settings_file_path().ok_or_else(|| "config directory unavailable".to_owned())?;
     if let Some(parent) = path.parent() {
@@ -346,6 +349,10 @@ pub fn settings_save(settings: AppSettingsDto) -> Result<AppSettingsDto, String>
     }
     let json = serde_json::to_string_pretty(&clean).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    state.is_russian.store(
+        is_russian_locale(&clean),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     Ok(clean)
 }
 
@@ -566,8 +573,8 @@ pub async fn app_install_update(app: tauri::AppHandle) -> Result<String, String>
 /// Opens an `https://` URL in the user's default system browser without invoking a shell.
 #[tauri::command]
 pub fn app_open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err("Only https:// links are allowed".to_owned());
+    if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Only valid https:// links are allowed".to_owned());
     }
     #[cfg(target_os = "macos")]
     {

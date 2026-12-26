@@ -14,7 +14,7 @@ use uuid::Uuid;
 struct VolumeSlot {
     tmp_path: PathBuf,
     final_path: PathBuf,
-    file: File,
+    file: Option<File>,
 }
 
 struct SplitVolumeState {
@@ -49,7 +49,7 @@ impl SplitVolumeState {
             self.volumes.push(VolumeSlot {
                 tmp_path,
                 final_path,
-                file,
+                file: Some(file),
             });
         }
         self.volumes
@@ -61,7 +61,8 @@ impl SplitVolumeState {
 impl Drop for SplitVolumeState {
     fn drop(&mut self) {
         if !self.committed {
-            for slot in &self.volumes {
+            for slot in &mut self.volumes {
+                drop(slot.file.take());
                 let _ = std::fs::remove_file(&slot.tmp_path);
             }
         }
@@ -82,13 +83,16 @@ impl std::fmt::Debug for SplitVolumeCommitHandle {
 }
 
 impl SplitVolumeCommitHandle {
-    /// Flushes, `fsync`s, and atomically renames all split volume temp files to `.001`, `.002`, ...
+    /// Flushes, `fsync`s, closes all handles, and atomically renames split volumes to `.001`, `.002`, ...
     pub fn commit(self) -> Result<Vec<PathBuf>, CoreError> {
         let mut st = self.state.lock();
         let mut finals = Vec::with_capacity(st.volumes.len());
         for slot in &mut st.volumes {
-            slot.file.flush()?;
-            slot.file.sync_all()?;
+            if let Some(ref mut f) = slot.file {
+                f.flush()?;
+                f.sync_all()?;
+            }
+            drop(slot.file.take());
         }
         for slot in &st.volumes {
             std::fs::rename(&slot.tmp_path, &slot.final_path)?;
@@ -171,8 +175,12 @@ impl Write for SplitVolumeWriter {
             let take = room.min(buf.len() - written);
             let slice = buf.get(written..written + take).unwrap_or(&[]);
             let slot = st.ensure_volume(vol_idx)?;
-            slot.file.seek(SeekFrom::Start(in_vol))?;
-            slot.file.write_all(slice)?;
+            let file = slot
+                .file
+                .as_mut()
+                .ok_or_else(|| io::Error::other("volume already closed"))?;
+            file.seek(SeekFrom::Start(in_vol))?;
+            file.write_all(slice)?;
             st.pos = cur_pos.saturating_add(take as u64);
             st.total_len = st.total_len.max(st.pos);
             written += take;
@@ -183,7 +191,9 @@ impl Write for SplitVolumeWriter {
     fn flush(&mut self) -> io::Result<()> {
         let mut st = self.state.lock();
         for slot in &mut st.volumes {
-            slot.file.flush()?;
+            if let Some(ref mut f) = slot.file {
+                f.flush()?;
+            }
         }
         Ok(())
     }

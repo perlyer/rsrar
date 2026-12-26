@@ -31,8 +31,7 @@ function StrokePathIcon(props: { p: IconProps; d: string; d2?: string; sw?: numb
 export function RsrarBrandMark(props: IconProps) {
   const sz = () => props.size ?? 44;
   return (
-    <svg width={sz()} height={sz()} viewBox="0 0 64 64" fill="none" aria-hidden="true" class={props.class}>
-      <rect x="4" y="4" width="56" height="56" rx="14" fill="#101014" stroke="#2C2C34" stroke-width="1.45" />
+    <svg width={sz()} height={sz()} viewBox="12 12 40 41" fill="none" aria-hidden="true" class={props.class}>
       <g transform="translate(1, 0.5)">
         <path d="M16 17h26l6-3H22l-6 3Z" fill="#D25638" />
         <path d="M42 17v10l6-3V14l-6 3Z" fill="#E8DFCE" stroke="#561A0E" stroke-width="1" />

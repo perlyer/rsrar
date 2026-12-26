@@ -100,6 +100,17 @@ impl ArchiveReader for SingleStreamReader {
         cancel: &CancelToken,
     ) -> Result<ArchiveSummary, CoreError> {
         cancel.check_or_wait()?;
+        if matches!(self.format, ArchiveFormatId::RsrarVault) {
+            if self.password.is_none() {
+                return Err(CoreError::PasswordRequired);
+            }
+            let _ = open_stream_decoder(
+                self.format,
+                Arc::clone(&self.backend),
+                self.password.as_ref(),
+                self.keyfile.as_ref(),
+            )?;
+        }
         let entry = self.entry_meta();
         sink(entry)?;
         Ok(ArchiveSummary {

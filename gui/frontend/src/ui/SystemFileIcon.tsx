@@ -1,5 +1,5 @@
 import { Show, createSignal } from "solid-js";
-import { IS_MAC, isTauri, previewProtocolUrl } from "../ipc/client";
+import { isTauri, previewProtocolUrl } from "../ipc/client";
 
 export interface SystemFileIconProps {
   name: string;
@@ -125,12 +125,12 @@ function FluentVectorIcon(props: { ext: string; isDir?: boolean; isParent?: bool
   );
 }
 
-/** Renders native macOS `NSWorkspace` icons on macOS, and crisp full-color Fluent vector icons on Windows/Linux. */
+/** Renders native OS system icons (`NSWorkspace` on macOS, `SHGetFileInfoW` on Windows), with vector fallback. */
 export function SystemFileIcon(props: SystemFileIconProps) {
   const [failed, setFailed] = createSignal(false);
   const sz = () => props.size ?? 16;
   const ext = () => extensionOf(props.name);
-  const useNativeMacIcon = () => isTauri() && IS_MAC && !props.isParent && !failed();
+  const useNativeIcon = () => isTauri() && !failed();
   const src = () =>
     props.isDir
       ? previewProtocolUrl("/icon/dir")
@@ -138,7 +138,7 @@ export function SystemFileIcon(props: SystemFileIconProps) {
 
   return (
     <Show
-      when={useNativeMacIcon()}
+      when={useNativeIcon()}
       fallback={<FluentVectorIcon ext={ext()} isDir={props.isDir} isParent={props.isParent} size={sz()} />}
     >
       <img

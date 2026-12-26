@@ -179,6 +179,11 @@ pub fn plan_macos_quick_actions(home_dir: &Path, exec_gui: &str) -> Vec<DesktopA
         );
         let cmd =
             format!("for f in \"$@\"; do '{escaped_exec}'{flag} \"$f\" >/dev/null 2>&1 & done");
+        let cmd_xml = cmd
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;");
         let wflow = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -196,7 +201,7 @@ pub fn plan_macos_quick_actions(home_dir: &Path, exec_gui: &str) -> Vec<DesktopA
                     <key>ActionName</key><string>Run Shell Script</string>\n\
                     <key>ActionParameters</key>\n\
                     <dict>\n\
-                      <key>COMMAND_STRING</key><string>{cmd}</string>\n\
+                      <key>COMMAND_STRING</key><string>{cmd_xml}</string>\n\
                       <key>CheckedForUserDefaultShell</key><true/>\n\
                       <key>inputMethod</key><integer>1</integer>\n\
                       <key>shell</key><string>/bin/sh</string>\n\
@@ -452,7 +457,34 @@ fn register_windows_progid_defaults(exec_gui: &str) -> Result<usize, CoreError> 
         let _ = run_reg_add(&format!(r"{ext_key}\OpenWithProgids"), Some(prog_id), "");
         count += 1;
     }
+    notify_windows_shell_assoc_changed();
     Ok(count)
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn notify_windows_shell_assoc_changed() {
+    use std::ffi::c_void;
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    const SHCNF_IDLIST: u32 = 0x0000;
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHChangeNotify(
+            w_event_id: i32,
+            u_flags: u32,
+            dw_item1: *const c_void,
+            dw_item2: *const c_void,
+        );
+    }
+    // SAFETY: Notifies Windows Explorer that file associations changed; both item pointers are null.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -516,6 +548,12 @@ mod tests {
             mac_files
                 .iter()
                 .any(|f| f.contents.contains("--quick-extract"))
+        );
+        assert!(
+            mac_files
+                .iter()
+                .filter(|f| f.target_path.extension().and_then(|s| s.to_str()) == Some("wflow"))
+                .all(|f| f.contents.contains("&amp;") && f.contents.contains("&gt;"))
         );
         assert_ne!(ASSOCIATED_EXTENSIONS.len(), 0);
     }

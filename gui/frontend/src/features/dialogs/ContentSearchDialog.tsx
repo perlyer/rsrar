@@ -12,13 +12,17 @@ export function ContentSearchDialog(props: {
   const [hits, setHits] = createSignal<ContentSearchHit[]>([]);
   const [searching, setSearching] = createSignal(false);
   const [searched, setSearched] = createSignal(false);
+  const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   const run = async () => {
     if (!isTauri() || !pattern().trim()) return;
     setSearching(true);
+    setErrMsg(null);
     try {
       setHits(await searchInsideContents(props.sessionId, pattern()));
       setSearched(true);
+    } catch (e) {
+      setErrMsg(String(e));
     } finally {
       setSearching(false);
     }
@@ -26,6 +30,9 @@ export function ContentSearchDialog(props: {
 
   return (
     <Dialog title={tr("Search Inside Files", "Поиск внутри файлов")} onClose={() => props.onClose()}>
+      <Show when={errMsg()}>
+        {(m) => <Badge tone="danger">{m()}</Badge>}
+      </Show>
       <div class="ui-input-row">
         <input
           class="ui-input"

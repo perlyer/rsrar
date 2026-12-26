@@ -243,6 +243,7 @@ export function VirtualTable(props: VirtualTableProps) {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
+      onPointerCancel={handlePointerUp}
     >
       <div
         class="vt-viewport"
@@ -252,6 +253,7 @@ export function VirtualTable(props: VirtualTableProps) {
         aria-label={tr("Archive contents", "Содержимое архива")}
         onScroll={handleScroll}
         onPointerDown={handleViewportPointerDown}
+        onDragStart={(e) => e.preventDefault()}
         onKeyDown={handleKeyDown}
       >
         <div class="vt-header" role="row">

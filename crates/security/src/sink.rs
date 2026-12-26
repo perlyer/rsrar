@@ -164,13 +164,32 @@ impl CapStdExtractionSink {
     fn resolve_overwrite_path(
         &self,
         rel: &SafeRelativePath,
+        entry_mtime_unix_ns: Option<i128>,
     ) -> Result<Option<SafeRelativePath>, CoreError> {
         let rel_buf = rel.to_path_buf();
         if !self.root_dir.exists(&rel_buf) {
             return Ok(Some(rel.clone()));
         }
         match self.options.overwrite {
-            OverwritePolicy::Always | OverwritePolicy::Newer => Ok(Some(rel.clone())),
+            OverwritePolicy::Always => Ok(Some(rel.clone())),
+            OverwritePolicy::Newer => {
+                let existing_ns = self
+                    .root_dir
+                    .metadata(&rel_buf)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| system_time_to_unix_ns(t.into_std()));
+                let should_overwrite = match (entry_mtime_unix_ns, existing_ns) {
+                    (Some(src), Some(dst)) => src > dst,
+                    _ => false,
+                };
+                if should_overwrite {
+                    Ok(Some(rel.clone()))
+                } else {
+                    self.tx.lock().entries_skipped += 1;
+                    Ok(None)
+                }
+            }
             OverwritePolicy::Skip => {
                 self.tx.lock().entries_skipped += 1;
                 Ok(None)
@@ -198,7 +217,7 @@ impl CapStdExtractionSink {
         }
     }
 
-    fn apply_permissions_after_taint(&self, rel_buf: &Path, entry: &ArchiveEntry) {
+    fn apply_permissions_on_file(&self, std_file: &std::fs::File, entry: &ArchiveEntry) {
         if !self.options.preserve_permissions {
             return;
         }
@@ -207,12 +226,11 @@ impl CapStdExtractionSink {
             use std::os::unix::fs::PermissionsExt;
             let sanitized_mode = mode & 0o0777;
             if sanitized_mode != 0 {
-                let abs = self.root_path.join(rel_buf);
-                let _ = std::fs::set_permissions(abs, Permissions::from_mode(sanitized_mode));
+                let _ = std_file.set_permissions(Permissions::from_mode(sanitized_mode));
             }
         }
         #[cfg(not(unix))]
-        let _ = (rel_buf, entry, Permissions::from);
+        let _ = (std_file, entry, Permissions::from);
     }
 }
 
@@ -243,7 +261,7 @@ impl SafeEntrySink for CapStdExtractionSink {
         let Some(safe) = self.normalize_entry_path(decoded_path)? else {
             return Ok(0);
         };
-        let Some(target_rel) = self.resolve_overwrite_path(&safe)? else {
+        let Some(target_rel) = self.resolve_overwrite_path(&safe, entry.mtime_unix_ns)? else {
             return Ok(0);
         };
         let (parent_segs, file_name) = target_rel
@@ -367,13 +385,15 @@ impl SafeEntrySink for CapStdExtractionSink {
             }
         }
 
+        // Invariant (ADR 0003): apply permissions directly on the open temp fd AFTER MOTW/quarantine
+        // and BEFORE atomic rename (avoids TOCTOU).
+        self.apply_permissions_on_file(&std_file, entry);
         let _ = std_file.sync_data();
         drop(std_file);
 
         // Atomic rename inside the capability-scoped directory handle.
         self.root_dir
             .rename(&temp_rel, &self.root_dir, &target_buf)?;
-        self.apply_permissions_after_taint(&target_buf, entry);
 
         let mut tx = self.tx.lock();
         tx.temp_files.retain(|p| p != &temp_rel);
@@ -397,14 +417,13 @@ impl SafeEntrySink for CapStdExtractionSink {
         let Some(safe_link) = self.normalize_entry_path(decoded_path)? else {
             return Ok(());
         };
-        let safe_target = sanitize_archive_path(target_path)?;
-        if safe_target.is_empty() {
+        let Some(safe_target) = self.normalize_entry_path(target_path)? else {
             return Err(SecurityViolation::SymlinkEscape {
                 link_path: safe_link.as_posix(),
                 target: target_path.to_owned(),
             }
             .into());
-        }
+        };
         self.tx.lock().pending_links.push(PendingLink::Hardlink {
             link_path: safe_link,
             target_path: safe_target,
@@ -518,6 +537,15 @@ impl SafeEntrySink for CapStdExtractionSink {
     }
 }
 
+fn system_time_to_unix_ns(st: std::time::SystemTime) -> Option<i128> {
+    match st.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i128::try_from(d.as_nanos()).ok(),
+        Err(e) => i128::try_from(e.duration().as_nanos())
+            .ok()
+            .and_then(i128::checked_neg),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -599,5 +627,37 @@ mod tests {
         assert!(td.path().join("a/b/c.bin").exists());
         sink.rollback();
         assert!(!td.path().join("a/b/c.bin").exists());
+    }
+
+    #[test]
+    fn overwrite_newer_skips_older_and_replaces_with_newer() {
+        let td = tempfile::tempdir().unwrap();
+        let target = td.path().join("doc.txt");
+        std::fs::write(&target, b"existing").unwrap();
+        let existing_ns =
+            system_time_to_unix_ns(target.metadata().unwrap().modified().unwrap()).unwrap();
+
+        let opts = ExtractionOptions {
+            overwrite: OverwritePolicy::Newer,
+            ..Default::default()
+        };
+        let sink = CapStdExtractionSink::new(td.path(), opts).unwrap();
+        let cancel = CancelToken::new();
+
+        let mut older_entry = make_entry("doc.txt", b"older");
+        older_entry.mtime_unix_ns = Some(existing_ns - 60_000_000_000);
+        let written_old = sink
+            .write_file(&older_entry, "doc.txt", &mut &b"older"[..], &cancel)
+            .unwrap();
+        assert_eq!(written_old, 0);
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+
+        let mut newer_entry = make_entry("doc.txt", b"newer");
+        newer_entry.mtime_unix_ns = Some(existing_ns + 60_000_000_000);
+        let written_new = sink
+            .write_file(&newer_entry, "doc.txt", &mut &b"newer"[..], &cancel)
+            .unwrap();
+        assert_eq!(written_new, 5);
+        assert_eq!(std::fs::read(&target).unwrap(), b"newer");
     }
 }

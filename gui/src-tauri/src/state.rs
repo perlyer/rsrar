@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use parking_lot::Mutex;
 use rsrar_core::{ArchiveReader, StorageBackend, TaintOrigin};
@@ -16,6 +16,7 @@ use rsrar_vfs::ArchiveIndex;
 pub struct ArchiveSession {
     pub source: String,
     pub local_path: Option<PathBuf>,
+    pub name_hint: Option<PathBuf>,
     pub backend: Arc<dyn StorageBackend>,
     pub reader: Arc<dyn ArchiveReader>,
     pub password: Option<SecretPassword>,
@@ -38,6 +39,7 @@ pub struct LiveEditEntry {
 /// Global Tauri managed state.
 pub struct AppState {
     next_session_id: AtomicU32,
+    pub is_russian: Arc<AtomicBool>,
     pub sessions: Mutex<HashMap<u32, ArchiveSession>>,
     pub queue: Arc<TaskQueue>,
     pub live_watchers: Mutex<Vec<LiveEditEntry>>,
@@ -51,8 +53,12 @@ pub struct AppState {
 
 impl Default for AppState {
     fn default() -> Self {
+        let ru = crate::commands::settings::is_russian_locale(
+            &crate::commands::settings::settings_get(),
+        );
         Self {
             next_session_id: AtomicU32::new(1),
+            is_russian: Arc::new(AtomicBool::new(ru)),
             sessions: Mutex::new(HashMap::new()),
             queue: Arc::new(TaskQueue::new()),
             live_watchers: Mutex::new(Vec::new()),

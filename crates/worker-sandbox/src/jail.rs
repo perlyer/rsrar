@@ -70,15 +70,23 @@ fn engage_macos_seatbelt(
         (allow file-map-executable (subpath \"/usr/lib\") (subpath \"/System/Library\"))\n",
     );
     if let Some(archive) = read_only_archive {
-        let escaped = archive
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
-        let _ = write!(
-            profile,
-            "(allow file-read-data (literal \"{escaped}\"))\n\
-             (allow file-read-metadata (literal \"{escaped}\"))\n"
-        );
+        let mut allowed_paths = Vec::with_capacity(2);
+        let raw_str = archive.to_string_lossy().into_owned();
+        if let Ok(canon) = std::fs::canonicalize(archive) {
+            let canon_str = canon.to_string_lossy().into_owned();
+            if canon_str != raw_str {
+                allowed_paths.push(canon_str);
+            }
+        }
+        allowed_paths.push(raw_str);
+        for p in allowed_paths {
+            let escaped = p.replace('\\', "\\\\").replace('"', "\\\"");
+            let _ = write!(
+                profile,
+                "(allow file-read-data (literal \"{escaped}\"))\n\
+                 (allow file-read-metadata (literal \"{escaped}\"))\n"
+            );
+        }
     }
     profile.push_str("(deny network*)\n(deny file-write*)\n");
 

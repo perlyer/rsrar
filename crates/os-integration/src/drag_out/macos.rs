@@ -20,8 +20,8 @@ mod macos_drag {
     };
     use objc2_app_kit::{
         NSApplication, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession,
-        NSDraggingSource, NSFilePromiseProvider, NSFilePromiseProviderDelegate, NSPasteboardType,
-        NSView,
+        NSDraggingSource, NSEventType, NSFilePromiseProvider, NSFilePromiseProviderDelegate,
+        NSPasteboardType, NSView, NSWorkspace,
     };
     use objc2_foundation::{
         NSArray, NSDictionary, NSError, NSLocalizedDescriptionKey, NSObject, NSObjectProtocol,
@@ -31,9 +31,17 @@ mod macos_drag {
 
     use super::{DragOutMode, DragPromiseItem};
 
+    thread_local! {
+        // Keep weak-referenced `NSFilePromiseProvider` delegates alive until Finder invokes
+        // `filePromiseProvider:writePromiseToURL:completionHandler:` on its operation queue.
+        static IN_FLIGHT_DELEGATES: RefCell<Vec<Retained<RsrarPromiseDelegate>>> = const { RefCell::new(Vec::new()) };
+    }
+
     pub struct DragSourceIvars {
         view: Retained<NSView>,
         saved_types: RefCell<Option<Retained<NSArray<NSPasteboardType>>>>,
+        // Retain weak-referenced `NSFilePromiseProvider` delegates until drag ends.
+        delegates: RefCell<Vec<Retained<RsrarPromiseDelegate>>>,
     }
 
     define_class!(
@@ -65,10 +73,19 @@ mod macos_drag {
                 &self,
                 _session: &NSDraggingSession,
                 _screen_point: NSPoint,
-                _operation: NSDragOperation,
+                operation: NSDragOperation,
             ) {
                 if let Some(types) = self.ivars().saved_types.borrow_mut().take() {
                     self.ivars().view.registerForDraggedTypes(&types);
+                }
+                let pending = self
+                    .ivars()
+                    .delegates
+                    .borrow_mut()
+                    .drain(..)
+                    .collect::<Vec<_>>();
+                if operation != NSDragOperation::None && !pending.is_empty() {
+                    IN_FLIGHT_DELEGATES.with(|slot| slot.borrow_mut().extend(pending));
                 }
             }
         }
@@ -79,10 +96,12 @@ mod macos_drag {
             mtm: MainThreadMarker,
             view: Retained<NSView>,
             saved_types: Retained<NSArray<NSPasteboardType>>,
+            delegates: Vec<Retained<RsrarPromiseDelegate>>,
         ) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(DragSourceIvars {
                 view,
                 saved_types: RefCell::new(Some(saved_types)),
+                delegates: RefCell::new(delegates),
             });
             // SAFETY: Superclass `NSObject` has a trivial `-init`.
             unsafe { msg_send![super(this), init] }
@@ -92,6 +111,7 @@ mod macos_drag {
     pub struct PromiseDelegateIvars {
         item: DragPromiseItem,
         queue: Retained<NSOperationQueue>,
+        fulfilled: std::sync::atomic::AtomicBool,
     }
 
     define_class!(
@@ -161,6 +181,9 @@ mod macos_drag {
                         completion_handler.call((Retained::as_ptr(&err).cast_mut(),));
                     }
                 }
+                self.ivars()
+                    .fulfilled
+                    .store(true, std::sync::atomic::Ordering::Release);
             }
 
             #[unsafe(method_id(operationQueueForFilePromiseProvider:))]
@@ -176,7 +199,11 @@ mod macos_drag {
     impl RsrarPromiseDelegate {
         fn new(item: DragPromiseItem) -> Retained<Self> {
             let queue = NSOperationQueue::new();
-            let this = Self::alloc().set_ivars(PromiseDelegateIvars { item, queue });
+            let this = Self::alloc().set_ivars(PromiseDelegateIvars {
+                item,
+                queue,
+                fulfilled: std::sync::atomic::AtomicBool::new(false),
+            });
             // SAFETY: Superclass `NSObject` has a trivial `-init`.
             unsafe { msg_send![super(this), init] }
         }
@@ -201,6 +228,16 @@ mod macos_drag {
             // Headless or synthetic call without an active mouse event.
             return Ok(false);
         };
+        let ev_type = event.r#type();
+        if !matches!(
+            ev_type,
+            NSEventType::LeftMouseDown
+                | NSEventType::LeftMouseDragged
+                | NSEventType::OtherMouseDragged
+        ) {
+            return Ok(false);
+        }
+
         // SAFETY: Caller passes the live `NSView *` owned by the Tauri WebView window.
         let view = unsafe {
             let ptr = ns_view_ptr.cast::<NSView>();
@@ -208,9 +245,13 @@ mod macos_drag {
         }
         .ok_or_else(|| CoreError::InvalidArgument("failed to retain NSView".to_owned()))?;
 
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(180.0, 28.0));
+        let pt = view.convertPoint_fromView(event.locationInWindow(), None);
+        let frame = NSRect::new(
+            NSPoint::new(pt.x - 16.0, pt.y - 16.0),
+            NSSize::new(32.0, 32.0),
+        );
+        let ws = NSWorkspace::sharedWorkspace();
         let mut drag_items: Vec<Retained<NSDraggingItem>> = Vec::new();
-        // Retain promise delegates for the duration of this drag setup call.
         let mut delegates: Vec<Retained<RsrarPromiseDelegate>> = Vec::new();
 
         match mode {
@@ -222,12 +263,27 @@ mod macos_drag {
                         NSDraggingItem::alloc(),
                         ProtocolObject::from_ref(&*url),
                     );
-                    item.setDraggingFrame(frame);
+                    let icon = ws.iconForFile(&ns_path);
+                    // SAFETY: `NSImage` is a valid Objective-C `AnyObject` accepted by `setDraggingFrame:contents:`.
+                    unsafe {
+                        let icon_obj: &AnyObject = &*Retained::as_ptr(&icon).cast();
+                        item.setDraggingFrame_contents(frame, Some(icon_obj));
+                    }
                     drag_items.push(item);
                 }
             }
             DragOutMode::LazyStream => {
                 for promise in promises {
+                    let ext = if promise.is_dir {
+                        String::new()
+                    } else {
+                        promise
+                            .file_name
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or("")
+                            .to_owned()
+                    };
                     let delegate = RsrarPromiseDelegate::new(promise);
                     let provider = NSFilePromiseProvider::initWithFileType_delegate(
                         NSFilePromiseProvider::alloc(),
@@ -238,13 +294,19 @@ mod macos_drag {
                         NSDraggingItem::alloc(),
                         ProtocolObject::from_ref(&*provider),
                     );
-                    item.setDraggingFrame(frame);
+                    let ns_ext = NSString::from_str(&ext);
+                    #[allow(deprecated)]
+                    let icon = ws.iconForFileType(&ns_ext);
+                    // SAFETY: `NSImage` is a valid Objective-C `AnyObject` accepted by `setDraggingFrame:contents:`.
+                    unsafe {
+                        let icon_obj: &AnyObject = &*Retained::as_ptr(&icon).cast();
+                        item.setDraggingFrame_contents(frame, Some(icon_obj));
+                    }
                     drag_items.push(item);
                     delegates.push(delegate);
                 }
             }
         }
-        let _ = delegates.len();
 
         if drag_items.is_empty() {
             return Ok(false);
@@ -255,7 +317,16 @@ mod macos_drag {
         let saved_types = view.registeredDraggedTypes();
         view.unregisterDraggedTypes();
 
-        let source = RsrarDraggingSource::new(mtm, view.clone(), saved_types);
+        // Prune previously fulfilled lazy-promise delegates on the main thread.
+        IN_FLIGHT_DELEGATES.with(|slot| {
+            slot.borrow_mut().retain(|d| {
+                !d.ivars()
+                    .fulfilled
+                    .load(std::sync::atomic::Ordering::Acquire)
+            });
+        });
+
+        let source = RsrarDraggingSource::new(mtm, view.clone(), saved_types, delegates);
         let _session = view.beginDraggingSessionWithItems_event_source(
             &items_array,
             &event,

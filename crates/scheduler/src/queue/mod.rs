@@ -134,33 +134,43 @@ impl TaskTelemetry {
         let packed = self.packed_bytes.load(Ordering::Relaxed);
         let files = self.files_done.load(Ordering::Relaxed);
 
-        let now = Instant::now();
+        let is_done = self.is_finished()
+            || matches!(
+                status,
+                TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
+            );
+
         let mut meta = self.meta.lock();
-        let dt = now.duration_since(meta.last_sample_at).as_secs_f64();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let inst_speed = if dt >= 0.05 {
-            let db = done.saturating_sub(meta.last_sample_bytes);
-            meta.last_sample_bytes = done;
-            meta.last_sample_at = now;
-            let s = (db as f64 / dt).max(0.0);
-            let mbs = (s / (1024.0 * 1024.0)) as f32;
-            if meta.speed_history.len() >= 120 {
-                meta.speed_history.pop_front();
-            }
-            meta.speed_history.push_back(mbs);
-            let ratio_pct = if done > 0 && packed > 0 {
-                ((packed as f64 / done as f64) * 100.0).min(100.0) as f32
-            } else {
-                100.0
-            };
-            if meta.ratio_history.len() >= 120 {
-                meta.ratio_history.pop_front();
-            }
-            meta.ratio_history.push_back(ratio_pct);
-            s as u64
+        let inst_speed = if is_done {
+            0
         } else {
-            let elapsed = now.duration_since(self.started_at).as_secs_f64().max(0.001);
-            (done as f64 / elapsed) as u64
+            let now = Instant::now();
+            let dt = now.duration_since(meta.last_sample_at).as_secs_f64();
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            if dt >= 0.05 {
+                let db = done.saturating_sub(meta.last_sample_bytes);
+                meta.last_sample_bytes = done;
+                meta.last_sample_at = now;
+                let s = (db as f64 / dt).max(0.0);
+                let mbs = (s / (1024.0 * 1024.0)) as f32;
+                if meta.speed_history.len() >= 120 {
+                    meta.speed_history.pop_front();
+                }
+                meta.speed_history.push_back(mbs);
+                let ratio_pct = if done > 0 && packed > 0 {
+                    ((packed as f64 / done as f64) * 100.0).min(100.0) as f32
+                } else {
+                    100.0
+                };
+                if meta.ratio_history.len() >= 120 {
+                    meta.ratio_history.pop_front();
+                }
+                meta.ratio_history.push_back(ratio_pct);
+                s as u64
+            } else {
+                let elapsed = now.duration_since(self.started_at).as_secs_f64().max(0.001);
+                (done as f64 / elapsed) as u64
+            }
         };
 
         let ratio_pct = if done > 0 && packed > 0 {
@@ -169,7 +179,7 @@ impl TaskTelemetry {
             100.0
         };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let eta_ms = if total > done && inst_speed > 0 {
+        let eta_ms = if !is_done && total > done && inst_speed > 0 {
             Some(((total - done) as f64 / inst_speed as f64 * 1000.0) as u64)
         } else {
             None
@@ -240,6 +250,7 @@ pub struct TaskHandle {
 }
 
 struct TaskEntry {
+    created_seq: u64,
     label: String,
     status: TaskStatus,
     priority: IoPriority,
@@ -251,6 +262,7 @@ struct TaskEntry {
 /// Thread-safe registry tracking active, paused, and recent background tasks.
 #[derive(Default)]
 pub struct TaskQueue {
+    next_seq: AtomicU64,
     tasks: Mutex<HashMap<TaskId, TaskEntry>>,
 }
 
@@ -258,6 +270,7 @@ impl std::fmt::Debug for TaskQueue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TaskQueue")
             .field("count", &self.tasks.lock().len())
+            .field("next_seq", &self.next_seq.load(Ordering::Relaxed))
             .finish()
     }
 }
@@ -279,9 +292,11 @@ impl TaskQueue {
         let label = label.into();
         let cancel = CancelToken::new();
         let telemetry = Arc::new(TaskTelemetry::new(total_bytes));
+        let created_seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         self.tasks.lock().insert(
             id.clone(),
             TaskEntry {
+                created_seq,
                 label: label.clone(),
                 status: TaskStatus::Running,
                 priority,
@@ -372,15 +387,49 @@ impl TaskQueue {
         });
     }
 
-    /// Returns snapshots for all tracked tasks.
+    /// Returns snapshots for all tracked tasks in deterministic creation order.
     pub fn snapshots(&self) -> Vec<TaskSnapshot> {
         let guard = self.tasks.lock();
-        guard
-            .iter()
+        let mut entries: Vec<(&TaskId, &TaskEntry)> = guard.iter().collect();
+        entries.sort_unstable_by_key(|(_, t)| t.created_seq);
+        entries
+            .into_iter()
             .map(|(id, t)| {
                 t.telemetry
                     .snapshot(id, &t.label, t.status, t.priority, t.error.clone())
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_task_telemetry_freezes_and_ordering_is_deterministic() {
+        let q = TaskQueue::new();
+        let h1 = q.register("First", 1024, IoPriority::Normal);
+        let h2 = q.register("Second", 2048, IoPriority::Normal);
+        let h3 = q.register("Third", 4096, IoPriority::Normal);
+
+        h1.telemetry.on_bytes_processed(1024, 512);
+        q.mark_completed(&h1.id);
+        let first_snap = q.snapshots();
+        assert_eq!(first_snap.len(), 3);
+        assert_eq!(first_snap[0].id, h1.id);
+        assert_eq!(first_snap[1].id, h2.id);
+        assert_eq!(first_snap[2].id, h3.id);
+
+        std::thread::sleep(std::time::Duration::from_millis(65));
+        let second_snap = q.snapshots();
+        assert_eq!(second_snap[0].speed_bps, 0);
+        assert_eq!(second_snap[0].eta_ms, None);
+        assert_eq!(second_snap[0].speed_history, first_snap[0].speed_history);
+        assert_eq!(second_snap[0].ratio_history, first_snap[0].ratio_history);
+        assert_eq!(second_snap[0].id, h1.id);
+        assert_eq!(second_snap[1].id, h2.id);
+        assert_eq!(second_snap[2].id, h3.id);
     }
 }

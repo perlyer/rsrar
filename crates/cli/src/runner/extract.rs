@@ -75,6 +75,7 @@ pub(super) fn cmd_extract(
             opts.smart_extract,
         );
 
+        let has_filter = inner_filter.is_some() || inc.is_some() || exc.is_some();
         let selected: Vec<u32> = entries
             .iter()
             .zip(path_strs.iter())
@@ -97,6 +98,10 @@ pub(super) fn cmd_extract(
                 Some(e.index)
             })
             .collect();
+
+        if has_filter && selected.is_empty() {
+            continue;
+        }
 
         let sink_opts = ExtractionOptions {
             overwrite: match opts.overwrite {
@@ -122,6 +127,8 @@ pub(super) fn cmd_extract(
         };
 
         let sink = CapStdExtractionSink::new(&smart_plan.destination, sink_opts)?;
+        let compressed_len = std::fs::metadata(archive_path).map_or(0, |m| m.len());
+        sink.set_compressed_hint(compressed_len);
         let report = match reader.extract_entries(&selected, &sink, &progress, cancel) {
             Ok(r) => r,
             Err(e) => {
@@ -132,7 +139,12 @@ pub(super) fn cmd_extract(
         total_files = total_files.saturating_add(report.files_extracted);
         total_bytes = total_bytes.saturating_add(report.bytes_written);
 
-        if args.trash_source && spec != "-" && !spec.starts_with("http") {
+        if args.trash_source
+            && spec != "-"
+            && !spec.starts_with("http://")
+            && !spec.starts_with("https://")
+            && !spec.starts_with("s3://")
+        {
             let _ = move_to_trash(archive_path);
         }
     }

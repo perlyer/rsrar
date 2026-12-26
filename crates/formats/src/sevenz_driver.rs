@@ -70,11 +70,12 @@ impl ArchiveReader for SevenZArchiveReader {
             };
         };
         let archive = reader.archive();
+        let has_aes = archive_has_aes_coder(archive);
         ArchiveFormatInfo {
             format: ArchiveFormatId::SevenZ,
             is_solid: archive.is_solid,
             is_encrypted_headers: self.password.is_some(),
-            has_encrypted_entries: self.password.is_some(),
+            has_encrypted_entries: self.password.is_some() || has_aes,
             is_multivolume: false,
             dictionary_size: None,
             comment: None,
@@ -89,6 +90,7 @@ impl ArchiveReader for SevenZArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ArchiveSummary, CoreError> {
         let reader = self.open_inner()?;
+        let has_aes = archive_has_aes_coder(reader.archive());
         let mut summary = ArchiveSummary::default();
         for (i, entry) in reader.archive().files.iter().enumerate() {
             cancel.check_or_wait()?;
@@ -137,7 +139,7 @@ impl ArchiveReader for SevenZArchiveReader {
                     .then_some(entry.windows_attributes),
                 checksum: crc,
                 method: CompressionMethod::Lzma2,
-                is_encrypted: self.password.is_some(),
+                is_encrypted: self.password.is_some() || has_aes,
                 solid_block_id: if reader.archive().is_solid {
                     Some(0)
                 } else {
@@ -413,6 +415,15 @@ impl Read for CountingRead<'_> {
         self.bytes = self.bytes.saturating_add(n as u64);
         Ok(n)
     }
+}
+
+fn archive_has_aes_coder(archive: &sevenz_rust2::Archive) -> bool {
+    archive.blocks.iter().any(|block| {
+        block
+            .coders
+            .iter()
+            .any(|coder| coder.encoder_method_id() == EncoderMethod::ID_AES256_SHA256)
+    })
 }
 
 fn to_sevenz_pw(pw: Option<&SecretPassword>) -> Result<Password, CoreError> {

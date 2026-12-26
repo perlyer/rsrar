@@ -260,10 +260,18 @@ impl CachedRangeBackend {
         if resp.status() == reqwest::StatusCode::PRECONDITION_FAILED {
             return Err(CoreError::RemoteResourceMutated(self.url.clone()));
         }
-        if !resp.status().is_success() {
+        let status = resp.status();
+        let allow_full_200 =
+            status == reqwest::StatusCode::OK && start == 0 && self.total_len <= REMOTE_PAGE_SIZE;
+        if status != reqwest::StatusCode::PARTIAL_CONTENT && !allow_full_200 {
+            if status == reqwest::StatusCode::OK {
+                return Err(CoreError::Unsupported(
+                    "remote server ignored Range header (returned 200 OK instead of 206)"
+                        .to_owned(),
+                ));
+            }
             return Err(CoreError::Network(format!(
-                "GET range failed with HTTP {}",
-                resp.status()
+                "GET range failed with HTTP {status}"
             )));
         }
         let bytes = resp

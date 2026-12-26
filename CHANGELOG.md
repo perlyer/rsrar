@@ -9,13 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added & Changed
 
-- **Signature Rust Accent Theme:** Warm terracotta-copper dark & light color tokens across active tabs, row selection pills, primary buttons, compression gauges, and live `"RSRQ"` `<canvas>` throughput sparklines.
-- **Full-Color File & Folder Icons:** Shaded two-tone golden folders (`..` parent folder + directory icons) and distinct semantic vector icons for archives, images, code/config, executables, media, PDFs, spreadsheets, and documents on Windows and Linux with zero 404 protocol lookups.
-- **WinRAR-Ergonomic Toolbar & Compact Window Support:** Grouped secondary utilities (`Live Edit`, `URL / S3`, `Batch Converter`, `Archive Diff`, `Password Vault`) under a clean `Tools ▾` (`Утилиты ▾`) popover menu, added archive/folder icon in the address bar and total size in the status bar, reordered columns (`Name`, `Size`, `Packed`, `Ratio`, `Type`, `Modified`), and added CSS `@container` column queries plus responsive breakpoints down to `660×460` without toolbar overlap or forced horizontal scrolling.
+- **Warm Obsidian & Terracotta Rust Palette:** Cohesive warm charcoal / alabaster surfaces paired with the signature terracotta Rust accent across tabs, selection pills, gauges, scrollbars, and sparklines.
+- **Native OS File & Folder Icons:** Real `SHGetFileInfoW` icons on Windows and `NSWorkspace` icons on macOS served via `rsrar-preview://`, with pure-Rust PNG encoding and crisp vector fallbacks on Linux.
+- **Transparent Floating Book-Stack App Icon:** Removed the dark rounded-square backdrop from all `.png` / `.ico` / `.icns` assets and `RsrarBrandMark` so associated archive files and Dock icons display only the clean floating book stack.
+- **macOS Polish:** Removed the unnecessary macOS Menu Bar tray icon (kept on Windows/Linux) and explicitly applied the app icon in unbundled macOS launches.
+- **WinRAR-Ergonomic Toolbar & Compact Window Support:** Grouped secondary utilities under `Tools ▾`, removed harsh active-tab underlines and distracting border boxes, added CSS `@container` column queries and responsive breakpoints down to `660×460`.
 
 ### Fixed
 
-- Fixed flexbox overlap between left action tiles and right panel toggles in `ActionToolbar` on narrower windows.
+- **Queue Drawer Stability:** Eliminated 60 Hz / 8 Hz DOM thrashing in `QueueDrawer` and `TitlebarTabs` (stable ID-keyed SolidJS `<For>` + frozen finished-task telemetry + deterministic task ordering + idle `"RSRQ"` frame deduplication), fixing the flickering and unclickable `Dismiss` `[×]` button.
+- **Windows & macOS Drag-Out:** Rewrote Windows OLE `IDataObject` with the complete 12-slot COM vtable, `SHCreateMemStream`, and main-thread STA `DoDragDrop`; fixed folder staging (`extract_entries(&[])` guard) and weak `NSFilePromiseProvider` delegate retention on macOS.
+- **Security & Integrity (P0 Audit):** Wired `set_compressed_hint` into every extraction path so `zipBombMaxRatio` is enforced; implemented real mtime comparison for `OverwritePolicy::Newer`; applied Unix permissions on open temp descriptors after MOTW/Quarantine; preserved MOTW/Smart Extract in headless and GUI `--quick-extract`; fixed WinZip AE-2 small-file `ChecksumMismatch`; eliminated pipe deadlock & OOM in `SandboxedRarReader`; bounded `.rsrar` Argon2id header costs and WIM `size_in_wim` allocations; sanitized `check_extract_conflicts` paths with Smart Extract awareness; fixed CLI `rsrar extract` empty-filter full-archive extraction and `rsrar convert` `stage/` prefix.
+- **Cross-Platform & UI Fixes (P1 Audit):** Enabled GUI unlock for encrypted ZIP, RAR (structured `WorkerErrorKind`), single-file `.rsrar`, and data-only encrypted 7z archives; fixed `CommandPaletteDialog` modal launch order, `QuickLookModal` Text/Hex toggle and HTTP error handling, `BatchConvertDialog` `.rsrar` password input, Live Edit atomic-save debounce & Windows handle release before `rename`, Windows Trash `\\?\` prefix & `SplitVolumeWriter` handle release, Linux Trash `EXDEV` fallback, macOS Seatbelt canonical paths & fail-closed worker jail, `CachedRangeBackend` HTTP `200 OK` guard, async Tauri IPC commands, and inline dialog error handling.
 
 ## [0.1.0] - 2026-12-26
 

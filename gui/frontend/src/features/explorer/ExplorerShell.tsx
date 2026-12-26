@@ -244,13 +244,26 @@ export function ExplorerShell() {
     }
   };
 
-  const openArchiveSource = async (source: string, targetTabId?: string, password?: string) => {
+  const openArchiveSource = async (
+    source: string,
+    targetTabId?: string,
+    password?: string,
+    saveToVault?: boolean,
+  ) => {
     const trimmed = source.trim();
     if (!trimmed || !isTauri()) return;
     const tid = targetTabId ?? activeTab().id;
+    const prevSessionId = tabs().find((t) => t.id === tid)?.session?.sessionId;
     try {
       setBanner(null);
       const meta = await archiveOpen(trimmed, undefined, password);
+      if (saveToVault && password) {
+        const label = trimmed.split(/[/\\]/).pop() || "archive";
+        void vaultSaveProfile(label, tr("Auto-saved", "Автосохранение"), password).catch(() => {});
+      }
+      if (prevSessionId !== undefined && prevSessionId !== meta.sessionId) {
+        void archiveClose(prevSessionId);
+      }
       const [tree, crumbs] = await Promise.all([
         vfsGetFolderTree(meta.sessionId),
         vfsGetBreadcrumbs(meta.sessionId, 0),
@@ -395,7 +408,15 @@ export function ExplorerShell() {
     const tab = activeTab();
     if (!tab.session || !isTauri()) return;
     await vfsSetEncoding(tab.session.sessionId, label);
-    patchTab(tab.id, (t) => (t.session ? { ...t, session: { ...t.session, activeEncoding: label } } : t));
+    const [tree, crumbs] = await Promise.all([
+      vfsGetFolderTree(tab.session.sessionId),
+      vfsGetBreadcrumbs(tab.session.sessionId, tab.dirNode),
+    ]);
+    patchTab(tab.id, (t) =>
+      t.session
+        ? { ...t, tree, breadcrumbs: crumbs, session: { ...t.session, activeEncoding: label } }
+        : t,
+    );
     await loadViewport(tab.id, tab.startRow, 120);
   };
 
@@ -668,7 +689,7 @@ export function ExplorerShell() {
   return (
     <div class="app-shell">
       <TitlebarTabs
-        tabs={tabs().map((t) => ({ id: t.id, session: t.session }))}
+        tabs={tabs()}
         activeTabId={activeTab().id}
         activeTaskCount={activeTaskCount()}
         onSelectTab={(id) => setActiveTabId(id)}
@@ -955,11 +976,7 @@ export function ExplorerShell() {
             invalidAttempt={prompt().invalid}
             onClose={() => setPwPrompt(null)}
             onSubmit={(pw, saveToVault) => {
-              const label = prompt().source.split(/[/\\]/).pop() || "archive";
-              if (saveToVault && isTauri()) {
-                void vaultSaveProfile(label, tr("Auto-saved", "Автосохранение"), pw).catch(() => {});
-              }
-              void openArchiveSource(prompt().source, prompt().tabId, pw);
+              void openArchiveSource(prompt().source, prompt().tabId, pw, saveToVault);
             }}
           />
         )}

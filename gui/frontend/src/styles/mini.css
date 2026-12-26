@@ -1,25 +1,25 @@
 /* Minimal standalone stylesheet for quick-progress.html (< 2 KiB gzip budget) */
 :root {
-  --bg: #1a1a1d;
-  --track: rgba(255, 255, 255, 0.11);
-  --text: rgba(255, 255, 255, 0.91);
-  --muted: rgba(255, 255, 255, 0.56);
-  --accent: rgba(255, 255, 255, 0.85);
+  --bg: #1b1917;
+  --track: rgba(255, 242, 228, 0.11);
+  --text: #f4efe9;
+  --muted: rgba(240, 231, 222, 0.58);
+  --accent: #e06d38;
   --danger: #f87171;
-  --border: rgba(255, 255, 255, 0.13);
-  --hover: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 242, 228, 0.13);
+  --hover: rgba(255, 244, 232, 0.06);
 }
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #ffffff;
-    --track: rgba(0, 0, 0, 0.09);
-    --text: rgba(0, 0, 0, 0.88);
-    --muted: rgba(0, 0, 0, 0.52);
-    --accent: rgba(0, 0, 0, 0.78);
+    --bg: #fdfcfa;
+    --track: rgba(45, 34, 24, 0.09);
+    --text: #1f1b18;
+    --muted: rgba(31, 27, 24, 0.54);
+    --accent: #c95624;
     --danger: #b91c1c;
-    --border: rgba(0, 0, 0, 0.12);
-    --hover: rgba(0, 0, 0, 0.045);
+    --border: rgba(45, 34, 24, 0.12);
+    --hover: rgba(45, 34, 24, 0.045);
   }
 }
 

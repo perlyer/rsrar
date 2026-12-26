@@ -86,32 +86,36 @@ pub fn cli_serialize_command(
 }
 
 #[tauri::command]
-pub fn archive_diff(path_a: String, path_b: String) -> Result<DiffReportDto, String> {
-    let map_a = scan_local_map(&path_a)?;
-    let map_b = scan_local_map(&path_b)?;
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
-    let mut changed = Vec::new();
-    for (k, v) in &map_b {
-        match map_a.get(k) {
-            None => added.push(k.clone()),
-            Some(old) if old != v => changed.push(k.clone()),
-            _ => {}
+pub async fn archive_diff(path_a: String, path_b: String) -> Result<DiffReportDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let map_a = scan_local_map(&path_a)?;
+        let map_b = scan_local_map(&path_b)?;
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        let mut changed = Vec::new();
+        for (k, v) in &map_b {
+            match map_a.get(k) {
+                None => added.push(k.clone()),
+                Some(old) if old != v => changed.push(k.clone()),
+                _ => {}
+            }
         }
-    }
-    for k in map_a.keys() {
-        if !map_b.contains_key(k) {
-            removed.push(k.clone());
+        for k in map_a.keys() {
+            if !map_b.contains_key(k) {
+                removed.push(k.clone());
+            }
         }
-    }
-    added.sort();
-    removed.sort();
-    changed.sort();
-    Ok(DiffReportDto {
-        added,
-        removed,
-        changed,
+        added.sort();
+        removed.sort();
+        changed.sort();
+        Ok(DiffReportDto {
+            added,
+            removed,
+            changed,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn scan_local_map(path: &str) -> Result<HashMap<String, (u64, u32)>, String> {
@@ -141,89 +145,124 @@ fn scan_local_map(path: &str) -> Result<HashMap<String, (u64, u32)>, String> {
 
 /// Checks up to 64 files for extraction conflicts and computes `BLAKE3` equality.
 #[tauri::command]
-pub fn check_extract_conflicts(
+pub async fn check_extract_conflicts(
     state: tauri::State<'_, AppState>,
     session_id: u32,
     node_ids: Vec<u32>,
     output_dir: String,
+    smart_extract: Option<String>,
 ) -> Result<Vec<ConflictItemDto>, String> {
     let out_base = expand_user_path(&output_dir);
-    let guard = state.sessions.lock();
-    let sess = guard
-        .get(&session_id)
-        .ok_or_else(|| "session not found".to_owned())?;
-
-    let iter_ids: Vec<u32> = if node_ids.is_empty() {
-        (1..sess.index.node_count())
-            .filter_map(|i| u32::try_from(i).ok())
-            .collect()
-    } else {
-        sess.index.collect_subtree_nodes(&node_ids)
-    };
-
-    let mut conflicts = Vec::new();
-    for nid in iter_ids {
-        if conflicts.len() >= 64 {
-            break;
-        }
-        let Some(node) = sess.index.nodes.get(nid as usize) else {
-            continue;
+    let (reader, arc_path, all_paths, candidates) = {
+        let guard = state.sessions.lock();
+        let sess = guard
+            .get(&session_id)
+            .ok_or_else(|| "session not found".to_owned())?;
+        let iter_ids: Vec<u32> = if node_ids.is_empty() {
+            (1..sess.index.node_count())
+                .filter_map(|i| u32::try_from(i).ok())
+                .collect()
+        } else {
+            sess.index.collect_subtree_nodes(&node_ids)
         };
-        if (node.flags & rsrar_vfs::FLAG_DIR) != 0 {
-            continue;
-        }
-        let rel = sess.index.full_path(nid);
-        let dst = out_base.join(&rel);
-        let Ok(md) = dst.metadata() else {
-            continue;
-        };
-        if !md.is_file() {
-            continue;
-        }
-        let dst_size = md.len();
-        let dst_mtime = md
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|d| i64::try_from(d.as_secs()).ok())
-            .unwrap_or(0);
-
-        let identical = if dst_size == node.uncompressed_size && dst_size <= 8 * 1024 * 1024 {
+        let all_paths: Vec<String> = (1..sess.index.node_count())
+            .map(|i| sess.index.full_path(u32::try_from(i).unwrap_or(0)))
+            .collect();
+        let mut candidates = Vec::new();
+        for nid in iter_ids {
+            let Some(node) = sess.index.nodes.get(nid as usize) else {
+                continue;
+            };
+            if (node.flags & rsrar_vfs::FLAG_DIR) != 0 {
+                continue;
+            }
             let entry_idx = sess
                 .index
                 .entry_indices
                 .get(nid as usize)
                 .copied()
                 .unwrap_or(u32::MAX);
-            if entry_idx == u32::MAX {
-                false
-            } else {
-                let mut src_bytes = Vec::new();
-                if sess
-                    .reader
-                    .read_entry_stream(entry_idx, &mut src_bytes, None, &CancelToken::new())
-                    .is_ok()
-                    && let Ok(dst_bytes) = std::fs::read(&dst)
-                {
-                    blake3::hash(&src_bytes) == blake3::hash(&dst_bytes)
-                } else {
-                    false
-                }
-            }
-        } else {
-            false
-        };
+            candidates.push((
+                sess.index.full_path(nid),
+                node.uncompressed_size,
+                node.mtime_unix,
+                entry_idx,
+            ));
+        }
+        let arc_path = sess
+            .name_hint
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("archive.zip"));
+        (Arc::clone(&sess.reader), arc_path, all_paths, candidates)
+    };
 
-        conflicts.push(ConflictItemDto {
-            archive_path: rel,
-            src_size: node.uncompressed_size,
-            dst_size,
-            src_mtime: node.mtime_unix,
-            dst_mtime,
-            identical_blake3: identical,
-        });
-    }
-    Ok(conflicts)
+    let smart_mode = match smart_extract.as_deref() {
+        Some("always") => SmartExtractMode::Always,
+        Some("never") => SmartExtractMode::Never,
+        _ => SmartExtractMode::Auto,
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let refs: Vec<&str> = all_paths.iter().map(String::as_str).collect();
+        let plan = rsrar_scheduler::plan_smart_extract(&out_base, &arc_path, &refs, smart_mode);
+        let mut conflicts = Vec::new();
+        for (rel, uncompressed_size, src_mtime, entry_idx) in candidates {
+            if conflicts.len() >= 64 {
+                break;
+            }
+            let Ok(safe) = rsrar_security::sanitize_archive_path(&rel) else {
+                continue;
+            };
+            if safe.is_empty() {
+                continue;
+            }
+            let dst = safe.join_under(&plan.destination);
+            let Ok(md) = dst.metadata() else {
+                continue;
+            };
+            if !md.is_file() {
+                continue;
+            }
+            let dst_size = md.len();
+            let dst_mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_secs()).ok())
+                .unwrap_or(0);
+
+            let identical = if dst_size == uncompressed_size && dst_size <= 8 * 1024 * 1024 {
+                if entry_idx == u32::MAX {
+                    false
+                } else {
+                    let mut src_bytes = Vec::new();
+                    if reader
+                        .read_entry_stream(entry_idx, &mut src_bytes, None, &CancelToken::new())
+                        .is_ok()
+                        && let Ok(dst_bytes) = std::fs::read(&dst)
+                    {
+                        blake3::hash(&src_bytes) == blake3::hash(&dst_bytes)
+                    } else {
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+
+            conflicts.push(ConflictItemDto {
+                archive_path: safe.as_posix(),
+                src_size: uncompressed_size,
+                dst_size,
+                src_mtime,
+                dst_mtime,
+                identical_blake3: identical,
+            });
+        }
+        Ok(conflicts)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -237,9 +276,9 @@ pub fn vault_save_profile(
     label: String,
     hint: Option<String>,
     secret: String,
-) {
+) -> Result<(), String> {
     let id = Uuid::new_v4().simple().to_string();
-    let _ = KeychainStore::store(&id, &SecretPassword::from_string(secret));
+    KeychainStore::store(&id, &SecretPassword::from_string(secret)).map_err(|e| e.to_string())?;
     let mut profiles = state.vault_profiles.lock();
     profiles.push(PasswordProfile {
         id,
@@ -249,6 +288,7 @@ pub fn vault_save_profile(
         keyfile_path: None,
     });
     persist_vault_profiles(&profiles);
+    Ok(())
 }
 
 #[tauri::command]

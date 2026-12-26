@@ -138,7 +138,8 @@ impl ZipArchiveReader {
             ctime_unix_ns,
             unix_mode: mode,
             win_attrs: None,
-            checksum: Some(EntryChecksum::Crc32(crc)),
+            // WinZip AE-2 stores header crc32 = 0 and authenticates via HMAC-SHA1 inside `zip::ZipFile`.
+            checksum: (!encrypted || crc != 0).then_some(EntryChecksum::Crc32(crc)),
             method: CompressionMethod::from_u16(method_u16),
             is_encrypted: encrypted,
             solid_block_id: None,
@@ -148,7 +149,7 @@ impl ZipArchiveReader {
 
         let written = if method_u16 == CompressionMethod::Zstd as u16 && !encrypted {
             let mut raw = archive.by_index_raw(index).map_err(map_zip_err)?;
-            let mut payload = Vec::with_capacity(usize::try_from(compressed).unwrap_or(0));
+            let mut payload = Vec::new();
             raw.read_to_end(&mut payload)?;
             let mut dec = open_zstd_decoder(io::Cursor::new(payload))?;
             extractor.write_file(&entry, &decoded, &mut dec, cancel)?
@@ -314,17 +315,13 @@ impl ArchiveReader for ZipArchiveReader {
         let mut archive = self.open_zip()?;
         let idx = index as usize;
         let pw_bytes = self.password.as_ref().map(SecretPassword::as_bytes);
-        let (method_u16, encrypted, compressed) = {
+        let (method_u16, encrypted) = {
             let raw = archive.by_index_raw(idx).map_err(map_zip_err)?;
-            (
-                compression_to_u16(raw.compression()),
-                raw.encrypted(),
-                raw.compressed_size(),
-            )
+            (compression_to_u16(raw.compression()), raw.encrypted())
         };
         if method_u16 == CompressionMethod::Zstd as u16 && !encrypted {
             let mut raw = archive.by_index_raw(idx).map_err(map_zip_err)?;
-            let mut payload = Vec::with_capacity(usize::try_from(compressed).unwrap_or(0));
+            let mut payload = Vec::new();
             raw.read_to_end(&mut payload)?;
             let mut dec = open_zstd_decoder(io::Cursor::new(payload))?;
             copy_limited(&mut dec, writer, max_bytes, cancel)
@@ -493,7 +490,13 @@ fn map_zip_err(err: zip::result::ZipError) -> CoreError {
         zip::result::ZipError::InvalidPassword => {
             CoreError::AuthFailed("invalid ZIP password".to_owned())
         }
-        zip::result::ZipError::UnsupportedArchive(msg) => CoreError::Unsupported(msg.to_owned()),
+        zip::result::ZipError::UnsupportedArchive(msg) => {
+            if msg.to_ascii_lowercase().contains("password") {
+                CoreError::PasswordRequired
+            } else {
+                CoreError::Unsupported(msg.to_owned())
+            }
+        }
         zip::result::ZipError::FileNotFound => {
             CoreError::NotFound("ZIP entry not found".to_owned())
         }
@@ -555,4 +558,56 @@ const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use rsrar_core::{LocalFileBackend, NullProgressSink};
+    use rsrar_security::{CapStdExtractionSink, ExtractionOptions};
+
+    #[test]
+    fn extracts_winzip_ae2_small_encrypted_file_without_crc_mismatch() {
+        let td = tempfile::tempdir().unwrap();
+        let zip_path = td.path().join("ae2.zip");
+        let out_dir = td.path().join("out");
+        let pw = SecretPassword::from_string("s3cr3t!".to_owned());
+        let payload = b"tiny10byte";
+
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut writer = Box::new(ZipArchiveWriter::new(
+            file,
+            Some(CompressionMethod::Deflate),
+            Some(6),
+            Some(pw.clone()),
+        ));
+        let cancel = CancelToken::new();
+        writer
+            .add_entry(
+                WriteEntryMeta {
+                    archive_path: "secret.txt".to_owned(),
+                    is_dir: false,
+                    size_hint: Some(payload.len() as u64),
+                    mtime_unix_sec: None,
+                    unix_mode: Some(0o644),
+                    symlink_target: None,
+                    force_store: false,
+                },
+                &mut &payload[..],
+                &NullProgressSink,
+                &cancel,
+            )
+            .unwrap();
+        writer.finish(&cancel).unwrap();
+
+        let backend = Arc::new(LocalFileBackend::open(&zip_path).unwrap());
+        let reader = ZipArchiveReader::open(backend, Some(pw)).unwrap();
+        let sink = CapStdExtractionSink::new(&out_dir, ExtractionOptions::default()).unwrap();
+        let report = reader
+            .extract_entries(&[], &sink, &NullProgressSink, &cancel)
+            .unwrap();
+        assert_eq!(report.files_extracted, 1);
+        assert_eq!(std::fs::read(out_dir.join("secret.txt")).unwrap(), payload);
+    }
 }

@@ -5,7 +5,18 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use rsrar_core::CoreError;
 
-use crate::protocol::{WorkerEntryMeta, WorkerRequest, WorkerResponse, read_frame, write_frame};
+use crate::protocol::{
+    WorkerEntryMeta, WorkerErrorKind, WorkerRequest, WorkerResponse, read_frame, write_frame,
+};
+
+fn map_worker_error(kind: WorkerErrorKind, message: String) -> CoreError {
+    match kind {
+        WorkerErrorKind::AuthFailed => CoreError::AuthFailed(message),
+        WorkerErrorKind::NotFound => CoreError::NotFound(message),
+        WorkerErrorKind::Corrupt => CoreError::CorruptData(message),
+        WorkerErrorKind::Worker => CoreError::Worker(message),
+    }
+}
 
 /// Active sandboxed worker child process connected over anonymous pipes.
 #[derive(Debug)]
@@ -87,7 +98,7 @@ impl WorkerClient {
                 network_blocked,
                 ..
             } => Ok((write_blocked, network_blocked)),
-            WorkerResponse::Error { message } => Err(CoreError::Worker(message)),
+            WorkerResponse::Error { kind, message } => Err(map_worker_error(kind, message)),
             other => Err(CoreError::Worker(format!(
                 "unexpected sandbox test response: {other:?}"
             ))),
@@ -114,7 +125,9 @@ impl WorkerClient {
             match frame {
                 WorkerResponse::Entry(meta) => entries.push(meta),
                 WorkerResponse::Completed { .. } => return Ok(entries),
-                WorkerResponse::Error { message } => return Err(CoreError::CorruptData(message)),
+                WorkerResponse::Error { kind, message } => {
+                    return Err(map_worker_error(kind, message));
+                }
                 _ => {}
             }
         }
@@ -137,7 +150,8 @@ impl Drop for WorkerClient {
     }
 }
 
-fn locate_worker_binary() -> Result<PathBuf, CoreError> {
+/// Locates the `rsrar-worker` binary via `RSRAR_WORKER_BIN`, sibling/ancestor dirs, or `PATH`.
+pub fn locate_worker_binary() -> Result<PathBuf, CoreError> {
     let exe_name = if cfg!(windows) {
         "rsrar-worker.exe"
     } else {

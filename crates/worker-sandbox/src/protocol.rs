@@ -47,6 +47,16 @@ pub enum WorkerRequest {
     Shutdown,
 }
 
+/// Structured error category returned by `rsrar-worker` over `postcard` IPC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WorkerErrorKind {
+    #[default]
+    Worker,
+    AuthFailed,
+    NotFound,
+    Corrupt,
+}
+
 /// Response frame emitted by `rsrar-worker` to host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum WorkerResponse {
@@ -79,6 +89,7 @@ pub enum WorkerResponse {
         bytes_streamed: u64,
     },
     Error {
+        kind: WorkerErrorKind,
         message: String,
     },
 }

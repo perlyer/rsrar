@@ -11,7 +11,7 @@ import {
 } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { CheckIcon, CopyIcon, FolderInputIcon, TerminalIcon } from "../../ui/icons";
-import { Button, Dialog, Field } from "../../ui/primitives";
+import { Badge, Button, Dialog, Field } from "../../ui/primitives";
 import { ConflictDialog } from "./ConflictDialog";
 
 export interface ExtractDialogProps {
@@ -36,6 +36,7 @@ export function ExtractDialog(props: ExtractDialogProps) {
   const [conflicts, setConflicts] = createSignal<ConflictItemDto[] | null>(null);
   const [cliPreview, setCliPreview] = createSignal("");
   const [copiedCli, setCopiedCli] = createSignal(false);
+  const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   createEffect(() => {
     const payload = {
@@ -67,26 +68,43 @@ export function ExtractDialog(props: ExtractDialogProps) {
   };
 
   const enqueue = async (policy: string) => {
+    setErrMsg(null);
     if (isTauri()) {
-      const id = await taskEnqueueExtract(
-        props.sessionId,
-        props.selectedNodeIds,
-        outputDir(),
-        smartExtract(),
-        policy,
-        preserveMotw(),
-        trashSource(),
-      );
-      props.onStarted(id);
+      try {
+        const id = await taskEnqueueExtract(
+          props.sessionId,
+          props.selectedNodeIds,
+          outputDir(),
+          smartExtract(),
+          policy,
+          preserveMotw(),
+          trashSource(),
+        );
+        props.onStarted(id);
+      } catch (e) {
+        setErrMsg(String(e));
+        return;
+      }
     }
     props.onClose();
   };
 
   const start = async () => {
+    setErrMsg(null);
     if (isTauri() && overwrite() === "prompt") {
-      const found = await checkExtractConflicts(props.sessionId, props.selectedNodeIds, outputDir());
-      if (found.length > 0) {
-        setConflicts(found);
+      try {
+        const found = await checkExtractConflicts(
+          props.sessionId,
+          props.selectedNodeIds,
+          outputDir(),
+          smartExtract(),
+        );
+        if (found.length > 0) {
+          setConflicts(found);
+          return;
+        }
+      } catch (e) {
+        setErrMsg(String(e));
         return;
       }
       await enqueue("always");
@@ -113,6 +131,9 @@ export function ExtractDialog(props: ExtractDialogProps) {
             </>
           }
         >
+          <Show when={errMsg()}>
+            {(m) => <Badge tone="danger">{m()}</Badge>}
+          </Show>
           <Field label={tr("Destination folder", "Папка назначения")} forId="extract-dir">
             <div class="ui-input-row">
               <input id="extract-dir" class="ui-input" value={outputDir()} onInput={(e) => setOutputDir(e.currentTarget.value)} />

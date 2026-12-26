@@ -67,6 +67,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
   const [shell, setShell] = createSignal<"posix" | "powershell" | "cmd">("posix");
   const [cliPreview, setCliPreview] = createSignal("");
   const [copiedCli, setCopiedCli] = createSignal(false);
+  const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   const copyCli = () => {
     void navigator.clipboard?.writeText(cliPreview());
@@ -107,32 +108,43 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
 
   const pickInputs = async () => {
     if (!isTauri()) return;
-    const picked = await pickInputPathsDialog(false);
-    if (picked.length > 0) {
-      setInputs(picked.join(", "));
-      const first = picked[0];
-      const base = first.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || "archive";
-      const dir = first.slice(0, Math.max(0, first.lastIndexOf("/")));
-      setOutput(`${dir || "."}/${base}.${format()}`);
+    try {
+      const picked = await pickInputPathsDialog(false);
+      if (picked.length > 0) {
+        setInputs(picked.join(", "));
+        const first = picked[0];
+        const base = first.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || "archive";
+        const sep = Math.max(first.lastIndexOf("/"), first.lastIndexOf("\\"));
+        const dir = sep > 0 ? first.slice(0, sep) : ".";
+        setOutput(`${dir}/${base}.${format()}`);
+      }
+    } catch (e) {
+      setErrMsg(String(e));
     }
   };
 
   const start = async () => {
     const list = inputs().split(",").map((s) => s.trim()).filter(Boolean);
     if (list.length === 0) return;
+    setErrMsg(null);
     if (isTauri()) {
-      const id = await taskEnqueueCompress(
-        list,
-        output(),
-        format(),
-        level(),
-        smartCompress(),
-        encrypt(),
-        encryptHeaders(),
-        gitignore(),
-        encrypt() ? password() : undefined,
-      );
-      props.onStarted(id);
+      try {
+        const id = await taskEnqueueCompress(
+          list,
+          output(),
+          format(),
+          level(),
+          smartCompress(),
+          encrypt(),
+          encryptHeaders(),
+          gitignore(),
+          encrypt() ? password() : undefined,
+        );
+        props.onStarted(id);
+      } catch (e) {
+        setErrMsg(String(e));
+        return;
+      }
     }
     props.onClose();
   };
@@ -152,6 +164,9 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
         </>
       }
     >
+      <Show when={errMsg()}>
+        {(m) => <Badge tone="danger">{m()}</Badge>}
+      </Show>
       <SegmentedControl
         ariaLabel={tr("Section", "Раздел")}
         value={tab()}
@@ -272,7 +287,10 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
 
       <Show when={tab() === "cli"}>
         <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", gap: "8px" }}>
-          <SegmentedControl
+          <Show when={errMsg()}>
+        {(m) => <Badge tone="danger">{m()}</Badge>}
+      </Show>
+      <SegmentedControl
             value={shell()}
             onChange={setShell}
             options={[

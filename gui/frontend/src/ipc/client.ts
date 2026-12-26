@@ -171,6 +171,7 @@ export async function taskEnqueueBatchConvert(
   level: number,
   verifyAfter: boolean,
   trashOriginals: boolean,
+  password?: string,
 ): Promise<string> {
   return invoke<string>("task_enqueue_batch_convert", {
     archives,
@@ -179,6 +180,7 @@ export async function taskEnqueueBatchConvert(
     level,
     verifyAfter,
     trashOriginals,
+    password: password || null,
   });
 }
 
@@ -255,11 +257,13 @@ export async function checkExtractConflicts(
   sessionId: number,
   nodeIds: number[],
   outputDir: string,
+  smartExtract?: string,
 ): Promise<ConflictItemDto[]> {
   return invoke<ConflictItemDto[]>("check_extract_conflicts", {
     sessionId,
     nodeIds,
     outputDir,
+    smartExtract: smartExtract ?? null,
   });
 }
 

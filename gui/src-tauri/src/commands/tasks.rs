@@ -35,11 +35,34 @@ pub fn task_enqueue_extract(
     trash_source: bool,
 ) -> Result<String, String> {
     let has_selection_filter = !node_ids.is_empty();
-    let (local_path, backend, session_pw, taint, entry_indices, paths) = {
+    let (
+        local_path,
+        name_hint,
+        backend,
+        session_pw,
+        taint,
+        entry_indices,
+        paths,
+        total_uncompressed,
+    ) = {
         let guard = state.sessions.lock();
         let sess = guard
             .get(&session_id)
             .ok_or_else(|| "session not found".to_owned())?;
+        let selected_nodes: Vec<u32> = if node_ids.is_empty() {
+            (1..sess.index.node_count())
+                .filter_map(|i| u32::try_from(i).ok())
+                .collect()
+        } else {
+            sess.index.collect_subtree_nodes(&node_ids)
+        };
+        let total_uncompressed = selected_nodes.iter().fold(0u64, |acc, &nid| {
+            sess.index
+                .nodes
+                .get(nid as usize)
+                .filter(|n| (n.flags & rsrar_vfs::FLAG_DIR) == 0)
+                .map_or(acc, |n| acc.saturating_add(n.uncompressed_size))
+        });
         let selected: Vec<u32> = if node_ids.is_empty() {
             Vec::new()
         } else {
@@ -50,11 +73,13 @@ pub fn task_enqueue_extract(
             .collect();
         (
             sess.local_path.clone(),
+            sess.name_hint.clone(),
             Arc::clone(&sess.backend),
             sess.password.clone(),
             sess.taint.clone(),
             selected,
             all_paths,
+            total_uncompressed,
         )
     };
 
@@ -74,7 +99,7 @@ pub fn task_enqueue_extract(
     let cfg = super::settings::settings_get();
     let ru = super::settings::is_russian_locale(&cfg);
     let prio = super::settings::configured_io_priority(&cfg);
-    let label = local_path
+    let label = name_hint
         .as_deref()
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
@@ -94,15 +119,21 @@ pub fn task_enqueue_extract(
                 }
             },
         );
-    let handle = state.queue.register(label, backend.len(), prio);
+    let compressed_len = backend.len();
+    let progress_total = if total_uncompressed > 0 {
+        total_uncompressed
+    } else {
+        compressed_len
+    };
+    let handle = state.queue.register(label, progress_total, prio);
     let task_id = handle.id.clone();
     let queue = Arc::clone(&state.queue);
     std::thread::spawn(move || {
         let _ = apply_current_thread_io_priority(prio);
         let res: Result<(), rsrar_core::CoreError> = (|| {
-            let reader = open_archive(backend, local_path.as_deref(), session_pw, None)?;
+            let reader = open_archive(backend, name_hint.as_deref(), session_pw, None)?;
             let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-            let arc_path = local_path
+            let arc_path = name_hint
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("archive.zip"));
             let raw_out = expand_user_path(&output_dir);
@@ -136,6 +167,7 @@ pub fn task_enqueue_extract(
                     ..Default::default()
                 },
             )?;
+            sink.set_compressed_hint(compressed_len);
             if (!has_selection_filter || !entry_indices.is_empty())
                 && let Err(e) = reader.extract_entries(
                     &entry_indices,
@@ -210,6 +242,28 @@ pub fn task_enqueue_compress(
     std::thread::spawn(move || {
         let _ = apply_current_thread_io_priority(prio);
         let res: Result<(), rsrar_core::CoreError> = (|| {
+            let total_input_bytes: u64 = inputs
+                .iter()
+                .map(|inp| {
+                    let p = expand_user_path(inp);
+                    if p.is_file() {
+                        p.metadata().map_or(0, |m| m.len())
+                    } else if p.is_dir() {
+                        WalkBuilder::new(&p)
+                            .git_ignore(respect_gitignore)
+                            .hidden(false)
+                            .build()
+                            .flatten()
+                            .filter(|e| e.path().is_file())
+                            .fold(0u64, |acc, e| {
+                                acc.saturating_add(e.metadata().map_or(0, |m| m.len()))
+                            })
+                    } else {
+                        0
+                    }
+                })
+                .fold(0u64, u64::saturating_add);
+            handle.telemetry.set_total_bytes(total_input_bytes);
             if let Some(parent) = resolved_output.parent()
                 && !parent.as_os_str().is_empty()
             {
@@ -434,9 +488,16 @@ pub fn task_enqueue_batch_convert(
     level: u8,
     verify_after: bool,
     trash_originals: bool,
+    password: Option<String>,
 ) -> Result<String, String> {
     let fmt =
         parse_format_flag(&target_format).ok_or_else(|| format!("unsupported: {target_format}"))?;
+    let secret = password
+        .filter(|s| !s.is_empty())
+        .map(SecretPassword::from_string);
+    if matches!(fmt, rsrar_core::ArchiveFormatId::RsrarVault) && secret.is_none() {
+        return Err("password is required for .rsrar vault conversion".to_owned());
+    }
     let cfg_now = super::settings::settings_get();
     let ru = super::settings::is_russian_locale(&cfg_now);
     let prio = super::settings::configured_io_priority(&cfg_now);
@@ -482,9 +543,9 @@ pub fn task_enqueue_batch_convert(
                         format: fmt,
                         method: None,
                         level: Some(level),
-                        password: None,
+                        password: secret.as_ref(),
                         keyfile: None,
-                        encrypt_headers: false,
+                        encrypt_headers: secret.is_some(),
                         argon2: Argon2Params::default(),
                     },
                 )?;
@@ -539,7 +600,7 @@ pub fn task_enqueue_batch_convert(
 
                 if verify_after {
                     let vb: Arc<dyn StorageBackend> = Arc::new(LocalFileBackend::open(&dst_path)?);
-                    let vr = open_archive(vb, Some(&dst_path), None, None)?;
+                    let vr = open_archive(vb, Some(&dst_path), secret.clone(), None)?;
                     let mut v_entries = Vec::new();
                     vr.scan_entries(
                         &mut |e| {

@@ -13,7 +13,9 @@ mod system_icons;
 
 use rsrar_core::SafeEntrySink;
 use rsrar_os_integration::is_distro_packaged;
+#[cfg(not(target_os = "macos"))]
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
+#[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -58,8 +60,32 @@ fn main() {
 
     let mut builder = tauri::Builder::default()
         .manage(initial_state)
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let _ = app.emit("rsrar://open-args", argv);
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let cwd_path = std::path::Path::new(&cwd);
+            let resolve = |raw: &str| {
+                let p = std::path::PathBuf::from(raw);
+                if p.is_absolute() { p } else { cwd_path.join(p) }
+            };
+            if let Some(pos) = argv.iter().position(|a| a == "--quick-extract")
+                && let Some(raw_target) = argv.get(pos + 1)
+            {
+                let target = resolve(raw_target);
+                let _ = commands::queue::open_quick_progress_window(app.clone());
+                spawn_quick_extract_job(app.clone(), target, false);
+                return;
+            }
+            let resolved_argv: Vec<String> = argv
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    if i > 0 && !a.starts_with('-') {
+                        resolve(a).display().to_string()
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect();
+            let _ = app.emit("rsrar://open-args", resolved_argv);
             if let Some(win) = app.get_webview_window("explorer") {
                 let _ = win.show();
                 let _ = win.set_focus();
@@ -92,6 +118,8 @@ fn main() {
             });
         })
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            system_icons::apply_macos_dock_icon();
             system_icons::prewarm_common_icons(&app.state::<AppState>());
             if let Some(win) = app.get_webview_window("explorer") {
                 #[cfg(target_os = "macos")]
@@ -113,83 +141,86 @@ fn main() {
                 }
             }
 
-            // Native system tray / macOS Menu Bar integration
-            let ru = commands::settings::is_russian_locale(&commands::settings::settings_get());
-            let item_open = MenuItemBuilder::with_id(
-                "open",
-                if ru {
-                    "Открыть rsrar"
-                } else {
-                    "Open rsrar"
-                },
-            )
-            .build(app)?;
-            let item_create = MenuItemBuilder::with_id(
-                "create",
-                if ru {
-                    "Создать архив..."
-                } else {
-                    "Create Archive..."
-                },
-            )
-            .build(app)?;
-            let item_convert = MenuItemBuilder::with_id(
-                "convert",
-                if ru {
-                    "Пакетный конвертер..."
-                } else {
-                    "Batch Convert..."
-                },
-            )
-            .build(app)?;
-            let item_quit =
-                MenuItemBuilder::with_id("quit", if ru { "Выход" } else { "Quit" }).build(app)?;
-            let menu = MenuBuilder::new(app)
-                .items(&[&item_open, &item_create, &item_convert, &item_quit])
-                .build()?;
+            // Native system tray integration (skipped on macOS to keep the menu bar uncluttered).
+            #[cfg(not(target_os = "macos"))]
+            {
+                let ru = commands::settings::is_russian_locale(&commands::settings::settings_get());
+                let item_open = MenuItemBuilder::with_id(
+                    "open",
+                    if ru {
+                        "Открыть rsrar"
+                    } else {
+                        "Open rsrar"
+                    },
+                )
+                .build(app)?;
+                let item_create = MenuItemBuilder::with_id(
+                    "create",
+                    if ru {
+                        "Создать архив..."
+                    } else {
+                        "Create Archive..."
+                    },
+                )
+                .build(app)?;
+                let item_convert = MenuItemBuilder::with_id(
+                    "convert",
+                    if ru {
+                        "Пакетный конвертер..."
+                    } else {
+                        "Batch Convert..."
+                    },
+                )
+                .build(app)?;
+                let item_quit = MenuItemBuilder::with_id("quit", if ru { "Выход" } else { "Quit" })
+                    .build(app)?;
+                let menu = MenuBuilder::new(app)
+                    .items(&[&item_open, &item_create, &item_convert, &item_quit])
+                    .build()?;
 
-            let mut tray = TrayIconBuilder::with_id("rsrar-tray")
-                .menu(&menu)
-                .tooltip(if ru {
-                    "rsrar — готово"
-                } else {
-                    "rsrar — ready"
-                })
-                .on_menu_event(|app_handle, event| {
-                    let id = event.id().as_ref();
-                    if id == "quit" {
-                        app_handle.exit(0);
-                        return;
-                    }
-                    if let Some(win) = app_handle.get_webview_window("explorer") {
-                        let _ = win.show();
-                        let _ = win.set_focus();
-                    }
-                    let _ = app_handle.emit("rsrar://tray-action", id);
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                        && let Some(win) = tray.app_handle().get_webview_window("explorer")
-                    {
-                        let _ = win.show();
-                        let _ = win.set_focus();
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
+                let mut tray = TrayIconBuilder::with_id("rsrar-tray")
+                    .menu(&menu)
+                    .tooltip(if ru {
+                        "rsrar — готово"
+                    } else {
+                        "rsrar — ready"
+                    })
+                    .on_menu_event(|app_handle, event| {
+                        let id = event.id().as_ref();
+                        if id == "quit" {
+                            app_handle.exit(0);
+                            return;
+                        }
+                        if let Some(win) = app_handle.get_webview_window("explorer") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                        let _ = app_handle.emit("rsrar://tray-action", id);
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                            && let Some(win) = tray.app_handle().get_webview_window("explorer")
+                        {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    });
+                if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
+                }
+                let _ = tray.build(app)?;
             }
-            let _ = tray.build(app)?;
 
             if let Some(qf) = quick_extract_target.clone() {
                 if let Some(win) = app.get_webview_window("explorer") {
                     let _ = win.hide();
                 }
                 let _ = commands::queue::open_quick_progress_window(app.handle().clone());
-                spawn_quick_extract_job(app.handle().clone(), qf);
+                spawn_quick_extract_job(app.handle().clone(), qf, true);
             }
             Ok(())
         })
@@ -289,36 +320,80 @@ fn try_fast_headless_extract(args: &[String]) -> bool {
     if md.len() > 4 * 1024 * 1024 {
         return false;
     }
+    let cfg = commands::settings::settings_get();
+    let taint = rsrar_security::read_taint_origin(&path);
+    let smart_mode = match cfg.default_smart_extract.as_str() {
+        "always" => rsrar_core::SmartExtractMode::Always,
+        "never" => rsrar_core::SmartExtractMode::Never,
+        _ => rsrar_core::SmartExtractMode::Auto,
+    };
     let Ok(backend) = rsrar_core::LocalFileBackend::open(&path) else {
         return false;
     };
+    let compressed_len = rsrar_core::StorageBackend::len(&backend);
     let Ok(reader) =
         rsrar_formats::open_archive(std::sync::Arc::new(backend), Some(&path), None, None)
     else {
         return false;
     };
     let base_dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let cancel = rsrar_core::CancelToken::new();
+    let mut paths = Vec::new();
+    if reader
+        .scan_entries(
+            &mut |e| {
+                paths.push(String::from_utf8_lossy(&e.raw_path).into_owned());
+                Ok(())
+            },
+            &cancel,
+        )
+        .is_err()
+    {
+        return false;
+    }
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let plan = rsrar_scheduler::plan_smart_extract(base_dir, &path, &refs, smart_mode);
     let Ok(sink) = rsrar_security::CapStdExtractionSink::new(
-        base_dir,
-        rsrar_security::ExtractionOptions::default(),
+        &plan.destination,
+        rsrar_security::ExtractionOptions {
+            skip_os_junk: cfg.skip_os_junk,
+            preserve_motw: cfg.preserve_motw,
+            allow_unsafe_links: cfg.allow_unsafe_links,
+            preserve_permissions: cfg.preserve_permissions,
+            taint_origin: taint,
+            quota: rsrar_security::QuotaConfig {
+                max_ratio: cfg.zip_bomb_max_ratio,
+                free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
     ) else {
         return false;
     };
-    reader
-        .extract_entries(
-            &[],
-            &sink,
-            &rsrar_core::NullProgressSink,
-            &rsrar_core::CancelToken::new(),
-        )
-        .is_ok()
+    sink.set_compressed_hint(compressed_len);
+    if reader
+        .extract_entries(&[], &sink, &rsrar_core::NullProgressSink, &cancel)
+        .is_err()
+    {
+        sink.rollback();
+        return false;
+    }
+    true
 }
 
 /// Runs a larger (`> 4 MiB`) `--quick-extract` job with the floating `quick-progress` mini window.
-fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf) {
+fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf, exit_on_finish: bool) {
     let queue = std::sync::Arc::clone(&app.state::<AppState>().queue);
     let total = path.metadata().map_or(0, |m| m.len());
-    let ru = commands::settings::is_russian_locale(&commands::settings::settings_get());
+    let cfg = commands::settings::settings_get();
+    let ru = commands::settings::is_russian_locale(&cfg);
+    let taint = rsrar_security::read_taint_origin(&path);
+    let smart_mode = match cfg.default_smart_extract.as_str() {
+        "always" => rsrar_core::SmartExtractMode::Always,
+        "never" => rsrar_core::SmartExtractMode::Never,
+        _ => rsrar_core::SmartExtractMode::Auto,
+    };
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or(if ru {
         "архива"
     } else {
@@ -336,6 +411,7 @@ fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf) {
     std::thread::spawn(move || {
         let res: Result<(), rsrar_core::CoreError> = (|| {
             let backend = rsrar_core::LocalFileBackend::open(&path)?;
+            let compressed_len = rsrar_core::StorageBackend::len(&backend);
             let reader =
                 rsrar_formats::open_archive(std::sync::Arc::new(backend), Some(&path), None, None)?;
             let base_dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
@@ -348,16 +424,24 @@ fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf) {
                 &handle.cancel,
             )?;
             let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-            let plan = rsrar_scheduler::plan_smart_extract(
-                base_dir,
-                &path,
-                &refs,
-                rsrar_core::SmartExtractMode::Auto,
-            );
+            let plan = rsrar_scheduler::plan_smart_extract(base_dir, &path, &refs, smart_mode);
             let sink = rsrar_security::CapStdExtractionSink::new(
                 &plan.destination,
-                rsrar_security::ExtractionOptions::default(),
+                rsrar_security::ExtractionOptions {
+                    skip_os_junk: cfg.skip_os_junk,
+                    preserve_motw: cfg.preserve_motw,
+                    allow_unsafe_links: cfg.allow_unsafe_links,
+                    preserve_permissions: cfg.preserve_permissions,
+                    taint_origin: taint,
+                    quota: rsrar_security::QuotaConfig {
+                        max_ratio: cfg.zip_bomb_max_ratio,
+                        free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
             )?;
+            sink.set_compressed_hint(compressed_len);
             if let Err(e) = reader.extract_entries(&[], &sink, &*handle.telemetry, &handle.cancel) {
                 sink.rollback();
                 return Err(e);
@@ -367,8 +451,10 @@ fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf) {
         match res {
             Ok(()) => {
                 queue.mark_completed(&handle.id);
-                std::thread::sleep(std::time::Duration::from_millis(650));
-                app.exit(0);
+                if exit_on_finish {
+                    std::thread::sleep(std::time::Duration::from_millis(650));
+                    app.exit(0);
+                }
             }
             Err(e) => queue.mark_failed(&handle.id, e.to_string()),
         }

@@ -130,6 +130,21 @@ impl ContainerHeader {
         let t_cost = u32::from_le_bytes([raw[14], raw[15], raw[16], raw[17]]);
         let p_cost = u16::from_le_bytes([raw[18], raw[19]]);
         let chunk_size = u32::from_le_bytes([raw[20], raw[21], raw[22], raw[23]]);
+        if !(8..=2_097_152).contains(&m_cost_kib) {
+            return Err(CoreError::CorruptData(format!(
+                "invalid .rsrar Argon2id memory cost: {m_cost_kib} KiB"
+            )));
+        }
+        if !(1..=32).contains(&t_cost) {
+            return Err(CoreError::CorruptData(format!(
+                "invalid .rsrar Argon2id time cost: {t_cost}"
+            )));
+        }
+        if !(1..=64).contains(&p_cost) {
+            return Err(CoreError::CorruptData(format!(
+                "invalid .rsrar Argon2id parallelism: {p_cost}"
+            )));
+        }
         if !(1024..=64 * 1024 * 1024).contains(&chunk_size) {
             return Err(CoreError::CorruptData(format!(
                 "invalid .rsrar chunk size: {chunk_size}"
@@ -342,5 +357,33 @@ mod tests {
         let mut dec3 = RsrarDecryptReader::open(&reordered[..], &pw, Some(&kf)).unwrap();
         let mut out3 = Vec::new();
         assert!(dec3.read_to_end(&mut out3).is_err());
+    }
+
+    #[test]
+    fn rejects_excessive_argon2_header_costs() {
+        let mut hdr = ContainerHeader::new_random(
+            CipherId::ChaCha20Poly1305,
+            0,
+            Argon2Params {
+                m_cost_kib: u32::MAX,
+                t_cost: 3,
+                p_cost: 4,
+            },
+            4096,
+        )
+        .unwrap();
+        assert!(ContainerHeader::decode(&hdr.encode()).is_err());
+        hdr.argon2 = Argon2Params {
+            m_cost_kib: 1024,
+            t_cost: 99,
+            p_cost: 4,
+        };
+        assert!(ContainerHeader::decode(&hdr.encode()).is_err());
+        hdr.argon2 = Argon2Params {
+            m_cost_kib: 1024,
+            t_cost: 1,
+            p_cost: 128,
+        };
+        assert!(ContainerHeader::decode(&hdr.encode()).is_err());
     }
 }

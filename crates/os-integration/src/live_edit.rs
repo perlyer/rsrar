@@ -27,7 +27,7 @@ pub struct LiveEditWatchHandle {
     pub sandbox_dir: PathBuf,
     pub temp_file: PathBuf,
     stop: Arc<AtomicBool>,
-    _watcher: notify::RecommendedWatcher,
+    watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl std::fmt::Debug for LiveEditWatchHandle {
@@ -42,6 +42,8 @@ impl std::fmt::Debug for LiveEditWatchHandle {
 impl Drop for LiveEditWatchHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        drop(self.watcher.take());
+        let _ = std::fs::remove_dir_all(&self.sandbox_dir);
     }
 }
 
@@ -90,7 +92,25 @@ where
         let Ok(_event) = res else {
             return;
         };
-        // Debounce rapid bursts from atomic rename saves (250 ms).
+        let Ok(bytes) = std::fs::read(&watch_target) else {
+            return;
+        };
+        let digest = blake3::hash(&bytes);
+        let new_bytes = *digest.as_bytes();
+        let changed = {
+            let mut prev = hash_ref.lock();
+            if *prev == new_bytes {
+                false
+            } else {
+                *prev = new_bytes;
+                true
+            }
+        };
+        if !changed {
+            return;
+        }
+        // Debounce rapid duplicate change emissions (250 ms) only after a real hash change,
+        // so atomic-save `.tmp` creation events never swallow the subsequent rename event.
         {
             let mut last = emit_ref.lock();
             if last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
@@ -98,22 +118,13 @@ where
             }
             *last = Some(Instant::now());
         }
-        let Ok(bytes) = std::fs::read(&watch_target) else {
-            return;
-        };
-        let digest = blake3::hash(&bytes);
-        let new_bytes = *digest.as_bytes();
-        let mut prev = hash_ref.lock();
-        if *prev != new_bytes {
-            *prev = new_bytes;
-            on_change(LiveEditChangeEvent {
-                session_id,
-                node_id,
-                archive_path: archive_path.clone(),
-                temp_file_path: watch_target.clone(),
-                new_blake3_hex: digest.to_hex().to_string(),
-            });
-        }
+        on_change(LiveEditChangeEvent {
+            session_id,
+            node_id,
+            archive_path: archive_path.clone(),
+            temp_file_path: watch_target.clone(),
+            new_blake3_hex: digest.to_hex().to_string(),
+        });
     })
     .map_err(|e| CoreError::Io(std::io::Error::other(format!("notify init: {e}"))))?;
 
@@ -125,7 +136,7 @@ where
         sandbox_dir,
         temp_file,
         stop,
-        _watcher: watcher,
+        watcher: Some(watcher),
     })
 }
 

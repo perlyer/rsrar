@@ -132,7 +132,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   height={28}
                   alt="rsrar"
                   draggable={false}
-                  style={{ width: "28px", height: "28px", "border-radius": "7px", "flex-shrink": 0 }}
+                  style={{ width: "28px", height: "28px", "object-fit": "contain", "flex-shrink": 0 }}
                   onError={() => setIconErr(true)}
                 />
               </Show>

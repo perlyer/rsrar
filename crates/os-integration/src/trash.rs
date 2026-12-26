@@ -171,7 +171,9 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
     }
 
     let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let wide = encode_double_nul_utf16(&abs.to_string_lossy());
+    let abs_str = abs.to_string_lossy();
+    let stripped = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
+    let wide = encode_double_nul_utf16(stripped);
 
     // SAFETY: Standard COM IFileOperation deletion with FOF_ALLOWUNDO (Recycle Bin).
     unsafe {
@@ -299,8 +301,44 @@ fn move_to_trash_linux(path: &Path) -> Result<(), CoreError> {
         now.second()
     );
     let trashinfo = format_freedesktop_trashinfo(&abs, &dt);
-    std::fs::write(info_dir.join(format!("{dest_name}.trashinfo")), trashinfo)?;
-    std::fs::rename(&abs, files_dir.join(&dest_name))?;
+    let info_path = info_dir.join(format!("{dest_name}.trashinfo"));
+    let dst_path = files_dir.join(&dest_name);
+    std::fs::write(&info_path, trashinfo)?;
+    if let Err(err) = std::fs::rename(&abs, &dst_path) {
+        if err.raw_os_error() == Some(libc::EXDEV) {
+            let copy_res = if abs.is_dir() {
+                copy_dir_recursive(&abs, &dst_path).and_then(|()| std::fs::remove_dir_all(&abs))
+            } else {
+                std::fs::copy(&abs, &dst_path)
+                    .map(|_| ())
+                    .and_then(|()| std::fs::remove_file(&abs))
+            };
+            if let Err(e) = copy_res {
+                let _ = std::fs::remove_file(&info_path);
+                let _ = std::fs::remove_file(&dst_path);
+                let _ = std::fs::remove_dir_all(&dst_path);
+                return Err(e.into());
+            }
+        } else {
+            let _ = std::fs::remove_file(&info_path);
+            return Err(err.into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { type SessionMeta, modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
@@ -27,38 +27,55 @@ function fileNameOf(source: string): string {
 
 export function TitlebarTabs(props: TitlebarTabsProps) {
   const activeSession = () => props.tabs.find((t) => t.id === props.activeTabId)?.session ?? null;
+  const tabIds = createMemo(
+    () => props.tabs.map((t) => t.id),
+    [] as string[],
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
+  );
+  const tabMap = createMemo(() => {
+    const m = new Map<string, TabHeaderInfo>();
+    for (const t of props.tabs) m.set(t.id, t);
+    return m;
+  });
 
   return (
     <header class="titlebar">
       <div class="tab-strip" role="tablist" aria-label={tr("Archive tabs", "Вкладки архивов")}>
-        <For each={props.tabs}>
-          {(tab) => {
-            const name = () => (tab.session ? fileNameOf(tab.session.source) : tr("New Tab", "Новая вкладка"));
+        <For each={tabIds()}>
+          {(id) => {
+            const tab = createMemo(() => tabMap().get(id));
             return (
-              <div
-                role="tab"
-                aria-selected={tab.id === props.activeTabId}
-                class={`tab-item ${tab.id === props.activeTabId ? "active" : ""}`}
-                onClick={() => props.onSelectTab(tab.id)}
-              >
-                <Show when={tab.session}>
-                  <SystemFileIcon name={name()} size={14} />
-                </Show>
-                <span class="tab-label">{name()}</span>
-                <Show when={props.tabs.length > 1}>
-                  <button
-                    type="button"
-                    class="tab-close"
-                    aria-label={tr("Close tab", "Закрыть вкладку")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      props.onCloseTab(tab.id);
-                    }}
-                  >
-                    <XIcon size={11} />
-                  </button>
-                </Show>
-              </div>
+              <Show when={tab()}>
+                {(t) => {
+                  const name = () => (t().session ? fileNameOf(t().session!.source) : tr("New Tab", "Новая вкладка"));
+                  return (
+                    <div
+                      role="tab"
+                      aria-selected={id === props.activeTabId}
+                      class={`tab-item ${id === props.activeTabId ? "active" : ""}`}
+                      onClick={() => props.onSelectTab(id)}
+                    >
+                      <Show when={t().session}>
+                        <SystemFileIcon name={name()} size={14} />
+                      </Show>
+                      <span class="tab-label">{name()}</span>
+                      <Show when={tabIds().length > 1}>
+                        <button
+                          type="button"
+                          class="tab-close"
+                          aria-label={tr("Close tab", "Закрыть вкладку")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onCloseTab(id);
+                          }}
+                        >
+                          <XIcon size={11} />
+                        </button>
+                      </Show>
+                    </div>
+                  );
+                }}
+              </Show>
             );
           }}
         </For>

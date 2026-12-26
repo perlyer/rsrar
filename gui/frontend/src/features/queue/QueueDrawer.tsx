@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { formatBytes } from "../../ipc/formatters";
 import { type TaskSnapshot, isTauri, modKey, openQuickProgressWindow, taskControl } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
@@ -16,6 +16,18 @@ function isFinished(status: TaskSnapshot["status"]): boolean {
 }
 
 export function QueueDrawer(props: QueueDrawerProps) {
+  // Stable ID list prevents SolidJS `<For>` from tearing down `.queue-row` buttons on telemetry ticks.
+  const taskIds = createMemo(
+    () => props.tasks.map((t) => t.id),
+    [] as string[],
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
+  );
+  const taskMap = createMemo(() => {
+    const m = new Map<string, TaskSnapshot>();
+    for (const t of props.tasks) m.set(t.id, t);
+    return m;
+  });
+
   const pct = (t: TaskSnapshot) =>
     t.bytes_total > 0 ? Math.min(100, (t.bytes_done / t.bytes_total) * 100) : t.status === "completed" ? 100 : 0;
 
@@ -86,57 +98,64 @@ export function QueueDrawer(props: QueueDrawerProps) {
       </div>
 
       <Show
-        when={props.tasks.length > 0}
+        when={taskIds().length > 0}
         fallback={<span style={{ color: "var(--text-muted)", "font-size": "12px", padding: "4px 2px" }}>{tr("No active operations", "Очередь операций пуста")}</span>}
       >
-        <For each={props.tasks}>
-          {(t) => (
-            <div class="queue-row">
-              <div class="queue-row-main">
-                <div style={{ display: "flex", "align-items": "center", gap: "8px", "min-width": 0 }}>
-                  <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap", "font-weight": 500 }}>
-                    {t.label}
-                  </span>
-                  <Badge tone={tone(t.status)}>{statusLabel(t.status)}</Badge>
-                </div>
-                <div class="progress-track">
-                  <div
-                    class={`progress-fill ${t.status === "running" ? "progress-fill--running" : t.status === "completed" ? "progress-fill--ok" : t.status === "failed" ? "progress-fill--danger" : ""}`.trim()}
-                    style={{ transform: `scaleX(${pct(t) / 100})` }}
-                  />
-                </div>
-                <Show when={t.status === "completed"}>
-                  <span style={{ color: "var(--text-muted)", "font-size": "11px" }}>{completedSummary(t)}</span>
-                </Show>
-                <Show when={t.error}>
-                  <span style={{ color: "var(--status-danger)", "font-size": "11px" }}>{t.error}</span>
-                </Show>
-              </div>
-              <SparklineCanvas speeds={t.speed_history} ratios={t.ratio_history} width={120} height={24} />
-              <span class="tabular" style={{ "font-size": "11px", color: "var(--text-secondary)", "min-width": "72px", "text-align": "right" }}>
-                {t.status === "running" ? `${formatBytes(t.speed_bps)}/s` : `${pct(t).toFixed(0)}%`}
-              </span>
-              <Show when={t.status === "running" || t.status === "paused"}>
-                <IconButton
-                  label={t.status === "paused" ? tr("Resume", "Продолжить") : tr("Pause", "Пауза")}
-                  size="sm"
-                  onClick={() => void taskControl(t.id, t.status === "paused" ? "resume" : "pause")}
-                >
-                  <Show when={t.status === "paused"} fallback={<PauseIcon size={13} />}>
-                    <PlayIcon size={13} />
-                  </Show>
-                </IconButton>
-                <IconButton label={tr("Cancel task", "Отменить задачу")} size="sm" onClick={() => void taskControl(t.id, "cancel")}>
-                  <XIcon size={13} />
-                </IconButton>
+        <For each={taskIds()}>
+          {(id) => {
+            const task = createMemo(() => taskMap().get(id));
+            return (
+              <Show when={task()}>
+                {(t) => (
+                  <div class="queue-row">
+                    <div class="queue-row-main">
+                      <div style={{ display: "flex", "align-items": "center", gap: "8px", "min-width": 0 }}>
+                        <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap", "font-weight": 500 }}>
+                          {t().label}
+                        </span>
+                        <Badge tone={tone(t().status)}>{statusLabel(t().status)}</Badge>
+                      </div>
+                      <div class="progress-track">
+                        <div
+                          class={`progress-fill ${t().status === "running" ? "progress-fill--running" : t().status === "completed" ? "progress-fill--ok" : t().status === "failed" ? "progress-fill--danger" : ""}`.trim()}
+                          style={{ transform: `scaleX(${pct(t()) / 100})` }}
+                        />
+                      </div>
+                      <Show when={t().status === "completed"}>
+                        <span style={{ color: "var(--text-muted)", "font-size": "11px" }}>{completedSummary(t())}</span>
+                      </Show>
+                      <Show when={t().error}>
+                        <span style={{ color: "var(--status-danger)", "font-size": "11px" }}>{t().error}</span>
+                      </Show>
+                    </div>
+                    <SparklineCanvas speeds={t().speed_history} ratios={t().ratio_history} width={120} height={24} />
+                    <span class="tabular" style={{ "font-size": "11px", color: "var(--text-secondary)", "min-width": "72px", "text-align": "right" }}>
+                      {t().status === "running" ? `${formatBytes(t().speed_bps)}/s` : `${pct(t()).toFixed(0)}%`}
+                    </span>
+                    <Show when={t().status === "running" || t().status === "paused"}>
+                      <IconButton
+                        label={t().status === "paused" ? tr("Resume", "Продолжить") : tr("Pause", "Пауза")}
+                        size="sm"
+                        onClick={() => void taskControl(id, t().status === "paused" ? "resume" : "pause")}
+                      >
+                        <Show when={t().status === "paused"} fallback={<PauseIcon size={13} />}>
+                          <PlayIcon size={13} />
+                        </Show>
+                      </IconButton>
+                      <IconButton label={tr("Cancel task", "Отменить задачу")} size="sm" onClick={() => void taskControl(id, "cancel")}>
+                        <XIcon size={13} />
+                      </IconButton>
+                    </Show>
+                    <Show when={isFinished(t().status)}>
+                      <IconButton label={tr("Dismiss", "Убрать из списка")} size="sm" onClick={() => handleDismissRow(id)}>
+                        <XIcon size={13} />
+                      </IconButton>
+                    </Show>
+                  </div>
+                )}
               </Show>
-              <Show when={isFinished(t.status)}>
-                <IconButton label={tr("Dismiss", "Убрать из списка")} size="sm" onClick={() => handleDismissRow(t.id)}>
-                  <XIcon size={13} />
-                </IconButton>
-              </Show>
-            </div>
-          )}
+            );
+          }}
         </For>
       </Show>
     </div>

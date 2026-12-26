@@ -193,6 +193,9 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
       })
         .then(async (res) => {
           if (mySeq !== reqSeq) return;
+          if (!res.ok) {
+            throw new Error((await res.text()) || `HTTP ${res.status}`);
+          }
           const buf = new Uint8Array(await res.arrayBuffer());
           if (mySeq !== reqSeq) return;
 

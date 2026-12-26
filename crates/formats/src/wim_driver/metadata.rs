@@ -235,9 +235,18 @@ pub fn read_wim_resource(
         .map_err(|_| CoreError::CorruptData("WIM resource too large".to_owned()))?;
     let orig_size = usize::try_from(res.original_size)
         .map_err(|_| CoreError::CorruptData("WIM original size too large".to_owned()))?;
-    if orig_size > 512 * 1024 * 1024 {
+    if orig_size > 512 * 1024 * 1024 || size_in_wim > 512 * 1024 * 1024 {
         return Err(CoreError::Unsupported(
             "WIM resource exceeds 512 MiB pure-Rust limit".to_owned(),
+        ));
+    }
+    if res
+        .offset
+        .checked_add(res.size_in_wim)
+        .is_none_or(|end| end > backend.len())
+    {
+        return Err(CoreError::CorruptData(
+            "WIM resource extends past end of archive".to_owned(),
         ));
     }
 

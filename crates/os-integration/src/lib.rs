@@ -24,9 +24,9 @@ pub use drag_out::start_macos_drag_session;
 #[cfg(target_os = "windows")]
 pub use drag_out::start_windows_drag_session;
 pub use drag_out::{
-    DragOutMode, DragPromiseItem, DragSessionOutcome, LAZY_DRAG_THRESHOLD_BYTES,
-    build_cf_hdrop_payload, build_file_group_descriptor_w, create_drag_session_dir,
-    drag_staging_root, select_drag_mode, sweep_stale_drag_sessions,
+    DragOutMode, DragPromiseItem, DragSessionOutcome, FulfillPromiseFn, LAZY_DRAG_THRESHOLD_BYTES,
+    ReadPromiseBytesFn, build_cf_hdrop_payload, build_file_group_descriptor_w,
+    create_drag_session_dir, drag_staging_root, select_drag_mode, sweep_stale_drag_sessions,
 };
 pub use env_hygiene::{
     app_config_dir, consume_secret_env, expand_user_path, is_distro_packaged,

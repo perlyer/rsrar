@@ -25,41 +25,51 @@ fn lookup_entry_reader(
         .entry_indices
         .get(node_id as usize)
         .copied()
-        .unwrap_or(node_id);
+        .ok_or_else(|| "node not found".to_owned())?;
+    if entry_idx == u32::MAX {
+        return Err("entry has no backing stream".to_owned());
+    }
     let name = sess.index.decoded_name(node_id);
     Ok((Arc::clone(&sess.reader), entry_idx, name))
 }
 
 #[tauri::command]
-pub fn search_inside_contents(
+pub async fn search_inside_contents(
     state: tauri::State<'_, AppState>,
     session_id: u32,
     pattern: String,
 ) -> Result<Vec<ContentSearchHit>, String> {
-    let guard = state.sessions.lock();
-    let sess = guard
-        .get(&session_id)
-        .ok_or_else(|| "session not found".to_owned())?;
-    let targets: Vec<(u32, String)> = (1..sess.index.node_count())
-        .filter_map(|i| {
-            let nid = u32::try_from(i).ok()?;
-            let eidx = sess.index.entry_indices.get(i).copied()?;
-            if eidx == u32::MAX {
-                return None;
-            }
-            Some((eidx, sess.index.full_path(nid)))
-        })
-        .collect();
-    search_archive_contents(
-        &*sess.reader,
-        &targets,
-        &ContentSearchQuery {
-            pattern,
-            ..Default::default()
-        },
-        &CancelToken::new(),
-    )
-    .map_err(|e| e.to_string())
+    let (reader, targets) = {
+        let guard = state.sessions.lock();
+        let sess = guard
+            .get(&session_id)
+            .ok_or_else(|| "session not found".to_owned())?;
+        let targets: Vec<(u32, String)> = (1..sess.index.node_count())
+            .filter_map(|i| {
+                let nid = u32::try_from(i).ok()?;
+                let eidx = sess.index.entry_indices.get(i).copied()?;
+                if eidx == u32::MAX {
+                    return None;
+                }
+                Some((eidx, sess.index.full_path(nid)))
+            })
+            .collect();
+        (Arc::clone(&sess.reader), targets)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        search_archive_contents(
+            &*reader,
+            &targets,
+            &ContentSearchQuery {
+                pattern,
+                ..Default::default()
+            },
+            &CancelToken::new(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -24,10 +24,15 @@ pub fn build_cf_hdrop_payload(paths: &[PathBuf]) -> Vec<u8> {
 }
 
 /// Encodes a Win32 `FILEGROUPDESCRIPTORW` payload (`cItems: u32` + 592-byte `FILEDESCRIPTORW` rows).
-pub fn build_file_group_descriptor_w(items: &[(&str, u64, Option<i64>)]) -> Vec<u8> {
-    const FD_FILESIZE: u32 = 0x0040;
+///
+/// Each tuple is `(relative_path, size, mtime_unix, is_dir)`.
+pub fn build_file_group_descriptor_w(items: &[(&str, u64, Option<i64>, bool)]) -> Vec<u8> {
+    const FD_ATTRIBUTES: u32 = 0x0004;
     const FD_WRITESTIME: u32 = 0x0020;
+    const FD_FILESIZE: u32 = 0x0040;
     const FD_PROGRESSUI: u32 = 0x4000;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x0080;
     const RECORD_SIZE: usize = 592;
     const FILENAME_OFFSET: usize = 72;
     const MAX_FILENAME_UTF16: usize = 260;
@@ -36,9 +41,15 @@ pub fn build_file_group_descriptor_w(items: &[(&str, u64, Option<i64>)]) -> Vec<
     let mut out = Vec::with_capacity(4 + items.len() * RECORD_SIZE);
     out.extend_from_slice(&count.to_le_bytes());
 
-    for &(name, size, mtime_unix) in items {
+    for &(rel_path, size, mtime_unix, is_dir) in items {
         let mut rec = [0u8; RECORD_SIZE];
-        let mut flags = FD_FILESIZE | FD_PROGRESSUI;
+        let mut flags = FD_ATTRIBUTES | FD_PROGRESSUI;
+        let attrs = if is_dir {
+            FILE_ATTRIBUTE_DIRECTORY
+        } else {
+            flags |= FD_FILESIZE;
+            FILE_ATTRIBUTE_NORMAL
+        };
         if let Some(unix) = mtime_unix {
             flags |= FD_WRITESTIME;
             let ft = if unix >= 0 {
@@ -60,16 +71,21 @@ pub fn build_file_group_descriptor_w(items: &[(&str, u64, Option<i64>)]) -> Vec<
         if let Some(s) = rec.get_mut(0..4) {
             s.copy_from_slice(&flags.to_le_bytes());
         }
-        let size_hi = u32::try_from(size >> 32).unwrap_or(0);
-        let size_lo = u32::try_from(size & 0xFFFF_FFFF).unwrap_or(0);
-        if let Some(s) = rec.get_mut(64..68) {
-            s.copy_from_slice(&size_hi.to_le_bytes());
+        if let Some(s) = rec.get_mut(4..8) {
+            s.copy_from_slice(&attrs.to_le_bytes());
         }
-        if let Some(s) = rec.get_mut(68..72) {
-            s.copy_from_slice(&size_lo.to_le_bytes());
+        if !is_dir {
+            let size_hi = u32::try_from(size >> 32).unwrap_or(0);
+            let size_lo = u32::try_from(size & 0xFFFF_FFFF).unwrap_or(0);
+            if let Some(s) = rec.get_mut(64..68) {
+                s.copy_from_slice(&size_hi.to_le_bytes());
+            }
+            if let Some(s) = rec.get_mut(68..72) {
+                s.copy_from_slice(&size_lo.to_le_bytes());
+            }
         }
-        let safe_name = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        for (i, unit) in safe_name
+        let safe_rel = sanitize_win_rel_path(rel_path);
+        for (i, unit) in safe_rel
             .encode_utf16()
             .take(MAX_FILENAME_UTF16 - 1)
             .enumerate()
@@ -82,4 +98,15 @@ pub fn build_file_group_descriptor_w(items: &[(&str, u64, Option<i64>)]) -> Vec<
         out.extend_from_slice(&rec);
     }
     out
+}
+
+fn sanitize_win_rel_path(raw: &str) -> String {
+    let mut parts = Vec::new();
+    for seg in raw.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            continue;
+        }
+        parts.push(seg);
+    }
+    parts.join("\\")
 }

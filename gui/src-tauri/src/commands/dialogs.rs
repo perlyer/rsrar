@@ -5,12 +5,10 @@
 
 /// Opens a native OS file-picker dialog to select a single archive.
 #[tauri::command]
-pub fn pick_archive_file_dialog(app: tauri::AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_archive_file_dialog(app: tauri::AppHandle) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
-        use std::sync::mpsc;
-
-        let (tx, rx) = mpsc::channel::<Option<String>>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
         app.run_on_main_thread(move || {
             let selected = objc2::MainThreadMarker::new().and_then(|mtm| {
                 let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
@@ -26,7 +24,7 @@ pub fn pick_archive_file_dialog(app: tauri::AppHandle) -> Result<Option<String>,
             let _ = tx.send(selected);
         })
         .map_err(|e| e.to_string())?;
-        Ok(rx.recv().ok().flatten())
+        Ok(rx.await.ok().flatten())
     }
     #[cfg(target_os = "linux")]
     {
@@ -36,14 +34,20 @@ pub fn pick_archive_file_dialog(app: tauri::AppHandle) -> Result<Option<String>,
         } else {
             "--title=Open Archive"
         };
-        Ok(run_linux_picker(&["--file-selection", title])
-            .into_iter()
-            .next())
+        tauri::async_runtime::spawn_blocking(move || {
+            run_linux_picker(&["--file-selection", title])
+                .into_iter()
+                .next()
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        Ok(run_windows_picker(false, false).into_iter().next())
+        tauri::async_runtime::spawn_blocking(|| run_windows_picker(false, false).into_iter().next())
+            .await
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
@@ -54,12 +58,10 @@ pub fn pick_archive_file_dialog(app: tauri::AppHandle) -> Result<Option<String>,
 
 /// Opens a native OS folder-picker dialog allowing directory creation.
 #[tauri::command]
-pub fn pick_directory_dialog(app: tauri::AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_directory_dialog(app: tauri::AppHandle) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
-        use std::sync::mpsc;
-
-        let (tx, rx) = mpsc::channel::<Option<String>>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
         app.run_on_main_thread(move || {
             let selected = objc2::MainThreadMarker::new().and_then(|mtm| {
                 let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
@@ -76,7 +78,7 @@ pub fn pick_directory_dialog(app: tauri::AppHandle) -> Result<Option<String>, St
             let _ = tx.send(selected);
         })
         .map_err(|e| e.to_string())?;
-        Ok(rx.recv().ok().flatten())
+        Ok(rx.await.ok().flatten())
     }
     #[cfg(target_os = "linux")]
     {
@@ -86,16 +88,20 @@ pub fn pick_directory_dialog(app: tauri::AppHandle) -> Result<Option<String>, St
         } else {
             "--title=Select Folder"
         };
-        Ok(
+        tauri::async_runtime::spawn_blocking(move || {
             run_linux_picker(&["--file-selection", "--directory", title])
                 .into_iter()
-                .next(),
-        )
+                .next()
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        Ok(run_windows_picker(true, false).into_iter().next())
+        tauri::async_runtime::spawn_blocking(|| run_windows_picker(true, false).into_iter().next())
+            .await
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
@@ -106,15 +112,13 @@ pub fn pick_directory_dialog(app: tauri::AppHandle) -> Result<Option<String>, St
 
 /// Opens a native OS multi-selection dialog for files (and optionally folders).
 #[tauri::command]
-pub fn pick_input_paths_dialog(
+pub async fn pick_input_paths_dialog(
     app: tauri::AppHandle,
     archives_only: bool,
 ) -> Result<Vec<String>, String> {
     #[cfg(target_os = "macos")]
     {
-        use std::sync::mpsc;
-
-        let (tx, rx) = mpsc::channel::<Vec<String>>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
         app.run_on_main_thread(move || {
             let selected = objc2::MainThreadMarker::new().map_or_default(|mtm| {
                 let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
@@ -138,7 +142,7 @@ pub fn pick_input_paths_dialog(
             let _ = tx.send(selected);
         })
         .map_err(|e| e.to_string())?;
-        Ok(rx.recv().unwrap_or_default())
+        Ok(rx.await.unwrap_or_default())
     }
     #[cfg(target_os = "linux")]
     {
@@ -148,17 +152,18 @@ pub fn pick_input_paths_dialog(
         } else {
             "--title=Select Files"
         };
-        Ok(run_linux_picker(&[
-            "--file-selection",
-            "--multiple",
-            "--separator=\n",
-            title,
-        ]))
+        tauri::async_runtime::spawn_blocking(move || {
+            run_linux_picker(&["--file-selection", "--multiple", "--separator=\n", title])
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
     #[cfg(target_os = "windows")]
     {
         let _ = (app, archives_only);
-        Ok(run_windows_picker(false, true))
+        tauri::async_runtime::spawn_blocking(|| run_windows_picker(false, true))
+            .await
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
@@ -206,11 +211,11 @@ fn run_windows_picker(directory: bool, multiple: bool) -> Vec<String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let script = if directory {
-        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.WriteLine($d.SelectedPath) }"
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.WriteLine($d.SelectedPath) }"
     } else if multiple {
-        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; if ($d.ShowDialog() -eq 'OK') { $d.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) } }"
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; if ($d.ShowDialog() -eq 'OK') { $d.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) } }"
     } else {
-        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.WriteLine($d.FileName) }"
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.WriteLine($d.FileName) }"
     };
     if let Ok(out) = std::process::Command::new("powershell")
         .creation_flags(CREATE_NO_WINDOW)

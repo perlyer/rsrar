@@ -7,10 +7,20 @@
 use std::io::{self, BufWriter};
 use std::path::PathBuf;
 
+use rsrar_core::CoreError;
 use rsrar_worker_sandbox::{
-    WorkerRequest, WorkerResponse, engage_sandbox_jail, inspect_rar_readonly, read_frame,
-    run_sandbox_self_test, stream_extract_rar_readonly, write_frame,
+    WorkerErrorKind, WorkerRequest, WorkerResponse, engage_sandbox_jail, inspect_rar_readonly,
+    read_frame, run_sandbox_self_test, stream_extract_rar_readonly, write_frame,
 };
+
+const fn classify_error(err: &CoreError) -> WorkerErrorKind {
+    match err {
+        CoreError::PasswordRequired | CoreError::AuthFailed(_) => WorkerErrorKind::AuthFailed,
+        CoreError::NotFound(_) => WorkerErrorKind::NotFound,
+        CoreError::CorruptData(_) => WorkerErrorKind::Corrupt,
+        _ => WorkerErrorKind::Worker,
+    }
+}
 
 fn parse_archive_arg() -> Option<PathBuf> {
     let mut args = std::env::args_os().skip(1);
@@ -26,6 +36,7 @@ fn main() {
     let archive_path = parse_archive_arg();
     let jail = engage_sandbox_jail(archive_path.as_deref());
     let sandbox_active = jail.as_ref().is_ok_and(|s| s.active);
+    let jail_err = jail.as_ref().err().map(ToString::to_string);
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -59,6 +70,16 @@ fn main() {
                 );
             }
             WorkerRequest::InspectRarBytes { password, .. } => {
+                if let Some(ref err_msg) = jail_err {
+                    let _ = write_frame(
+                        &mut writer,
+                        &WorkerResponse::Error {
+                            kind: WorkerErrorKind::Worker,
+                            message: format!("sandbox unavailable: {err_msg}"),
+                        },
+                    );
+                    continue;
+                }
                 if let Some(path) = &archive_path {
                     match inspect_rar_readonly(path, password.as_deref()) {
                         Ok(entries) => {
@@ -78,6 +99,7 @@ fn main() {
                             let _ = write_frame(
                                 &mut writer,
                                 &WorkerResponse::Error {
+                                    kind: classify_error(&e),
                                     message: e.to_string(),
                                 },
                             );
@@ -87,6 +109,7 @@ fn main() {
                     let _ = write_frame(
                         &mut writer,
                         &WorkerResponse::Error {
+                            kind: WorkerErrorKind::Worker,
                             message: "no --archive path supplied to worker".to_owned(),
                         },
                     );
@@ -95,6 +118,16 @@ fn main() {
             WorkerRequest::ExtractRarBytes {
                 indices, password, ..
             } => {
+                if let Some(ref err_msg) = jail_err {
+                    let _ = write_frame(
+                        &mut writer,
+                        &WorkerResponse::Error {
+                            kind: WorkerErrorKind::Worker,
+                            message: format!("sandbox unavailable: {err_msg}"),
+                        },
+                    );
+                    continue;
+                }
                 if let Some(path) = &archive_path {
                     match stream_extract_rar_readonly(
                         path,
@@ -115,6 +148,7 @@ fn main() {
                             let _ = write_frame(
                                 &mut writer,
                                 &WorkerResponse::Error {
+                                    kind: classify_error(&e),
                                     message: e.to_string(),
                                 },
                             );
@@ -124,6 +158,7 @@ fn main() {
                     let _ = write_frame(
                         &mut writer,
                         &WorkerResponse::Error {
+                            kind: WorkerErrorKind::Worker,
                             message: "no --archive path supplied to worker".to_owned(),
                         },
                     );

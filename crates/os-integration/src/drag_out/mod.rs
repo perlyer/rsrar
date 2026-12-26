@@ -42,19 +42,28 @@ pub enum DragOutMode {
 /// Callback invoked by OS lazy file promise delegates to extract into a destination folder.
 pub type FulfillPromiseFn = Arc<dyn Fn(&Path) -> Result<(), CoreError> + Send + Sync>;
 
-/// Callback descriptor for a single lazy file promised to an OS drop target.
+/// Callback returning raw file bytes for Windows `CFSTR_FILECONTENTS` `IStream` delivery.
+pub type ReadPromiseBytesFn = Arc<dyn Fn() -> Result<Vec<u8>, CoreError> + Send + Sync>;
+
+/// Callback descriptor for a single lazy file or directory promised to an OS drop target.
 pub struct DragPromiseItem {
+    /// Sanitized relative archive path (e.g. `"assets/textures/dragon.png"` or `"assets"`).
     pub file_name: String,
+    /// True when this promise represents a directory entry.
+    pub is_dir: bool,
     pub uncompressed_size: u64,
     pub mtime_unix: Option<i64>,
     /// Extracts the entry into the supplied destination directory via `CapStdExtractionSink`.
     pub fulfill_to_dir: FulfillPromiseFn,
+    /// Optional direct byte reader for Windows `CFSTR_FILECONTENTS` streaming.
+    pub read_bytes: Option<ReadPromiseBytesFn>,
 }
 
 impl std::fmt::Debug for DragPromiseItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DragPromiseItem")
             .field("file_name", &self.file_name)
+            .field("is_dir", &self.is_dir)
             .field("uncompressed_size", &self.uncompressed_size)
             .field("mtime_unix", &self.mtime_unix)
             .finish_non_exhaustive()
@@ -149,26 +158,62 @@ mod tests {
 
     #[test]
     fn builds_valid_file_group_descriptor_w_records() {
-        let buf = build_file_group_descriptor_w(&[("folder/hello.bin", 0x1_0000_002A, Some(0))]);
-        assert_eq!(buf.len(), 4 + 592);
-        assert_eq!(u32::from_le_bytes(buf[0..4].try_into().unwrap()), 1);
-        let rec = &buf[4..];
-        let flags = u32::from_le_bytes(rec[0..4].try_into().unwrap());
-        assert_ne!(flags & 0x0040, 0); // FD_FILESIZE
-        assert_ne!(flags & 0x0020, 0); // FD_WRITESTIME
-        assert_eq!(
-            u64::from_le_bytes(rec[56..64].try_into().unwrap()),
-            WINDOWS_EPOCH_DIFF_100NS
-        );
-        assert_eq!(u32::from_le_bytes(rec[64..68].try_into().unwrap()), 1);
-        assert_eq!(u32::from_le_bytes(rec[68..72].try_into().unwrap()), 0x2A);
-        let name_u16: Vec<u16> = rec[72..72 + 18]
+        let buf = build_file_group_descriptor_w(&[
+            ("assets", 0, None, true),
+            ("assets/textures/dragon.png", 0x1_0000_002A, Some(0), false),
+            ("../escape/evil.txt", 12, None, false),
+        ]);
+        assert_eq!(buf.len(), 4 + 3 * 592);
+        assert_eq!(u32::from_le_bytes(buf[0..4].try_into().unwrap()), 3);
+
+        let dir_rec = &buf[4..4 + 592];
+        let dir_flags = u32::from_le_bytes(dir_rec[0..4].try_into().unwrap());
+        let dir_attrs = u32::from_le_bytes(dir_rec[4..8].try_into().unwrap());
+        assert_ne!(dir_flags & 0x0004, 0); // FD_ATTRIBUTES
+        assert_eq!(dir_flags & 0x0040, 0); // no FD_FILESIZE for dirs
+        assert_eq!(dir_attrs, 0x0010); // FILE_ATTRIBUTE_DIRECTORY
+        let dir_name_u16: Vec<u16> = dir_rec[72..72 + 12]
             .as_chunks::<2>()
             .0
             .iter()
             .map(|&c| u16::from_le_bytes(c))
             .collect();
-        assert_eq!(String::from_utf16(&name_u16).unwrap(), "hello.bin");
+        assert_eq!(String::from_utf16(&dir_name_u16).unwrap(), "assets");
+
+        let file_rec = &buf[4 + 592..4 + 2 * 592];
+        let flags = u32::from_le_bytes(file_rec[0..4].try_into().unwrap());
+        let attrs = u32::from_le_bytes(file_rec[4..8].try_into().unwrap());
+        assert_ne!(flags & 0x0004, 0); // FD_ATTRIBUTES
+        assert_ne!(flags & 0x0040, 0); // FD_FILESIZE
+        assert_ne!(flags & 0x0020, 0); // FD_WRITESTIME
+        assert_eq!(attrs, 0x0080); // FILE_ATTRIBUTE_NORMAL
+        assert_eq!(
+            u64::from_le_bytes(file_rec[56..64].try_into().unwrap()),
+            WINDOWS_EPOCH_DIFF_100NS
+        );
+        assert_eq!(u32::from_le_bytes(file_rec[64..68].try_into().unwrap()), 1);
+        assert_eq!(
+            u32::from_le_bytes(file_rec[68..72].try_into().unwrap()),
+            0x2A
+        );
+        let expected_rel = "assets\\textures\\dragon.png";
+        let name_u16: Vec<u16> = file_rec[72..72 + expected_rel.len() * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        assert_eq!(String::from_utf16(&name_u16).unwrap(), expected_rel);
+
+        let esc_rec = &buf[4 + 2 * 592..];
+        let esc_expected = "escape\\evil.txt";
+        let esc_u16: Vec<u16> = esc_rec[72..72 + esc_expected.len() * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        assert_eq!(String::from_utf16(&esc_u16).unwrap(), esc_expected);
     }
 
     #[test]

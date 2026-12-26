@@ -1,8 +1,8 @@
-import { createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import { isTauri, pickDirectoryDialog, pickInputPathsDialog, taskEnqueueBatchConvert } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { FolderInputIcon } from "../../ui/icons";
-import { Button, Dialog, Field } from "../../ui/primitives";
+import { Badge, Button, Dialog, Field } from "../../ui/primitives";
 
 export function BatchConvertDialog(props: {
   onClose: () => void;
@@ -12,27 +12,57 @@ export function BatchConvertDialog(props: {
   const [targetFormat, setTargetFormat] = createSignal("tar.zst");
   const [outputDir, setOutputDir] = createSignal("~/Downloads/converted");
   const [level, setLevel] = createSignal(3);
+  const [password, setPassword] = createSignal("");
   const [verifyAfter, setVerifyAfter] = createSignal(true);
   const [trashOriginals, setTrashOriginals] = createSignal(false);
+  const [errMsg, setErrMsg] = createSignal<string | null>(null);
+
+  const needsPassword = () => targetFormat() === "tar.zst.rsrar";
 
   const pickArchives = async () => {
     if (!isTauri()) return;
-    const list = await pickInputPathsDialog(true);
-    if (list.length > 0) setPathsText(list.join("\n"));
+    try {
+      const list = await pickInputPathsDialog(true);
+      if (list.length > 0) setPathsText(list.join("\n"));
+    } catch (e) {
+      setErrMsg(String(e));
+    }
   };
 
   const pickOut = async () => {
     if (!isTauri()) return;
-    const dir = await pickDirectoryDialog();
-    if (dir) setOutputDir(dir);
+    try {
+      const dir = await pickDirectoryDialog();
+      if (dir) setOutputDir(dir);
+    } catch (e) {
+      setErrMsg(String(e));
+    }
   };
 
   const run = async () => {
     const archives = pathsText().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     if (archives.length === 0) return;
+    if (needsPassword() && !password()) {
+      setErrMsg(tr("Password is required for .rsrar vault format", "Для формата .rsrar требуется пароль"));
+      return;
+    }
+    setErrMsg(null);
     if (isTauri()) {
-      const id = await taskEnqueueBatchConvert(archives, targetFormat(), outputDir(), level(), verifyAfter(), trashOriginals());
-      props.onStarted(id);
+      try {
+        const id = await taskEnqueueBatchConvert(
+          archives,
+          targetFormat(),
+          outputDir(),
+          level(),
+          verifyAfter(),
+          trashOriginals(),
+          needsPassword() ? password() : undefined,
+        );
+        props.onStarted(id);
+      } catch (e) {
+        setErrMsg(String(e));
+        return;
+      }
     }
     props.onClose();
   };
@@ -44,12 +74,19 @@ export function BatchConvertDialog(props: {
       footer={
         <>
           <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
-          <Button variant="primary" disabled={!pathsText().trim()} onClick={() => void run()}>
+          <Button
+            variant="primary"
+            disabled={!pathsText().trim() || (needsPassword() && !password())}
+            onClick={() => void run()}
+          >
             {tr("Convert", "Конвертировать")}
           </Button>
         </>
       }
     >
+      <Show when={errMsg()}>
+        {(m) => <Badge tone="danger">{m()}</Badge>}
+      </Show>
       <Field label={tr("Source archives (one path per line)", "Архивы (по одному пути на строку)")}>
         <textarea class="ui-textarea" rows={4} value={pathsText()} onInput={(e) => setPathsText(e.currentTarget.value)} />
         <div>
@@ -72,6 +109,17 @@ export function BatchConvertDialog(props: {
           <input class="ui-range" type="range" min={0} max={9} value={level()} onInput={(e) => setLevel(Number(e.currentTarget.value))} />
         </Field>
       </div>
+      <Show when={needsPassword()}>
+        <Field label={tr("Vault password", "Пароль хранилища .rsrar")}>
+          <input
+            class="ui-input"
+            type="password"
+            value={password()}
+            onInput={(e) => setPassword(e.currentTarget.value)}
+            placeholder={tr("Required for AEAD encryption", "Обязателен для AEAD-шифрования")}
+          />
+        </Field>
+      </Show>
       <Field label={tr("Output directory", "Папка вывода")}>
         <div class="ui-input-row">
           <input class="ui-input" value={outputDir()} onInput={(e) => setOutputDir(e.currentTarget.value)} />

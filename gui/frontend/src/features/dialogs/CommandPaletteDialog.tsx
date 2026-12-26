@@ -34,8 +34,8 @@ export function CommandPaletteDialog(props: {
   };
 
   const run = (id: string) => {
-    props.onAction(id);
     props.onClose();
+    props.onAction(id);
   };
 
   return (

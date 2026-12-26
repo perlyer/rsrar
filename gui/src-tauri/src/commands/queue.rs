@@ -3,6 +3,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rsrar_core::IoPriority;
 use rsrar_scheduler::{TaskSnapshot, TaskStatus, encode_queue_binary_frame};
@@ -68,38 +69,45 @@ pub fn subscribe_queue_channel(
     channel: Channel,
 ) {
     let queue = Arc::clone(&state.queue);
+    let is_russian = Arc::clone(&state.is_russian);
     tauri::async_runtime::spawn(async move {
+        let mut last_bar: (u8, Option<u64>) = (0, None);
+        let mut last_tray_tip: Option<String> = None;
+        let mut last_frame: Option<Vec<u8>> = None;
+
         loop {
             let snapshots = queue.snapshots();
             let active = snapshots.iter().find(|t| t.status == TaskStatus::Running);
             let paused = snapshots.iter().find(|t| t.status == TaskStatus::Paused);
             let any_active = active.is_some();
 
-            let (bar_status, bar_pct) = if let Some(t) = active.or(paused) {
+            let (bar_key, bar_status, bar_pct) = if let Some(t) = active.or(paused) {
                 let pct = t
                     .bytes_done
                     .saturating_mul(100)
                     .checked_div(t.bytes_total)
                     .map(|v| v.min(100));
-                let status = if t.status == TaskStatus::Paused {
-                    ProgressBarStatus::Paused
+                if t.status == TaskStatus::Paused {
+                    (2u8, Some(ProgressBarStatus::Paused), pct)
                 } else {
-                    ProgressBarStatus::Normal
-                };
-                (Some(status), pct)
-            } else {
-                (Some(ProgressBarStatus::None), None)
-            };
-            for label in ["explorer", "quick-progress"] {
-                if let Some(win) = app.get_webview_window(label) {
-                    let _ = win.set_progress_bar(ProgressBarState {
-                        status: bar_status,
-                        progress: bar_pct,
-                    });
+                    (1u8, Some(ProgressBarStatus::Normal), pct)
                 }
+            } else {
+                (0u8, Some(ProgressBarStatus::None), None)
+            };
+            if (bar_key, bar_pct) != last_bar {
+                for label in ["explorer", "quick-progress"] {
+                    if let Some(win) = app.get_webview_window(label) {
+                        let _ = win.set_progress_bar(ProgressBarState {
+                            status: bar_status,
+                            progress: bar_pct,
+                        });
+                    }
+                }
+                last_bar = (bar_key, bar_pct);
             }
             if let Some(tray) = app.tray_by_id("rsrar-tray") {
-                let ru = super::settings::is_russian_locale(&super::settings::settings_get());
+                let ru = is_russian.load(Ordering::Relaxed);
                 let tip = active.map_or_else(
                     || {
                         if ru {
@@ -117,12 +125,21 @@ pub fn subscribe_queue_channel(
                         format!("rsrar — {} ({pct}%)", t.label)
                     },
                 );
-                let _ = tray.set_tooltip(Some(&tip));
+                if last_tray_tip.as_deref() != Some(tip.as_str()) {
+                    let _ = tray.set_tooltip(Some(&tip));
+                    last_tray_tip = Some(tip);
+                }
             }
 
             let frame = encode_queue_binary_frame(&snapshots);
-            if channel.send(InvokeResponseBody::Raw(frame)).is_err() {
-                break;
+            if last_frame.as_deref() != Some(frame.as_slice()) {
+                if channel
+                    .send(InvokeResponseBody::Raw(frame.clone()))
+                    .is_err()
+                {
+                    break;
+                }
+                last_frame = Some(frame);
             }
             let delay_ms = if any_active { 16 } else { 120 };
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;

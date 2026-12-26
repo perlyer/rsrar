@@ -1,4 +1,4 @@
-//! Windows STA COM `IDropSource` + `IStream` + `IDataObject` + `SHDoDragDrop`.
+//! Windows STA COM `IDropSource` + complete 12-slot `IDataObject` + `SHCreateMemStream` + `DoDragDrop`.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,8 @@ use super::{DragOutMode, DragPromiseItem};
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
     clippy::upper_case_acronyms,
-    clippy::collapsible_if
+    clippy::collapsible_if,
+    clippy::too_many_lines
 )]
 mod windows_drag {
     use std::ffi::c_void;
@@ -27,16 +28,24 @@ mod windows_drag {
     type HRESULT = i32;
     const S_OK: HRESULT = 0;
     const S_FALSE: HRESULT = 1;
+    const E_POINTER: HRESULT = -2_147_467_261_i32;
+    const E_NOTIMPL: HRESULT = -2_147_467_263_i32;
     const E_NOINTERFACE: HRESULT = -2_147_467_262_i32;
+    const E_INVALIDARG: HRESULT = -2_147_024_809_i32;
     const E_FAIL: HRESULT = -2_147_467_259_i32;
     const DV_E_FORMATETC: HRESULT = -2_147_221_404_i32;
+    const DATA_S_SAMEFORMATETC: HRESULT = 0x0004_0130;
+    const OLE_E_ADVISENOTSUPPORTED: HRESULT = -2_147_221_501_i32;
     const DRAGDROP_S_DROP: HRESULT = 0x0004_0100;
     const DRAGDROP_S_CANCEL: HRESULT = 0x0004_0101;
     const DRAGDROP_S_USEDEFAULTCURSORS: HRESULT = 0x0004_0102;
     const DROPEFFECT_COPY: u32 = 1;
     const MK_LBUTTON: u32 = 1;
+    const VK_LBUTTON: i32 = 0x01;
     const TYMED_HGLOBAL: u32 = 1;
     const TYMED_ISTREAM: u32 = 4;
+    const DVASPECT_CONTENT: u32 = 1;
+    const DATADIR_GET: u32 = 1;
     const CF_HDROP: u16 = 15;
     const GMEM_MOVEABLE: u32 = 0x0002;
     const GMEM_ZEROINIT: u32 = 0x0040;
@@ -68,14 +77,9 @@ mod windows_drag {
         data3: 0,
         data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
     };
-    const IID_ISTREAM: GUID = GUID {
-        data1: 0x0000_000C,
-        data2: 0,
-        data3: 0,
-        data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
-    };
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct FORMATETC {
         cf_format: u16,
         ptd: *mut c_void,
@@ -121,6 +125,9 @@ mod windows_drag {
         riid: *const GUID,
         out: *mut *mut c_void,
     ) -> HRESULT {
+        if riid.is_null() || out.is_null() {
+            return E_POINTER;
+        }
         let id = unsafe { *riid };
         if id == IID_IUNKNOWN || id == IID_IDROP_SOURCE {
             unsafe { *out = this };
@@ -168,102 +175,46 @@ mod windows_drag {
         DRAGDROP_S_USEDEFAULTCURSORS
     }
 
-    #[repr(C)]
-    struct StreamVtbl {
-        query_interface:
-            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
-        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
-        release: unsafe extern "system" fn(*mut c_void) -> u32,
-        read: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, *mut u32) -> HRESULT,
-        write: unsafe extern "system" fn(*mut c_void, *const c_void, u32, *mut u32) -> HRESULT,
-    }
-
-    #[repr(C)]
-    struct MemoryStream {
-        vtbl: *const StreamVtbl,
-        refs: AtomicU32,
-        data: Vec<u8>,
-        pos: usize,
-    }
-
-    static STREAM_VTBL: StreamVtbl = StreamVtbl {
-        query_interface: st_qi,
-        add_ref: st_add_ref,
-        release: st_release,
-        read: st_read,
-        write: st_write,
-    };
-
-    unsafe extern "system" fn st_qi(
-        this: *mut c_void,
-        riid: *const GUID,
-        out: *mut *mut c_void,
-    ) -> HRESULT {
-        let id = unsafe { *riid };
-        if id == IID_IUNKNOWN || id == IID_ISTREAM {
-            unsafe { *out = this };
-            unsafe { st_add_ref(this) };
-            S_OK
-        } else {
-            unsafe { *out = ptr::null_mut() };
-            E_NOINTERFACE
-        }
-    }
-    unsafe extern "system" fn st_add_ref(this: *mut c_void) -> u32 {
-        unsafe {
-            (*this.cast::<MemoryStream>())
-                .refs
-                .fetch_add(1, Ordering::AcqRel)
-                + 1
-        }
-    }
-    unsafe extern "system" fn st_release(this: *mut c_void) -> u32 {
-        let prev = unsafe {
-            (*this.cast::<MemoryStream>())
-                .refs
-                .fetch_sub(1, Ordering::AcqRel)
-        };
-        if prev == 1 {
-            unsafe { drop(Box::from_raw(this.cast::<MemoryStream>())) };
-        }
-        prev - 1
-    }
-    unsafe extern "system" fn st_read(
-        this: *mut c_void,
-        pv: *mut c_void,
-        cb: u32,
-        pcb_read: *mut u32,
-    ) -> HRESULT {
-        let st = unsafe { &mut *this.cast::<MemoryStream>() };
-        let avail = st.data.len().saturating_sub(st.pos);
-        let take = avail.min(cb as usize);
-        if take > 0 && !pv.is_null() {
-            let src = st.data.get(st.pos..st.pos + take).unwrap_or(&[]);
-            unsafe { ptr::copy_nonoverlapping(src.as_ptr(), pv.cast::<u8>(), take) };
-            st.pos += take;
-        }
-        if !pcb_read.is_null() {
-            unsafe { *pcb_read = u32::try_from(take).unwrap_or(0) };
-        }
-        if take < cb as usize { S_FALSE } else { S_OK }
-    }
-    unsafe extern "system" fn st_write(
-        _this: *mut c_void,
-        _pv: *const c_void,
-        _cb: u32,
-        _pcb: *mut u32,
-    ) -> HRESULT {
-        E_FAIL
-    }
-
+    /// Complete 12-slot COM `IDataObject` vtable matching `objidl.h` layout exactly.
     #[repr(C)]
     struct DataObjectVtbl {
+        // Slot 0..2: IUnknown
         query_interface:
             unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
         add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
         release: unsafe extern "system" fn(*mut c_void) -> u32,
+        // Slot 3: GetData
         get_data:
             unsafe extern "system" fn(*mut c_void, *const FORMATETC, *mut STGMEDIUM) -> HRESULT,
+        // Slot 4: GetDataHere
+        get_data_here:
+            unsafe extern "system" fn(*mut c_void, *const FORMATETC, *mut STGMEDIUM) -> HRESULT,
+        // Slot 5: QueryGetData
+        query_get_data: unsafe extern "system" fn(*mut c_void, *const FORMATETC) -> HRESULT,
+        // Slot 6: GetCanonicalFormatEtc
+        get_canonical_format_etc:
+            unsafe extern "system" fn(*mut c_void, *const FORMATETC, *mut FORMATETC) -> HRESULT,
+        // Slot 7: SetData
+        set_data: unsafe extern "system" fn(
+            *mut c_void,
+            *const FORMATETC,
+            *mut STGMEDIUM,
+            i32,
+        ) -> HRESULT,
+        // Slot 8: EnumFormatEtc
+        enum_format_etc: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT,
+        // Slot 9: DAdvise
+        d_advise: unsafe extern "system" fn(
+            *mut c_void,
+            *const FORMATETC,
+            u32,
+            *mut c_void,
+            *mut u32,
+        ) -> HRESULT,
+        // Slot 10: DUnadvise
+        d_unadvise: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT,
+        // Slot 11: EnumDAdvise
+        enum_d_advise: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
     }
 
     #[repr(C)]
@@ -281,6 +232,14 @@ mod windows_drag {
         add_ref: do_add_ref,
         release: do_release,
         get_data: do_get_data,
+        get_data_here: do_get_data_here,
+        query_get_data: do_query_get_data,
+        get_canonical_format_etc: do_get_canonical_format_etc,
+        set_data: do_set_data,
+        enum_format_etc: do_enum_format_etc,
+        d_advise: do_d_advise,
+        d_unadvise: do_d_unadvise,
+        enum_d_advise: do_enum_d_advise,
     };
 
     unsafe extern "system" fn do_qi(
@@ -288,6 +247,9 @@ mod windows_drag {
         riid: *const GUID,
         out: *mut *mut c_void,
     ) -> HRESULT {
+        if riid.is_null() || out.is_null() {
+            return E_POINTER;
+        }
         let id = unsafe { *riid };
         if id == IID_IUNKNOWN || id == IID_IDATA_OBJECT {
             unsafe { *out = this };
@@ -317,14 +279,49 @@ mod windows_drag {
         }
         prev - 1
     }
+
+    fn format_supported(obj: &DragDataObject, f: &FORMATETC) -> bool {
+        if f.dw_aspect != DVASPECT_CONTENT {
+            return false;
+        }
+        if f.cf_format == CF_HDROP && (f.tymed & TYMED_HGLOBAL) != 0 && !obj.staged_paths.is_empty()
+        {
+            return true;
+        }
+        if f.cf_format == obj.cf_fgd
+            && obj.cf_fgd != 0
+            && (f.tymed & TYMED_HGLOBAL) != 0
+            && !obj.promises.is_empty()
+        {
+            return true;
+        }
+        if f.cf_format == obj.cf_contents
+            && obj.cf_contents != 0
+            && (f.tymed & TYMED_ISTREAM) != 0
+            && !obj.promises.is_empty()
+            && f.lindex >= 0
+            && usize::try_from(f.lindex).is_ok_and(|idx| idx < obj.promises.len())
+        {
+            return true;
+        }
+        false
+    }
+
     unsafe extern "system" fn do_get_data(
         this: *mut c_void,
         fmt: *const FORMATETC,
         med: *mut STGMEDIUM,
     ) -> HRESULT {
+        if fmt.is_null() || med.is_null() {
+            return E_INVALIDARG;
+        }
         let obj = unsafe { &*this.cast::<DragDataObject>() };
         let f = unsafe { &*fmt };
-        if f.cf_format == CF_HDROP && (f.tymed & TYMED_HGLOBAL) != 0 {
+        if f.dw_aspect != DVASPECT_CONTENT {
+            return DV_E_FORMATETC;
+        }
+        if f.cf_format == CF_HDROP && (f.tymed & TYMED_HGLOBAL) != 0 && !obj.staged_paths.is_empty()
+        {
             let payload = build_cf_hdrop_payload(&obj.staged_paths);
             if let Some(hmem) = unsafe { alloc_hglobal(&payload) } {
                 unsafe {
@@ -338,11 +335,22 @@ mod windows_drag {
             }
             return E_FAIL;
         }
-        if f.cf_format == obj.cf_fgd && (f.tymed & TYMED_HGLOBAL) != 0 {
-            let items: Vec<(&str, u64, Option<i64>)> = obj
+        if f.cf_format == obj.cf_fgd
+            && obj.cf_fgd != 0
+            && (f.tymed & TYMED_HGLOBAL) != 0
+            && !obj.promises.is_empty()
+        {
+            let items: Vec<(&str, u64, Option<i64>, bool)> = obj
                 .promises
                 .iter()
-                .map(|p| (p.file_name.as_str(), p.uncompressed_size, p.mtime_unix))
+                .map(|p| {
+                    (
+                        p.file_name.as_str(),
+                        p.uncompressed_size,
+                        p.mtime_unix,
+                        p.is_dir,
+                    )
+                })
                 .collect();
             let payload = build_file_group_descriptor_w(&items);
             if let Some(hmem) = unsafe { alloc_hglobal(&payload) } {
@@ -357,35 +365,185 @@ mod windows_drag {
             }
             return E_FAIL;
         }
-        if f.cf_format == obj.cf_contents && (f.tymed & TYMED_ISTREAM) != 0 {
-            let idx = usize::try_from(f.lindex.max(0)).unwrap_or(0);
-            if let Some(promise) = obj.promises.get(idx) {
-                let mut data = Vec::new();
-                if let Ok(td) = tempfile::tempdir() {
-                    if (promise.fulfill_to_dir)(td.path()).is_ok() {
-                        let target = td.path().join(&promise.file_name);
-                        if let Ok(mut file) = std::fs::File::open(target) {
-                            let _ = file.read_to_end(&mut data);
-                        }
-                    }
+        if f.cf_format == obj.cf_contents
+            && obj.cf_contents != 0
+            && (f.tymed & TYMED_ISTREAM) != 0
+            && !obj.promises.is_empty()
+        {
+            let Ok(idx) = usize::try_from(f.lindex) else {
+                return DV_E_FORMATETC;
+            };
+            let Some(promise) = obj.promises.get(idx) else {
+                return DV_E_FORMATETC;
+            };
+            if promise.is_dir {
+                let st = unsafe { SHCreateMemStream(ptr::null(), 0) };
+                if st.is_null() {
+                    return E_FAIL;
                 }
-                let st = Box::into_raw(Box::new(MemoryStream {
-                    vtbl: &raw const STREAM_VTBL,
-                    refs: AtomicU32::new(1),
-                    data,
-                    pos: 0,
-                }));
                 unsafe {
                     *med = STGMEDIUM {
                         tymed: TYMED_ISTREAM,
-                        data: st.cast::<c_void>(),
+                        data: st,
                         punk_for_release: ptr::null_mut(),
                     };
                 }
                 return S_OK;
             }
+            let data = if let Some(ref read_fn) = promise.read_bytes {
+                match read_fn() {
+                    Ok(bytes) => bytes,
+                    Err(_) => return E_FAIL,
+                }
+            } else {
+                let mut buf = Vec::new();
+                if let Ok(td) = tempfile::tempdir() {
+                    if (promise.fulfill_to_dir)(td.path()).is_ok() {
+                        let base = promise
+                            .file_name
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or(&promise.file_name);
+                        let target = td.path().join(base);
+                        if let Ok(mut file) = std::fs::File::open(target) {
+                            let _ = file.read_to_end(&mut buf);
+                        }
+                    }
+                }
+                buf
+            };
+            let len_u32 = match u32::try_from(data.len()) {
+                Ok(n) => n,
+                Err(_) => return E_FAIL,
+            };
+            let st = unsafe { SHCreateMemStream(data.as_ptr(), len_u32) };
+            if st.is_null() {
+                return E_FAIL;
+            }
+            unsafe {
+                *med = STGMEDIUM {
+                    tymed: TYMED_ISTREAM,
+                    data: st,
+                    punk_for_release: ptr::null_mut(),
+                };
+            }
+            return S_OK;
         }
         DV_E_FORMATETC
+    }
+
+    unsafe extern "system" fn do_get_data_here(
+        _this: *mut c_void,
+        _fmt: *const FORMATETC,
+        _med: *mut STGMEDIUM,
+    ) -> HRESULT {
+        E_NOTIMPL
+    }
+
+    unsafe extern "system" fn do_query_get_data(
+        this: *mut c_void,
+        fmt: *const FORMATETC,
+    ) -> HRESULT {
+        if fmt.is_null() {
+            return E_INVALIDARG;
+        }
+        let obj = unsafe { &*this.cast::<DragDataObject>() };
+        let f = unsafe { &*fmt };
+        if format_supported(obj, f) {
+            S_OK
+        } else {
+            DV_E_FORMATETC
+        }
+    }
+
+    unsafe extern "system" fn do_get_canonical_format_etc(
+        _this: *mut c_void,
+        fmt_in: *const FORMATETC,
+        fmt_out: *mut FORMATETC,
+    ) -> HRESULT {
+        if fmt_in.is_null() || fmt_out.is_null() {
+            return E_INVALIDARG;
+        }
+        unsafe {
+            *fmt_out = *fmt_in;
+            (*fmt_out).ptd = ptr::null_mut();
+        }
+        DATA_S_SAMEFORMATETC
+    }
+
+    unsafe extern "system" fn do_set_data(
+        _this: *mut c_void,
+        _fmt: *const FORMATETC,
+        _med: *mut STGMEDIUM,
+        _f_release: i32,
+    ) -> HRESULT {
+        E_NOTIMPL
+    }
+
+    unsafe extern "system" fn do_enum_format_etc(
+        this: *mut c_void,
+        dw_direction: u32,
+        ppenum: *mut *mut c_void,
+    ) -> HRESULT {
+        if ppenum.is_null() {
+            return E_POINTER;
+        }
+        if dw_direction != DATADIR_GET {
+            unsafe { *ppenum = ptr::null_mut() };
+            return E_NOTIMPL;
+        }
+        let obj = unsafe { &*this.cast::<DragDataObject>() };
+        let mut formats = Vec::with_capacity(2);
+        if !obj.staged_paths.is_empty() {
+            formats.push(FORMATETC {
+                cf_format: CF_HDROP,
+                ptd: ptr::null_mut(),
+                dw_aspect: DVASPECT_CONTENT,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL,
+            });
+        } else if !obj.promises.is_empty() && obj.cf_fgd != 0 && obj.cf_contents != 0 {
+            formats.push(FORMATETC {
+                cf_format: obj.cf_fgd,
+                ptd: ptr::null_mut(),
+                dw_aspect: DVASPECT_CONTENT,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL,
+            });
+            formats.push(FORMATETC {
+                cf_format: obj.cf_contents,
+                ptd: ptr::null_mut(),
+                dw_aspect: DVASPECT_CONTENT,
+                lindex: 0,
+                tymed: TYMED_ISTREAM,
+            });
+        }
+        let len = u32::try_from(formats.len()).unwrap_or(0);
+        unsafe { SHCreateStdEnumFmtEtc(len, formats.as_ptr(), ppenum) }
+    }
+
+    unsafe extern "system" fn do_d_advise(
+        _this: *mut c_void,
+        _fmt: *const FORMATETC,
+        _advf: u32,
+        _sink: *mut c_void,
+        _conn: *mut u32,
+    ) -> HRESULT {
+        OLE_E_ADVISENOTSUPPORTED
+    }
+
+    unsafe extern "system" fn do_d_unadvise(_this: *mut c_void, _conn: u32) -> HRESULT {
+        OLE_E_ADVISENOTSUPPORTED
+    }
+
+    unsafe extern "system" fn do_enum_d_advise(
+        _this: *mut c_void,
+        ppenum: *mut *mut c_void,
+    ) -> HRESULT {
+        if !ppenum.is_null() {
+            unsafe { *ppenum = ptr::null_mut() };
+        }
+        OLE_E_ADVISENOTSUPPORTED
     }
 
     unsafe fn alloc_hglobal(bytes: &[u8]) -> Option<*mut c_void> {
@@ -407,20 +565,30 @@ mod windows_drag {
     unsafe extern "system" {
         fn OleInitialize(reserved: *mut c_void) -> HRESULT;
         fn OleUninitialize();
-    }
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn SHDoDragDrop(
-            hwnd: *mut c_void,
+        fn DoDragDrop(
             pdata: *mut c_void,
             psrc: *mut c_void,
             ok_effect: u32,
             peffect: *mut u32,
         ) -> HRESULT;
     }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHCreateStdEnumFmtEtc(
+            cfmt: u32,
+            afmt: *const FORMATETC,
+            ppenum: *mut *mut c_void,
+        ) -> HRESULT;
+    }
+    #[link(name = "shlwapi")]
+    unsafe extern "system" {
+        fn SHCreateMemStream(p_init: *const u8, cb_init: u32) -> *mut c_void;
+    }
     #[link(name = "user32")]
     unsafe extern "system" {
         fn RegisterClipboardFormatW(name: *const u16) -> u16;
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+        fn ReleaseCapture() -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -434,57 +602,69 @@ mod windows_drag {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// Runs OLE `DoDragDrop` synchronously on the caller's STA UI thread.
     pub fn start_windows_drag_session(
         _mode: DragOutMode,
         staged_paths: Vec<PathBuf>,
         promises: Vec<DragPromiseItem>,
         cancel: CancelToken,
     ) -> Result<bool, CoreError> {
-        std::thread::Builder::new()
-            .name("rsrar-ole-drag".to_owned())
-            .spawn(move || {
-                // SAFETY: Dedicated STA thread initializes and balances OLE.
-                unsafe {
-                    if OleInitialize(ptr::null_mut()) < 0 {
-                        return;
-                    }
-                    let fgd_name = utf16_nul("FileGroupDescriptorW");
-                    let contents_name = utf16_nul("FileContents");
-                    let cf_fgd = RegisterClipboardFormatW(fgd_name.as_ptr());
-                    let cf_contents = RegisterClipboardFormatW(contents_name.as_ptr());
+        if staged_paths.is_empty() && promises.is_empty() {
+            return Ok(false);
+        }
+        // SAFETY: Query left mouse button state and release WebView2 capture before entering `DoDragDrop`.
+        unsafe {
+            if GetAsyncKeyState(VK_LBUTTON) >= 0 {
+                return Ok(false);
+            }
+            let _ = ReleaseCapture();
 
-                    let data_obj = Box::into_raw(Box::new(DragDataObject {
-                        vtbl: &raw const DATA_OBJ_VTBL,
-                        refs: AtomicU32::new(1),
-                        cf_fgd,
-                        cf_contents,
-                        staged_paths,
-                        promises,
-                    }));
-                    let drop_src = Box::into_raw(Box::new(DropSource {
-                        vtbl: &raw const DROP_SOURCE_VTBL,
-                        refs: AtomicU32::new(1),
-                        cancel,
-                    }));
-                    let mut effect = 0u32;
-                    let _ = SHDoDragDrop(
-                        ptr::null_mut(),
-                        data_obj.cast::<c_void>(),
-                        drop_src.cast::<c_void>(),
-                        DROPEFFECT_COPY,
-                        &raw mut effect,
-                    );
-                    ds_release(drop_src.cast::<c_void>());
-                    do_release(data_obj.cast::<c_void>());
-                    OleUninitialize();
-                }
-            })
-            .map_err(CoreError::Io)?;
+            let ole_hr = OleInitialize(ptr::null_mut());
+            if ole_hr < 0 {
+                return Err(CoreError::Io(std::io::Error::other(format!(
+                    "OleInitialize failed with HRESULT 0x{ole_hr:08X}"
+                ))));
+            }
+            let need_uninit = ole_hr == S_OK || ole_hr == S_FALSE;
+
+            let fgd_name = utf16_nul("FileGroupDescriptorW");
+            let contents_name = utf16_nul("FileContents");
+            let cf_fgd = RegisterClipboardFormatW(fgd_name.as_ptr());
+            let cf_contents = RegisterClipboardFormatW(contents_name.as_ptr());
+
+            let data_obj = Box::into_raw(Box::new(DragDataObject {
+                vtbl: &raw const DATA_OBJ_VTBL,
+                refs: AtomicU32::new(1),
+                cf_fgd,
+                cf_contents,
+                staged_paths,
+                promises,
+            }));
+            let drop_src = Box::into_raw(Box::new(DropSource {
+                vtbl: &raw const DROP_SOURCE_VTBL,
+                refs: AtomicU32::new(1),
+                cancel,
+            }));
+            let mut effect = 0u32;
+            let _ = DoDragDrop(
+                data_obj.cast::<c_void>(),
+                drop_src.cast::<c_void>(),
+                DROPEFFECT_COPY,
+                &raw mut effect,
+            );
+            ds_release(drop_src.cast::<c_void>());
+            do_release(data_obj.cast::<c_void>());
+            if need_uninit {
+                OleUninitialize();
+            }
+        }
         Ok(true)
     }
 }
 
-/// Starts a Windows STA COM `SHDoDragDrop` loop (`IDropSource` + `IDataObject` / `IStream`).
+/// Starts a Windows STA COM `DoDragDrop` loop (`IDropSource` + 12-slot `IDataObject` / `SHCreateMemStream`).
+///
+/// Must be called on the main UI STA thread (via `window.run_on_main_thread`).
 #[cfg(target_os = "windows")]
 pub fn start_windows_drag_session(
     mode: DragOutMode,

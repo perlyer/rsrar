@@ -1,7 +1,7 @@
 //! Hybrid RAR driver: safe `winnow`-style signature inspector + sandboxed `rsrar-worker`
 //! bridge (strictly Read-Only inside `rsrar`) + external `rar` command discovery.
 
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
@@ -11,7 +11,8 @@ use rsrar_core::{
     ProgressSink, SafeEntrySink,
 };
 use rsrar_worker_sandbox::{
-    ExternalRarEngines, WorkerClient, WorkerRequest, WorkerResponse, read_frame, write_frame,
+    ExternalRarEngines, WorkerClient, WorkerErrorKind, WorkerRequest, WorkerResponse,
+    locate_worker_binary, read_frame, write_frame,
 };
 use winnow::Parser;
 use winnow::token::literal;
@@ -143,14 +144,10 @@ impl ArchiveReader for SandboxedRarReader {
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
         let mut worker = WorkerClient::spawn(Some(&self.path))?;
-        let mut child_out = std::process::Command::new("true");
-        let _ = &mut child_out;
-
-        // Re-use direct worker IPC via helper
         let entries = worker.inspect_rar_file(self.password.clone())?;
         let target_ids: Vec<u32> = entries
             .iter()
-            .filter(|e| indices.is_empty() || indices.contains(&e.index))
+            .filter(|e| !e.is_dir && (indices.is_empty() || indices.contains(&e.index)))
             .map(|e| e.index)
             .collect();
 
@@ -159,17 +156,19 @@ impl ArchiveReader for SandboxedRarReader {
                 extractor.create_dir(&meta.path)?;
             }
         }
-        drop(worker);
+        worker.shutdown();
 
-        // Stream file bytes from a sandboxed worker straight through `SafeEntrySink`.
-        extract_via_worker_pipe(
-            &self.path,
-            &target_ids,
-            self.password.as_deref(),
-            extractor,
-            progress,
-            cancel,
-        )?;
+        if !target_ids.is_empty() {
+            // Stream file bytes from a sandboxed worker straight through `SafeEntrySink`.
+            extract_via_worker_pipe(
+                &self.path,
+                &target_ids,
+                self.password.as_deref(),
+                extractor,
+                progress,
+                cancel,
+            )?;
+        }
         extractor.finalize_links()
     }
 
@@ -184,26 +183,25 @@ impl ArchiveReader for SandboxedRarReader {
         use std::os::windows::process::CommandExt;
 
         let mut written = 0u64;
-        let bin = locate_worker_exe()?;
+        let bin = locate_worker_binary()?;
         let mut cmd = std::process::Command::new(bin);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        let mut child = cmd
-            .arg("--archive")
-            .arg(&self.path)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| CoreError::Worker(format!("spawn rsrar-worker: {e}")))?;
+        let mut child = ChildGuard(Some(
+            cmd.arg("--archive")
+                .arg(&self.path)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| CoreError::Worker(format!("spawn rsrar-worker: {e}")))?,
+        ));
 
         let mut stdin = child
-            .stdin
-            .take()
+            .take_stdin()
             .ok_or_else(|| CoreError::Worker("missing stdin".to_owned()))?;
         let mut stdout = child
-            .stdout
-            .take()
+            .take_stdout()
             .ok_or_else(|| CoreError::Worker("missing stdout".to_owned()))?;
 
         write_frame(
@@ -215,6 +213,7 @@ impl ArchiveReader for SandboxedRarReader {
             },
         )?;
 
+        let mut hit_limit = false;
         while let Some(frame) = read_frame::<_, WorkerResponse>(&mut stdout)? {
             cancel.check_or_wait()?;
             match frame {
@@ -228,21 +227,144 @@ impl ArchiveReader for SandboxedRarReader {
                         written = written.saturating_add(slice.len() as u64);
                     }
                     if max_bytes.is_some_and(|l| written >= l) {
+                        hit_limit = true;
                         break;
                     }
                 }
                 WorkerResponse::Completed { .. } | WorkerResponse::FileEnd { .. } => break,
-                WorkerResponse::Error { message } => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(CoreError::CorruptData(message));
+                WorkerResponse::Error { kind, message } => {
+                    return Err(map_worker_error(kind, message));
                 }
                 _ => {}
             }
         }
-        let _ = write_frame(&mut stdin, &WorkerRequest::Shutdown);
-        let _ = child.wait();
+        // Dropping `stdout` + killing the worker avoids pipe deadlock when stopping early at `max_bytes`.
+        drop(stdout);
+        if hit_limit {
+            drop(stdin);
+            child.kill_and_wait();
+        } else {
+            let _ = write_frame(&mut stdin, &WorkerRequest::Shutdown);
+            drop(stdin);
+            child.wait_clean();
+        }
         Ok(written)
+    }
+}
+
+struct ChildGuard(Option<std::process::Child>);
+
+impl ChildGuard {
+    fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.0.as_mut()?.stdin.take()
+    }
+
+    fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.0.as_mut()?.stdout.take()
+    }
+
+    fn kill_and_wait(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    fn wait_clean(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        self.kill_and_wait();
+    }
+}
+
+fn map_worker_error(kind: WorkerErrorKind, message: String) -> CoreError {
+    match kind {
+        WorkerErrorKind::AuthFailed => CoreError::AuthFailed(message),
+        WorkerErrorKind::NotFound => CoreError::NotFound(message),
+        WorkerErrorKind::Corrupt => CoreError::CorruptData(message),
+        WorkerErrorKind::Worker => CoreError::Worker(message),
+    }
+}
+
+struct WorkerChunkReader<'a, R: Read> {
+    stdout: &'a mut R,
+    buf: Vec<u8>,
+    pos: usize,
+    eof: bool,
+}
+
+impl<'a, R: Read> WorkerChunkReader<'a, R> {
+    const fn new(stdout: &'a mut R) -> Self {
+        Self {
+            stdout,
+            buf: Vec::new(),
+            pos: 0,
+            eof: false,
+        }
+    }
+
+    fn drain_to_end(&mut self) -> Result<(), CoreError> {
+        while !self.eof {
+            let Some(frame) = read_frame::<_, WorkerResponse>(self.stdout)? else {
+                self.eof = true;
+                break;
+            };
+            match frame {
+                WorkerResponse::FileEnd { .. } | WorkerResponse::Completed { .. } => {
+                    self.eof = true;
+                }
+                WorkerResponse::Error { kind, message } => {
+                    return Err(map_worker_error(kind, message));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<R: Read> Read for WorkerChunkReader<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        while self.pos >= self.buf.len() {
+            if self.eof {
+                return Ok(0);
+            }
+            match read_frame::<_, WorkerResponse>(self.stdout)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+            {
+                Some(WorkerResponse::FileChunk { data, .. }) => {
+                    self.buf = data;
+                    self.pos = 0;
+                }
+                Some(WorkerResponse::FileEnd { .. } | WorkerResponse::Completed { .. }) | None => {
+                    self.eof = true;
+                    return Ok(0);
+                }
+                Some(WorkerResponse::Error { kind, message }) => {
+                    let err = map_worker_error(kind, message);
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, err));
+                }
+                Some(_) => {}
+            }
+        }
+        let avail = self.buf.len().saturating_sub(self.pos);
+        let to_copy = avail.min(out.len());
+        if let (Some(src), Some(dst)) = (
+            self.buf.get(self.pos..self.pos + to_copy),
+            out.get_mut(..to_copy),
+        ) {
+            dst.copy_from_slice(src);
+            self.pos += to_copy;
+            Ok(to_copy)
+        } else {
+            Ok(0)
+        }
     }
 }
 
@@ -257,26 +379,25 @@ fn extract_via_worker_pipe(
     #[cfg(target_os = "windows")]
     use std::os::windows::process::CommandExt;
 
-    let bin = locate_worker_exe()?;
+    let bin = locate_worker_binary()?;
     let mut cmd = std::process::Command::new(bin);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let mut child = cmd
-        .arg("--archive")
-        .arg(path)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| CoreError::Worker(format!("spawn rsrar-worker: {e}")))?;
+    let mut child = ChildGuard(Some(
+        cmd.arg("--archive")
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| CoreError::Worker(format!("spawn rsrar-worker: {e}")))?,
+    ));
 
     let mut stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .ok_or_else(|| CoreError::Worker("missing stdin".to_owned()))?;
     let mut stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .ok_or_else(|| CoreError::Worker("missing stdout".to_owned()))?;
 
     write_frame(
@@ -288,87 +409,47 @@ fn extract_via_worker_pipe(
         },
     )?;
 
-    let mut current: Option<(u32, String, u64, Vec<u8>)> = None;
     while let Some(frame) = read_frame::<_, WorkerResponse>(&mut stdout)? {
         cancel.check_or_wait()?;
         match frame {
             WorkerResponse::FileBegin {
                 index,
-                path,
+                path: name,
                 uncompressed_size,
             } => {
-                progress.on_entry_start(index, &path, uncompressed_size);
-                current = Some((index, path, uncompressed_size, Vec::new()));
-            }
-            WorkerResponse::FileChunk { data, .. } => {
-                if let Some((_, _, _, ref mut buf)) = current {
-                    buf.extend_from_slice(&data);
-                }
-            }
-            WorkerResponse::FileEnd { .. } => {
-                if let Some((index, name, uncompressed_size, buf)) = current.take() {
-                    let entry = ArchiveEntry {
-                        index,
-                        raw_path: Bytes::copy_from_slice(name.as_bytes()),
-                        is_utf8_flagged: true,
-                        kind: EntryKind::File,
-                        uncompressed_size,
-                        compressed_size: 0,
-                        mtime_unix_ns: None,
-                        ctime_unix_ns: None,
-                        unix_mode: None,
-                        win_attrs: None,
-                        checksum: None,
-                        method: CompressionMethod::Rar,
-                        is_encrypted: false,
-                        solid_block_id: None,
-                        header_offset: 0,
-                    };
-                    let written = extractor.write_file(&entry, &name, &mut &buf[..], cancel)?;
-                    progress.on_bytes_processed(written, 0);
-                }
+                progress.on_entry_start(index, &name, uncompressed_size);
+                let entry = ArchiveEntry {
+                    index,
+                    raw_path: Bytes::copy_from_slice(name.as_bytes()),
+                    is_utf8_flagged: true,
+                    kind: EntryKind::File,
+                    uncompressed_size,
+                    compressed_size: 0,
+                    mtime_unix_ns: None,
+                    ctime_unix_ns: None,
+                    unix_mode: None,
+                    win_attrs: None,
+                    checksum: None,
+                    method: CompressionMethod::Rar,
+                    is_encrypted: false,
+                    solid_block_id: None,
+                    header_offset: 0,
+                };
+                let mut reader = WorkerChunkReader::new(&mut stdout);
+                let written = extractor.write_file(&entry, &name, &mut reader, cancel)?;
+                reader.drain_to_end()?;
+                progress.on_bytes_processed(written, 0);
             }
             WorkerResponse::Completed { .. } => break,
-            WorkerResponse::Error { message } => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(CoreError::CorruptData(message));
+            WorkerResponse::Error { kind, message } => {
+                return Err(map_worker_error(kind, message));
             }
             _ => {}
         }
     }
     let _ = write_frame(&mut stdin, &WorkerRequest::Shutdown);
-    let _ = child.wait();
+    drop(stdin);
+    drop(stdout);
+    child.wait_clean();
     Ok(())
-}
-
-fn locate_worker_exe() -> Result<PathBuf, CoreError> {
-    let name = if cfg!(windows) {
-        "rsrar-worker.exe"
-    } else {
-        "rsrar-worker"
-    };
-    if let Ok(cur) = std::env::current_exe()
-        && let Some(dir) = cur.parent()
-    {
-        let sibling = dir.join(name);
-        if sibling.is_file() {
-            return Ok(sibling);
-        }
-        if let Some(parent) = dir.parent() {
-            let up = parent.join(name);
-            if up.is_file() {
-                return Ok(up);
-            }
-        }
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-    Err(CoreError::Worker(format!("{name} binary not found")))
 }

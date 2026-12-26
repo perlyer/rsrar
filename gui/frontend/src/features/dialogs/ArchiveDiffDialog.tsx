@@ -1,22 +1,32 @@
 import { Show, createSignal } from "solid-js";
 import { type DiffReport, archiveDiff, isTauri, pickArchiveFileDialog } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
-import { Button, Dialog, Field } from "../../ui/primitives";
+import { Badge, Button, Dialog, Field } from "../../ui/primitives";
 
 export function ArchiveDiffDialog(props: { onClose: () => void }) {
   const [a, setA] = createSignal("");
   const [b, setB] = createSignal("");
   const [diff, setDiff] = createSignal<DiffReport | null>(null);
+  const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   const pick = async (setter: (v: string) => void) => {
     if (!isTauri()) return;
-    const p = await pickArchiveFileDialog();
-    if (p) setter(p);
+    try {
+      const p = await pickArchiveFileDialog();
+      if (p) setter(p);
+    } catch (e) {
+      setErrMsg(String(e));
+    }
   };
 
   const run = async () => {
     if (!isTauri() || !a() || !b()) return;
-    setDiff(await archiveDiff(a(), b()));
+    setErrMsg(null);
+    try {
+      setDiff(await archiveDiff(a(), b()));
+    } catch (e) {
+      setErrMsg(String(e));
+    }
   };
 
   return (
@@ -30,6 +40,9 @@ export function ArchiveDiffDialog(props: { onClose: () => void }) {
         </>
       }
     >
+      <Show when={errMsg()}>
+        {(m) => <Badge tone="danger">{m()}</Badge>}
+      </Show>
       <Field label={tr("Archive A", "Архив A")}>
         <div class="ui-input-row">
           <input class="ui-input" value={a()} onInput={(e) => setA(e.currentTarget.value)} />

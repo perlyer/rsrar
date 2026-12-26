@@ -41,7 +41,7 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
               height={84}
               alt="rsrar"
               draggable={false}
-              style={{ width: "84px", height: "84px", "border-radius": "19px", display: "block" }}
+              style={{ width: "84px", height: "84px", "object-fit": "contain", display: "block" }}
               onError={() => setIconErr(true)}
             />
           </Show>

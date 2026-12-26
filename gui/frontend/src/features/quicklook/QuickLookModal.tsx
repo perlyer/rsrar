@@ -28,6 +28,7 @@ export const CODE_EXT_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|
 export function QuickLookModal(props: QuickLookModalProps) {
   const [mode, setMode] = createSignal<PreviewMode>("text");
   const [content, setContent] = createSignal(tr("Loading preview…", "Загрузка превью…"));
+  const [rawBytes, setRawBytes] = createSignal<Uint8Array | null>(null);
   const [codeHtml, setCodeHtml] = createSignal<string | null>(null);
   const [codeLang, setCodeLang] = createSignal("");
   const [jsonData, setJsonData] = createSignal<unknown>(undefined);
@@ -36,11 +37,17 @@ export function QuickLookModal(props: QuickLookModalProps) {
   const [zoom, setZoom] = createSignal(1);
   const [headerInfo, setHeaderInfo] = createSignal<BinaryHeaderInfo | null>(null);
 
+  const hexDump = createMemo(() => {
+    const buf = rawBytes();
+    return buf ? formatHexDump(buf.slice(0, 2048)) : content();
+  });
+
   const previewUrl = () => previewProtocolUrl(`/${props.sessionId}/${props.row.nodeId}`);
 
   createEffect(() => {
     const name = props.row.name.toLowerCase();
     setZoom(1);
+    setRawBytes(null);
     setCodeHtml(null);
     setJsonData(undefined);
     setCsvRows([]);
@@ -63,14 +70,17 @@ export function QuickLookModal(props: QuickLookModalProps) {
     const dark = document.documentElement.getAttribute("data-theme") !== "light";
     void fetch(previewUrl(), { headers: { Range: "bytes=0-65535" } })
       .then(async (res) => {
-        const buf = new Uint8Array(await res.arrayBuffer());
-        if (buf.includes(0)) {
-          setMode("hex");
-          setContent(formatHexDump(buf.slice(0, 2048)));
-          return;
+        if (!res.ok) {
+          throw new Error((await res.text()) || `HTTP ${res.status}`);
         }
+        const buf = new Uint8Array(await res.arrayBuffer());
+        setRawBytes(buf);
         const text = new TextDecoder("utf-8").decode(buf);
         setContent(text);
+        if (buf.includes(0)) {
+          setMode("hex");
+          return;
+        }
         if (name.endsWith(".md") || name.endsWith(".markdown")) {
           setMode("markdown");
         } else if (name.endsWith(".json")) {
@@ -103,7 +113,9 @@ export function QuickLookModal(props: QuickLookModalProps) {
     if (mode() === "image") return [];
     const list: SegmentedOption<PreviewMode>[] = [];
     if (codeHtml()) list.push({ value: "code", label: tr("Code", "Код") });
-    if (props.row.name.toLowerCase().endsWith(".md")) list.push({ value: "markdown", label: "Markdown" });
+    if (props.row.name.toLowerCase().endsWith(".md") || props.row.name.toLowerCase().endsWith(".markdown")) {
+      list.push({ value: "markdown", label: "Markdown" });
+    }
     if (jsonData() !== undefined) list.push({ value: "json", label: "JSON" });
     if (csvRows().length > 0) list.push({ value: "csv", label: tr("Table", "Таблица") });
     list.push({ value: "text", label: tr("Text", "Текст") });
@@ -211,8 +223,12 @@ export function QuickLookModal(props: QuickLookModalProps) {
           </div>
         </Show>
 
-        <Show when={mode() === "text" || mode() === "hex"}>
+        <Show when={mode() === "text"}>
           <pre class="code-block ql-scroll">{content()}</pre>
+        </Show>
+
+        <Show when={mode() === "hex"}>
+          <pre class="code-block ql-scroll">{hexDump()}</pre>
         </Show>
       </div>
     </Dialog>

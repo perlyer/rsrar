@@ -29,8 +29,10 @@ pub(super) fn cmd_convert(
         let extract_dir = td.path().join("stage");
         std::fs::create_dir_all(&extract_dir)?;
         let (backend, hint, _) = open_source_backend(&inp.to_string_lossy())?;
+        let compressed_len = backend.len();
         let reader = open_archive(backend, hint.as_deref(), env_pw.cloned(), None)?;
         let sink = CapStdExtractionSink::new(&extract_dir, ExtractionOptions::default())?;
+        sink.set_compressed_hint(compressed_len);
         reader.extract_entries(&[], &sink, &rsrar_core::NullProgressSink, cancel)?;
 
         let stem = rsrar_scheduler::archive_stem(inp);
@@ -52,9 +54,13 @@ pub(super) fn cmd_convert(
                 argon2: Argon2Params::default(),
             },
         )?;
+        let staged_children: Vec<std::path::PathBuf> = std::fs::read_dir(&extract_dir)?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .collect();
         write_inputs(
             &mut *writer,
-            std::slice::from_ref(&extract_dir),
+            &staged_children,
             false,
             true,
             true,
