@@ -1,0 +1,1673 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>rsrar — Pure-Rust, Zero-Trust Cross-Platform Archive Manager &amp; STREAM AEAD Vault</title>
+  <meta name="description" content="Pure-Rust, zero-trust cross-platform archive manager and encrypted STREAM AEAD vault. 2,000,000+ entry virtualized explorer, OS-sandboxed RAR worker, HTTP/S3 Byte-Range streaming, and rsrar / rr CLI for Windows, macOS, and Linux." />
+  <link rel="canonical" href="https://perlyer.github.io/rsrar/" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+  <meta name="theme-color" content="#141312" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://perlyer.github.io/rsrar/" />
+  <meta property="og:title" content="rsrar — Pure-Rust, Zero-Trust Archive Manager &amp; AEAD Vault" />
+  <meta property="og:description" content="2M+ entry 48B SoA VFS, OS-jailed RAR4/5/7 worker (Seatbelt, Landlock+seccomp, AppContainer), cap-std safe extraction, HTTP/S3 Range streaming, and ~70 KiB gzipped Tauri v2 + SolidJS desktop UI." />
+  <meta property="og:image" content="https://perlyer.github.io/rsrar/og-preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="rsrar — Pure-Rust, Zero-Trust Archive Manager &amp; AEAD Vault" />
+  <meta name="twitter:description" content="Pure-Rust cross-platform archive manager (CLI + Tauri v2 desktop) with OS-sandboxed RAR worker, 2M+ entry VFS, and .rsrar STREAM AEAD vaults." />
+  <meta name="twitter:image" content="https://perlyer.github.io/rsrar/og-preview.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "rsrar",
+    "operatingSystem": "Windows, macOS, Linux",
+    "applicationCategory": "UtilitiesApplication",
+    "softwareVersion": "0.1.1",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://perlyer.github.io/rsrar/",
+    "downloadUrl": "https://github.com/perlyer/rsrar/releases/latest",
+    "codeRepository": "https://github.com/perlyer/rsrar",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #141312;
+      --bg-surface: #1b1917;
+      --bg-elevated: #24211e;
+      --bg-chrome: rgba(24, 22, 20, 0.84);
+      --bg-input: rgba(15, 14, 13, 0.86);
+      --bg-hover: rgba(255, 242, 228, 0.06);
+      --bg-active: rgba(255, 242, 228, 0.1);
+      --border-hairline: rgba(255, 242, 228, 0.07);
+      --border-subtle: rgba(255, 242, 228, 0.11);
+      --border-strong: rgba(255, 242, 228, 0.18);
+      --border-accent: rgba(232, 126, 74, 0.38);
+      --text-primary: #f4efe9;
+      --text-secondary: rgba(240, 231, 222, 0.72);
+      --text-muted: rgba(235, 223, 211, 0.5);
+      --accent: #e06d38;
+      --accent-hover: #ec7c47;
+      --accent-active: #c85a27;
+      --accent-soft: rgba(224, 109, 56, 0.14);
+      --btn-primary-bg: linear-gradient(180deg, #e06d38 0%, #c65726 100%);
+      --btn-primary-hover: linear-gradient(180deg, #ec7c47 0%, #d46330 100%);
+      --btn-primary-border: rgba(255, 190, 148, 0.34);
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --shadow-card: 0 14px 40px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 244, 232, 0.06);
+      --shadow-frame: 0 28px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 242, 228, 0.1), 0 0 80px rgba(224, 109, 56, 0.1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg-canvas);
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--text-primary);
+      background:
+        radial-gradient(960px 460px at 50% -140px, rgba(224, 109, 56, 0.18), transparent 72%),
+        radial-gradient(640px 360px at 85% 18%, rgba(224, 109, 56, 0.06), transparent 70%),
+        var(--bg-canvas);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    code, pre {
+      font-family: var(--font-mono);
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg-chrome);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 62px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: block;
+    }
+
+    .ver-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: #f9b896;
+      background: var(--accent-soft);
+      border: 1px solid var(--border-accent);
+      border-radius: 999px;
+      padding: 2px 8px;
+      line-height: 1.4;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .nav-links a {
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 6px 11px;
+      border-radius: 7px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .nav-links a:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .lang-toggle {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .lang-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .lang-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .lang-btn[aria-pressed="true"] {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      box-shadow: inset 0 0.5px 0 rgba(255, 244, 232, 0.12);
+    }
+
+    .nav-gh {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(255, 242, 228, 0.06);
+      border: 1px solid var(--border-subtle);
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .nav-gh:hover {
+      background: var(--bg-active);
+      border-color: var(--border-strong);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14.5px;
+      padding: 11px 20px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 90ms ease, background 120ms ease, border-color 120ms ease;
+      white-space: nowrap;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn-primary {
+      background: var(--btn-primary-bg);
+      border-color: var(--btn-primary-border);
+      color: #fffaf5;
+      box-shadow: 0 8px 24px rgba(224, 109, 56, 0.28), inset 0 1px 0 rgba(255, 220, 195, 0.28);
+    }
+
+    .btn-primary:hover {
+      background: var(--btn-primary-hover);
+    }
+
+    .btn-secondary {
+      background: rgba(255, 242, 228, 0.055);
+      border-color: var(--border-subtle);
+      color: var(--text-primary);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-active);
+      border-color: var(--border-strong);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 40px;
+      text-align: center;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #f9b896;
+      background: var(--accent-soft);
+      border: 1px solid var(--border-accent);
+      padding: 5px 14px;
+      border-radius: 999px;
+      margin-bottom: 22px;
+    }
+
+    .hero-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    h1 {
+      margin: 0 auto 18px;
+      max-width: 840px;
+      font-family: var(--font-display);
+      font-size: clamp(34px, 5.2vw, 56px);
+      line-height: 1.07;
+      letter-spacing: -0.035em;
+      font-weight: 700;
+    }
+
+    .lead {
+      margin: 0 auto 28px;
+      max-width: 700px;
+      font-size: clamp(16px, 2vw, 18.5px);
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 34px;
+    }
+
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      max-width: 820px;
+      margin: 0 auto 38px;
+    }
+
+    .stat {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px 12px;
+      box-shadow: inset 0 0.5px 0 rgba(255, 244, 232, 0.05);
+    }
+
+    .stat-val {
+      font-family: var(--font-display);
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--text-primary);
+      line-height: 1.2;
+    }
+
+    .stat-val .accent {
+      color: #f39567;
+    }
+
+    .stat-lbl {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .hero-shot {
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-frame);
+      line-height: 0;
+    }
+
+    .hero-shot img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Sections */
+    section {
+      padding: 64px 0 0;
+    }
+
+    .sec-head {
+      max-width: 680px;
+      margin: 0 auto 32px;
+      text-align: center;
+    }
+
+    .sec-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #ee8c5e;
+      margin-bottom: 8px;
+    }
+
+    .sec-head h2 {
+      margin: 0 0 10px;
+      font-family: var(--font-display);
+      font-size: clamp(26px, 3.6vw, 34px);
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+
+    .sec-head p {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 15.5px;
+    }
+
+    /* Visual Tour */
+    .tour-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .tour-tab {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 9px 15px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .tour-tab:hover {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+    }
+
+    .tour-tab[aria-selected="true"] {
+      background: var(--accent-soft);
+      border-color: var(--border-accent);
+      color: #ffd8c2;
+    }
+
+    .tour-panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .tour-media {
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      line-height: 0;
+    }
+
+    .tour-media img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .tour-caption {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px 24px;
+      padding: 16px 6px 4px;
+    }
+
+    .tour-caption h3 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: -0.015em;
+    }
+
+    .tour-caption p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+      max-width: 640px;
+    }
+
+    /* Feature Grid */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 22px;
+      box-shadow: var(--shadow-card);
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+
+    .card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+
+    .feat-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent-soft);
+      border: 1px solid var(--border-accent);
+      color: #f39567;
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 16.5px;
+      letter-spacing: -0.015em;
+    }
+
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    .card code {
+      font-size: 12.5px;
+      background: rgba(255, 242, 228, 0.06);
+      border: 1px solid var(--border-hairline);
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: #f6e6d8;
+    }
+
+    /* Formats */
+    .fmt-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .fmt-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 22px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .fmt-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .fmt-head h3 {
+      margin: 0;
+      font-size: 17px;
+    }
+
+    .fmt-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .fmt-tag.rw {
+      color: #86efac;
+      background: rgba(74, 222, 128, 0.1);
+      border: 1px solid rgba(74, 222, 128, 0.28);
+    }
+
+    .fmt-tag.ro {
+      color: #fcd34d;
+      background: rgba(251, 191, 36, 0.1);
+      border: 1px solid rgba(251, 191, 36, 0.28);
+    }
+
+    .badge-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 14px;
+    }
+
+    .ext {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+    }
+
+    .fmt-note {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    /* CLI Terminal */
+    .terminal {
+      background: #100f0e;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: var(--shadow-card);
+    }
+
+    .term-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 16px;
+      background: #191715;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .term-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .term-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: rgba(255, 242, 228, 0.16);
+    }
+
+    .term-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .copy-btn {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: rgba(255, 242, 228, 0.06);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 4px 10px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+      flex-shrink: 0;
+    }
+
+    .copy-btn:hover {
+      background: var(--bg-active);
+      color: var(--text-primary);
+    }
+
+    .copy-btn.copied {
+      color: #86efac;
+      border-color: rgba(74, 222, 128, 0.36);
+      background: rgba(74, 222, 128, 0.1);
+    }
+
+    .terminal pre {
+      margin: 0;
+      padding: 20px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.65;
+      color: #f0e8df;
+    }
+
+    .term-cmt {
+      color: rgba(235, 223, 211, 0.44);
+    }
+
+    .term-cmd {
+      color: #f39567;
+    }
+
+    /* Downloads */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .dl-card {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 22px 18px;
+      text-align: center;
+      box-shadow: var(--shadow-card);
+    }
+
+    .dl-icon {
+      width: 42px;
+      height: 42px;
+      margin: 0 auto 12px;
+      display: block;
+    }
+
+    .dl-card h3 {
+      margin: 0 0 2px;
+      font-size: 16px;
+    }
+
+    .dl-arch {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .dl-main {
+      display: block;
+      width: 100%;
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: var(--btn-primary-bg);
+      border: 1px solid var(--btn-primary-border);
+      color: #fffaf5;
+      margin-bottom: 10px;
+      transition: background 120ms ease;
+    }
+
+    .dl-main:hover {
+      background: var(--btn-primary-hover);
+    }
+
+    .dl-alts {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.7;
+      margin-top: auto;
+    }
+
+    .dl-alts a {
+      text-decoration: none;
+      color: #f3a67d;
+    }
+
+    .dl-alts a:hover {
+      text-decoration: underline;
+    }
+
+    .gatekeeper {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--accent);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+    }
+
+    .gatekeeper-text {
+      flex: 1 1 360px;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .gatekeeper-text strong {
+      color: var(--text-primary);
+    }
+
+    .gk-cmd {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 7px 10px 7px 12px;
+      max-width: 100%;
+    }
+
+    .gk-cmd code {
+      font-size: 12.5px;
+      color: #f4efe9;
+      white-space: nowrap;
+      overflow-x: auto;
+    }
+
+    .checksum-row {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 13.5px;
+      color: var(--text-muted);
+    }
+
+    .checksum-row a {
+      color: #f3a67d;
+      text-decoration: none;
+    }
+
+    .checksum-row a:hover {
+      text-decoration: underline;
+    }
+
+    /* FAQ */
+    .faq-list {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    details {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin-bottom: 10px;
+    }
+
+    details[open] {
+      border-color: var(--border-strong);
+    }
+
+    summary {
+      font-weight: 600;
+      font-size: 15px;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    summary::-webkit-details-marker {
+      display: none;
+    }
+
+    summary::after {
+      content: "+";
+      font-family: var(--font-mono);
+      font-size: 18px;
+      color: #ee8c5e;
+      line-height: 1;
+      transition: transform 120ms ease;
+    }
+
+    details[open] summary::after {
+      content: "−";
+    }
+
+    details p {
+      margin: 12px 0 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    details code {
+      font-size: 12.5px;
+      background: rgba(255, 242, 228, 0.06);
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: #f6e6d8;
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 72px;
+      padding: 26px 0 42px;
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      font-size: 13.5px;
+      color: var(--text-muted);
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+
+    footer a {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    footer a:hover {
+      color: var(--text-primary);
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .feat-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .dl-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .nav-links {
+        display: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .wrap {
+        padding: 0 16px;
+      }
+      .hero {
+        padding-top: 40px;
+      }
+      section {
+        padding-top: 48px;
+      }
+      .stats-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .feat-grid,
+      .fmt-grid,
+      .dl-grid {
+        grid-template-columns: 1fr;
+      }
+      .hero-cta .btn {
+        width: 100%;
+      }
+      .tour-panel {
+        padding: 12px;
+      }
+      .gk-cmd {
+        width: 100%;
+        justify-content: space-between;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="rsrar home">
+        <img src="./assets/logo.png" width="28" height="28" alt="rsrar logo" />
+        <span>rsrar</span>
+        <span class="ver-pill">v0.1.1</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features" data-i18n="nav_features">Features</a>
+        <a href="#tour" data-i18n="nav_tour">Tour</a>
+        <a href="#formats" data-i18n="nav_formats">Formats</a>
+        <a href="#cli" data-i18n="nav_cli">CLI</a>
+        <a href="#download" data-i18n="nav_download">Download</a>
+      </nav>
+      <div class="nav-actions">
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="ru" aria-pressed="false">RU</button>
+        </div>
+        <a class="nav-gh" href="https://github.com/perlyer/rsrar" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-badge">
+          <span class="hero-dot" aria-hidden="true"></span>
+          <span data-i18n="hero_badge">100% Pure Rust · Zero-Trust · MIT / Apache-2.0</span>
+        </div>
+        <h1 data-i18n="hero_title">Zero-trust archive manager built in Pure Rust.</h1>
+        <p class="lead" data-i18n="hero_lead">
+          Browse 2,000,000+ entries smoothly, unpack untrusted archives inside capability-bound directories, decode RAR in an OS-jailed sandbox, and lock secrets in .rsrar STREAM AEAD vaults.
+        </p>
+        <div class="hero-cta">
+          <a id="smart-dl-btn" class="btn btn-primary" href="#download">Download v0.1.1</a>
+          <a class="btn btn-secondary" href="https://github.com/perlyer/rsrar" rel="noopener" data-i18n="cta_github">View on GitHub</a>
+          <a class="btn btn-secondary" href="https://github.com/perlyer/rsrar/releases/latest" rel="noopener" data-i18n="cta_releases">All Releases</a>
+        </div>
+
+        <div class="stats-strip" aria-label="Key metrics">
+          <div class="stat">
+            <div class="stat-val">2,000,000<span class="accent">+</span></div>
+            <div class="stat-lbl" data-i18n="stat_vfs">Virtualized VFS rows</div>
+          </div>
+          <div class="stat">
+            <div class="stat-val">48 <span class="accent">B</span></div>
+            <div class="stat-lbl" data-i18n="stat_soa">Flat SoA arena node</div>
+          </div>
+          <div class="stat">
+            <div class="stat-val"><span class="accent">~</span>70 KiB</div>
+            <div class="stat-lbl" data-i18n="stat_ui">Gzipped desktop UI</div>
+          </div>
+          <div class="stat">
+            <div class="stat-val">0</div>
+            <div class="stat-lbl" data-i18n="stat_c">C/C++ archive codecs</div>
+          </div>
+        </div>
+
+        <div class="hero-shot">
+          <img src="./assets/hero-explorer.png" width="2440" height="1560" alt="rsrar 3-pane archive explorer inspecting 1.24M entries with live Rust syntax preview" />
+        </div>
+      </div>
+    </section>
+
+    <section id="tour">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-eyebrow" data-i18n="tour_eyebrow">Visual Tour</div>
+          <h2 data-i18n="tour_title">Built for speed, clarity, and hostile archives</h2>
+          <p data-i18n="tour_sub">Tauri v2 + SolidJS 1.9 desktop interface with warm obsidian surfaces, native OS file icons, 90%–140% scaling, and binary IPC.</p>
+        </div>
+
+        <div class="tour-tabs" role="tablist" aria-label="Visual tour">
+          <button type="button" class="tour-tab" role="tab" id="tab-explorer" aria-selected="true" aria-controls="tour-panel" data-slide="explorer" data-i18n="tab_explorer">Explorer &amp; Quick Look</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-queue" aria-selected="false" aria-controls="tour-panel" data-slide="queue" data-i18n="tab_queue">"RSRQ" Queue Telemetry</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-vault" aria-selected="false" aria-controls="tour-panel" data-slide="vault" data-i18n="tab_vault">.rsrar AEAD Vaults</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-settings" aria-selected="false" aria-controls="tour-panel" data-slide="settings" data-i18n="tab_settings">Sandbox &amp; OS Integration</button>
+        </div>
+
+        <div class="tour-panel" id="tour-panel" role="tabpanel" aria-labelledby="tab-explorer">
+          <div class="tour-media">
+            <img id="tour-img" src="./assets/hero-explorer.png" width="2440" height="1560" alt="rsrar 3-pane archive explorer with live Rust syntax preview" />
+          </div>
+          <div class="tour-caption">
+            <h3 id="tour-cap-title">Explorer &amp; Quick Look</h3>
+            <p id="tour-cap-desc">3-pane virtualized tree backed by a 48-byte SoA index and zero-JSON "RSRV" IPC frames, with live syntect syntax highlighting, F4 Live Edit watcher, and native Drag-Out.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-eyebrow" data-i18n="feat_eyebrow">Engineering</div>
+          <h2 data-i18n="feat_title">Security invariants enforced by architecture</h2>
+          <p data-i18n="feat_sub">Zero C/C++ -sys archive, compression, D-Bus, or TLS bindings — audited continuously with cargo-deny.</p>
+        </div>
+
+        <div class="feat-grid">
+          <article class="card">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+            </div>
+            <h3 data-i18n="f1_t">Zero-Trust cap-std Extraction</h3>
+            <p data-i18n-html="f1_d">Every write flows through capability-bound <code>CapStdExtractionSink</code> handles into <code>.rsrar-part</code> staging files. Symlinks and hardlinks are deferred to pass 2 (<code>finalize_links()</code>) and confined to the target root.</p>
+          </article>
+
+          <article class="card">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
+            </div>
+            <h3 data-i18n="f2_t">Zip-Bomb Defense &amp; MOTW</h3>
+            <p data-i18n-html="f2_d">Overlapping-extent detection (<code>zbsm.zip</code>), 1000:1 dynamic ratio ceilings after 64 MiB, free-space reserves, and atomic Mark-of-the-Web / <code>com.apple.quarantine</code> stamping before <code>chmod</code> and <code>rename</code>.</p>
+          </article>
+
+          <article class="card">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <h3 data-i18n="f3_t">OS-Jailed RAR Sandbox</h3>
+            <p data-i18n-html="f3_d">RAR4/5/7 decoding runs out-of-process in <code>rsrar-worker</code>, which self-jails via <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong>, or <strong>Windows AppContainer</strong> before reading byte zero.</p>
+          </article>
+
+          <article class="card">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+            </div>
+            <h3 data-i18n="f4_t">2M+ Entry 48B SoA VFS</h3>
+            <p data-i18n-html="f4_d">Flat Structure-of-Arrays arena with parallel <code>rayon</code> sorting and cascade charset detection (UTF-8, CP866, Windows-1251, Shift-JIS, GBK). Only visible rows stream via binary <code>"RSRV"</code> frames.</p>
+          </article>
+
+          <article class="card">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8Zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+            </div>
+            <h3 data-i18n="f5_t">.rsrar STREAM AEAD Vault</h3>
+            <p data-i18n-html="f5_d">Chunked <code>ChaCha20-Poly1305</code> or <code>AES-256-GCM</code> with <code>Argon2id</code> (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile, full header encryption, <code>Zeroizing</code> + <code>mlock</code>, and OS Keychain integration.</p>
+          </article>
+
+          <article class="card">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+            </div>
+            <h3 data-i18n="f6_t">Remote HTTP &amp; S3 Byte-Range</h3>
+            <p data-i18n-html="f6_d">Browse, search, preview, and extract single files from multi-gigabyte remote <code>.zip</code> archives over HTTP/HTTPS Byte-Range and S3 SigV4 with sparse page caching and ETag mutation checks.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="formats">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-eyebrow" data-i18n="fmt_eyebrow">Formats</div>
+          <h2 data-i18n="fmt_title">Modern compression, legacy archives, and disk images</h2>
+          <p data-i18n="fmt_sub">Every codec is compiled in Pure Rust with magic-byte detection and encrypted header support.</p>
+        </div>
+
+        <div class="fmt-grid">
+          <div class="fmt-card">
+            <div class="fmt-head">
+              <h3 data-i18n="fmt_rw_t">Read &amp; Write</h3>
+              <span class="fmt-tag rw" data-i18n="fmt_rw_tag">Full R/W</span>
+            </div>
+            <div class="badge-list">
+              <span class="ext">.tar.zst</span>
+              <span class="ext">.7z</span>
+              <span class="ext">.zip</span>
+              <span class="ext">.tar</span>
+              <span class="ext">.tar.gz</span>
+              <span class="ext">.tar.xz</span>
+              <span class="ext">.tar.bz2</span>
+              <span class="ext">.tar.lz4</span>
+              <span class="ext">.tar.br</span>
+              <span class="ext">.zst</span>
+              <span class="ext">.gz</span>
+              <span class="ext">.xz</span>
+              <span class="ext">.bz2</span>
+              <span class="ext">.lz4</span>
+              <span class="ext">.br</span>
+              <span class="ext">.rsrar</span>
+              <span class="ext">.001 split</span>
+            </div>
+            <p class="fmt-note" data-i18n="fmt_rw_note">Zstd, LZMA/LZMA2 (7z AES-256 + encrypted headers), Deflate (zlib-rs), BZip2, LZ4, Brotli, WinZip AE-2, and .rsrar v1 STREAM AEAD.</p>
+          </div>
+
+          <div class="fmt-card">
+            <div class="fmt-head">
+              <h3 data-i18n="fmt_ro_t">Read-Only &amp; Sandboxed</h3>
+              <span class="fmt-tag ro" data-i18n="fmt_ro_tag">Inspect &amp; Extract</span>
+            </div>
+            <div class="badge-list">
+              <span class="ext">.rar (4/5/7)</span>
+              <span class="ext">.iso / .udf</span>
+              <span class="ext">.dmg</span>
+              <span class="ext">.wim</span>
+              <span class="ext">.cab</span>
+              <span class="ext">.msi (CFB)</span>
+              <span class="ext">.deb</span>
+              <span class="ext">.rpm</span>
+              <span class="ext">.squashfs</span>
+              <span class="ext">.AppImage</span>
+            </div>
+            <p class="fmt-note" data-i18n="fmt_ro_note">RAR runs through pure-Rust rar-rs strictly inside the OS-jailed rsrar-worker process, with an optional bridge to a user-installed external unrar/rar binary.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="cli">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-eyebrow" data-i18n="cli_eyebrow">CLI Quickstart</div>
+          <h2 data-i18n="cli_title">Scriptable rsrar &amp; short rr alias</h2>
+          <p data-i18n="cli_sub">1:1 parity with the desktop UI via CommandSerializer, NDJSON event streaming, and standardized exit codes.</p>
+        </div>
+
+        <div class="terminal">
+          <div class="term-bar">
+            <div class="term-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="term-title">rsrar / rr</div>
+            <button type="button" class="copy-btn" data-copy-target="cli-code" data-i18n="copy_btn">Copy</button>
+          </div>
+          <pre id="cli-code"><span class="term-cmt"># Smart-extract an archive (prevents tarbombs and double-nested folders)</span>
+<span class="term-cmd">rsrar</span> extract release.tar.zst
+
+<span class="term-cmt"># Compress with Zstd while respecting .gitignore rules</span>
+<span class="term-cmd">rr</span> compress -f tar.zst -l 3 --gitignore workspace.tar.zst ./project
+
+<span class="term-cmt"># Encrypt a .rsrar STREAM AEAD vault (plaintext --password is rejected by design)</span>
+printf '%s\n' "$VAULT_SECRET" \
+  | <span class="term-cmd">rsrar</span> compress -f tar.zst.rsrar --encrypt --encrypt-headers --password-stdin vault.tar.zst.rsrar ./secrets
+
+<span class="term-cmt"># Stream a single file from a remote archive over HTTP Range / S3 SigV4</span>
+<span class="term-cmd">rsrar</span> remote cat https://example.com/sdk-bundle.zip docs/API.md
+
+<span class="term-cmt"># Compare two archives by BLAKE3 content digest</span>
+<span class="term-cmd">rsrar</span> diff --deep v0.1.0.tar.zst v0.2.0.tar.zst</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-eyebrow" data-i18n="dl_eyebrow">Download · v0.1.1</div>
+          <h2 data-i18n="dl_title">Install on Windows, macOS, or Linux</h2>
+          <p data-i18n="dl_sub">Prebuilt desktop installers and standalone CLI binaries verified with SHA-256, BLAKE3, and Ed25519 minisign signatures.</p>
+        </div>
+
+        <div class="dl-grid">
+          <div class="dl-card">
+            <img class="dl-icon" src="./assets/os-windows.svg" width="42" height="42" alt="Windows" />
+            <h3>Windows</h3>
+            <div class="dl-arch">x64 · Windows 10 / 11</div>
+            <a class="dl-main" href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe" data-i18n="dl_win_btn">Setup (.exe)</a>
+            <div class="dl-alts">
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64_en-US.msi">.msi</a><br />
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-pc-windows-msvc.zip">CLI x64</a> ·
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-pc-windows-msvc.zip">CLI ARM64</a>
+            </div>
+          </div>
+
+          <div class="dl-card">
+            <img class="dl-icon" src="./assets/os-macos.svg" width="42" height="42" alt="macOS Apple Silicon" />
+            <h3>macOS (Apple Silicon)</h3>
+            <div class="dl-arch">M1 / M2 / M3 / M4</div>
+            <a class="dl-main" href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg">.dmg (aarch64)</a>
+            <div class="dl-alts">
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-apple-darwin.tar.gz">CLI aarch64 (.tar.gz)</a>
+            </div>
+          </div>
+
+          <div class="dl-card">
+            <img class="dl-icon" src="./assets/os-macos-intel.svg" width="42" height="42" alt="macOS Intel" />
+            <h3>macOS (Intel)</h3>
+            <div class="dl-arch">x86_64 Macs</div>
+            <a class="dl-main" href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg">.dmg (x64)</a>
+            <div class="dl-alts">
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-apple-darwin.tar.gz">CLI x86_64 (.tar.gz)</a>
+            </div>
+          </div>
+
+          <div class="dl-card">
+            <img class="dl-icon" src="./assets/os-linux.svg" width="42" height="42" alt="Linux" />
+            <h3>Linux</h3>
+            <div class="dl-arch">x64 · ARM64 CLI</div>
+            <a class="dl-main" href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage">.AppImage (x64)</a>
+            <div class="dl-alts">
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.deb">.deb</a> ·
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-0.1.1-1.x86_64.rpm">.rpm</a><br />
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-unknown-linux-gnu.tar.gz">CLI x64</a> ·
+              <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-unknown-linux-gnu.tar.gz">CLI ARM64</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="gatekeeper">
+          <div class="gatekeeper-text" data-i18n-html="gk_note">
+            <strong>macOS Gatekeeper (ad-hoc signed open-source build):</strong> After dragging <code>rsrar.app</code> into <code>/Applications</code>, clear the browser quarantine attribute once if macOS says it cannot be opened:
+          </div>
+          <div class="gk-cmd">
+            <code id="gk-code">xattr -cr /Applications/rsrar.app</code>
+            <button type="button" class="copy-btn" data-copy-target="gk-code" data-i18n="copy_btn">Copy</button>
+          </div>
+        </div>
+
+        <p class="checksum-row">
+          <span data-i18n="checksum_pre">SHA-256 / BLAKE3 checksums and Ed25519 <code>.sig</code> files are published on</span>
+          <a href="https://github.com/perlyer/rsrar/releases/latest" rel="noopener">GitHub Releases (v0.1.1)</a>.
+        </p>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="sec-eyebrow" data-i18n="faq_eyebrow">FAQ</div>
+          <h2 data-i18n="faq_title">Frequently asked questions</h2>
+        </div>
+
+        <div class="faq-list">
+          <details>
+            <summary data-i18n="q1">Why 100% Pure Rust instead of C/C++ libraries like libarchive or unrar?</summary>
+            <p data-i18n="a1">Archive parsers routinely process untrusted files from the internet. Eliminating C/C++ -sys bindings removes entire classes of memory-corruption bugs, simplifies reproducible cross-compilation, and keeps licensing strictly MIT OR Apache-2.0.</p>
+          </details>
+          <details>
+            <summary data-i18n="q2">How does the isolated RAR sandbox work?</summary>
+            <p data-i18n="a2">RAR4/RAR5/RAR7 archives are decoded in a separate rsrar-worker binary that talks over postcard RPC. Before reading the first archive byte, it applies OS self-jail restrictions: Seatbelt on macOS, Landlock + seccomp-bpf on Linux, and AppContainer + JobObject on Windows.</p>
+          </details>
+          <details>
+            <summary data-i18n="q3">Why does macOS show a Gatekeeper warning on first launch?</summary>
+            <p data-i18n="a3">Open-source builds are currently ad-hoc signed without a paid Apple Developer ID notarization certificate. Drag rsrar.app to /Applications and run xattr -cr /Applications/rsrar.app once to remove the quarantine flag.</p>
+          </details>
+          <details>
+            <summary data-i18n="q4">How is .rsrar STREAM AEAD different from ZIP or 7z encryption?</summary>
+            <p data-i18n="a4">.rsrar v1 uses chunked authenticated encryption (ChaCha20-Poly1305 or AES-256-GCM) with Argon2id (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile binding, full header/filename encryption, and mlock/VirtualLock secret hygiene — rejecting tampered chunks immediately.</p>
+          </details>
+          <details>
+            <summary data-i18n="q5">Can I automate rsrar in CI pipelines and shell scripts?</summary>
+            <p data-i18n="a5">Yes. Both rsrar and the short rr alias support --json NDJSON event streaming, standardized exit codes (0–7, 130), shell completions, and secret input strictly via TTY prompt, --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD (never plaintext --password flags).</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span><span data-i18n="footer_built">Built by</span> <a href="https://github.com/perlyer" rel="noopener">@perlyer</a> · MIT OR Apache-2.0</span>
+      <div class="footer-links">
+        <a href="https://github.com/perlyer/rsrar/releases/latest" rel="noopener" data-i18n="footer_releases">Releases</a>
+        <a href="https://github.com/perlyer/rsrar/blob/main/SECURITY.md" rel="noopener" data-i18n="footer_security">Security</a>
+        <a href="https://github.com/perlyer/rsrar/tree/main/docs/adr" rel="noopener" data-i18n="footer_adr">Architecture ADRs</a>
+        <a href="https://github.com/perlyer/rsrar" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var slides = {
+        explorer: {
+          src: "./assets/hero-explorer.png",
+          altEn: "rsrar 3-pane archive explorer inspecting 1.24M entries with live Rust syntax preview",
+          altRu: "Трёхпанельный проводник rsrar с архивом на 1.24 млн файлов и подсветкой кода Rust",
+          titleEn: "Explorer & Quick Look",
+          titleRu: "Проводник и Quick Look",
+          descEn: '3-pane virtualized tree backed by a 48-byte SoA index and zero-JSON "RSRV" IPC frames, with live syntect syntax highlighting, F4 Live Edit watcher, and native Drag-Out.',
+          descRu: 'Трёхпанельный проводник на 48-байтовом SoA-индексе и бинарном IPC "RSRV" без JSON-массивов, с подсветкой syntect, правкой на лету (F4) и нативным Drag-Out.'
+        },
+        queue: {
+          src: "./assets/queue-telemetry.png",
+          altEn: "rsrar real-time task queue telemetry and throughput sparklines",
+          altRu: "Очередь задач rsrar с графиками скорости и прогрессом",
+          titleEn: '"RSRQ" Queue Telemetry',
+          titleRu: 'Телеметрия очереди "RSRQ"',
+          descEn: 'Binary "RSRQ" frames drive 60 fps canvas sparklines with per-device I/O priority throttling, pause/resume controls, and a compact Quick-Extract progress window.',
+          descRu: 'Бинарные кадры "RSRQ" рисуют графики скорости 60 fps на canvas с управлением приоритетом I/O, паузой и компактным окном быстрой распаковки.'
+        },
+        vault: {
+          src: "./assets/create-vault.png",
+          altEn: "Create Archive and .rsrar STREAM AEAD Vault dialog",
+          altRu: "Диалог создания архива и зашифрованного сейфа .rsrar",
+          titleEn: ".rsrar AEAD Vaults",
+          titleRu: "Сейфы .rsrar AEAD",
+          descEn: "One-click presets, live RAM estimator, Smart Compression (auto-Store for high-entropy media), .gitignore filtering, and exact 1:1 CommandSerializer CLI preview.",
+          descRu: "Пресеты в один клик, оценка потребления ОЗУ, Smart Compression (авто-Store для медиа), учёт .gitignore и точный предпросмотр CLI-команды."
+        },
+        settings: {
+          src: "./assets/settings-system.png",
+          altEn: "Settings dialog with sandbox diagnostics and OS file associations",
+          altRu: "Настройки системы, ассоциаций файлов и контекстного меню",
+          titleEn: "Sandbox & OS Integration",
+          titleRu: "Песочница и интеграция с ОС",
+          descEn: "Live sandbox diagnostics, HTTP/S3 Range page cache controls, one-click default handler registration for 25+ archive formats, and Finder / Explorer context menus.",
+          descRu: "Диагностика песочницы, управление кэшем HTTP/S3 Range, ассоциации для 25+ форматов архивов и контекстное меню Finder / Проводника."
+        }
+      };
+
+      var i18n = {
+        en: {
+          nav_features: "Features",
+          nav_tour: "Tour",
+          nav_formats: "Formats",
+          nav_cli: "CLI",
+          nav_download: "Download",
+          hero_badge: "100% Pure Rust · Zero-Trust · MIT / Apache-2.0",
+          hero_title: "Zero-trust archive manager built in Pure Rust.",
+          hero_lead: "Browse 2,000,000+ entries smoothly, unpack untrusted archives inside capability-bound directories, decode RAR in an OS-jailed sandbox, and lock secrets in .rsrar STREAM AEAD vaults.",
+          cta_github: "View on GitHub",
+          cta_releases: "All Releases",
+          stat_vfs: "Virtualized VFS rows",
+          stat_soa: "Flat SoA arena node",
+          stat_ui: "Gzipped desktop UI",
+          stat_c: "C/C++ archive codecs",
+          tour_eyebrow: "Visual Tour",
+          tour_title: "Built for speed, clarity, and hostile archives",
+          tour_sub: "Tauri v2 + SolidJS 1.9 desktop interface with warm obsidian surfaces, native OS file icons, 90%–140% scaling, and binary IPC.",
+          tab_explorer: "Explorer & Quick Look",
+          tab_queue: '"RSRQ" Queue Telemetry',
+          tab_vault: ".rsrar AEAD Vaults",
+          tab_settings: "Sandbox & OS Integration",
+          feat_eyebrow: "Engineering",
+          feat_title: "Security invariants enforced by architecture",
+          feat_sub: "Zero C/C++ -sys archive, compression, D-Bus, or TLS bindings — audited continuously with cargo-deny.",
+          f1_t: "Zero-Trust cap-std Extraction",
+          f1_d: 'Every write flows through capability-bound <code>CapStdExtractionSink</code> handles into <code>.rsrar-part</code> staging files. Symlinks and hardlinks are deferred to pass 2 (<code>finalize_links()</code>) and confined to the target root.',
+          f2_t: "Zip-Bomb Defense & MOTW",
+          f2_d: 'Overlapping-extent detection (<code>zbsm.zip</code>), 1000:1 dynamic ratio ceilings after 64 MiB, free-space reserves, and atomic Mark-of-the-Web / <code>com.apple.quarantine</code> stamping before <code>chmod</code> and <code>rename</code>.',
+          f3_t: "OS-Jailed RAR Sandbox",
+          f3_d: 'RAR4/5/7 decoding runs out-of-process in <code>rsrar-worker</code>, which self-jails via <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong>, or <strong>Windows AppContainer</strong> before reading byte zero.',
+          f4_t: "2M+ Entry 48B SoA VFS",
+          f4_d: 'Flat Structure-of-Arrays arena with parallel <code>rayon</code> sorting and cascade charset detection (UTF-8, CP866, Windows-1251, Shift-JIS, GBK). Only visible rows stream via binary <code>"RSRV"</code> frames.',
+          f5_t: ".rsrar STREAM AEAD Vault",
+          f5_d: 'Chunked <code>ChaCha20-Poly1305</code> or <code>AES-256-GCM</code> with <code>Argon2id</code> (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile, full header encryption, <code>Zeroizing</code> + <code>mlock</code>, and OS Keychain integration.',
+          f6_t: "Remote HTTP & S3 Byte-Range",
+          f6_d: 'Browse, search, preview, and extract single files from multi-gigabyte remote <code>.zip</code> archives over HTTP/HTTPS Byte-Range and S3 SigV4 with sparse page caching and ETag mutation checks.',
+          fmt_eyebrow: "Formats",
+          fmt_title: "Modern compression, legacy archives, and disk images",
+          fmt_sub: "Every codec is compiled in Pure Rust with magic-byte detection and encrypted header support.",
+          fmt_rw_t: "Read & Write",
+          fmt_rw_tag: "Full R/W",
+          fmt_rw_note: "Zstd, LZMA/LZMA2 (7z AES-256 + encrypted headers), Deflate (zlib-rs), BZip2, LZ4, Brotli, WinZip AE-2, and .rsrar v1 STREAM AEAD.",
+          fmt_ro_t: "Read-Only & Sandboxed",
+          fmt_ro_tag: "Inspect & Extract",
+          fmt_ro_note: "RAR runs through pure-Rust rar-rs strictly inside the OS-jailed rsrar-worker process, with an optional bridge to a user-installed external unrar/rar binary.",
+          cli_eyebrow: "CLI Quickstart",
+          cli_title: "Scriptable rsrar & short rr alias",
+          cli_sub: "1:1 parity with the desktop UI via CommandSerializer, NDJSON event streaming, and standardized exit codes.",
+          copy_btn: "Copy",
+          copied_btn: "Copied",
+          dl_eyebrow: "Download · v0.1.1",
+          dl_title: "Install on Windows, macOS, or Linux",
+          dl_sub: "Prebuilt desktop installers and standalone CLI binaries verified with SHA-256, BLAKE3, and Ed25519 minisign signatures.",
+          dl_win_btn: "Setup (.exe)",
+          gk_note: '<strong>macOS Gatekeeper (ad-hoc signed open-source build):</strong> After dragging <code>rsrar.app</code> into <code>/Applications</code>, clear the browser quarantine attribute once if macOS says it cannot be opened:',
+          checksum_pre: "SHA-256 / BLAKE3 checksums and Ed25519 .sig files are published on",
+          faq_eyebrow: "FAQ",
+          faq_title: "Frequently asked questions",
+          q1: "Why 100% Pure Rust instead of C/C++ libraries like libarchive or unrar?",
+          a1: "Archive parsers routinely process untrusted files from the internet. Eliminating C/C++ -sys bindings removes entire classes of memory-corruption bugs, simplifies reproducible cross-compilation, and keeps licensing strictly MIT OR Apache-2.0.",
+          q2: "How does the isolated RAR sandbox work?",
+          a2: "RAR4/RAR5/RAR7 archives are decoded in a separate rsrar-worker binary that talks over postcard RPC. Before reading the first archive byte, it applies OS self-jail restrictions: Seatbelt on macOS, Landlock + seccomp-bpf on Linux, and AppContainer + JobObject on Windows.",
+          q3: "Why does macOS show a Gatekeeper warning on first launch?",
+          a3: "Open-source builds are currently ad-hoc signed without a paid Apple Developer ID notarization certificate. Drag rsrar.app to /Applications and run xattr -cr /Applications/rsrar.app once to remove the quarantine flag.",
+          q4: "How is .rsrar STREAM AEAD different from ZIP or 7z encryption?",
+          a4: ".rsrar v1 uses chunked authenticated encryption (ChaCha20-Poly1305 or AES-256-GCM) with Argon2id (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile binding, full header/filename encryption, and mlock/VirtualLock secret hygiene — rejecting tampered chunks immediately.",
+          q5: "Can I automate rsrar in CI pipelines and shell scripts?",
+          a5: "Yes. Both rsrar and the short rr alias support --json NDJSON event streaming, standardized exit codes (0–7, 130), shell completions, and secret input strictly via TTY prompt, --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD (never plaintext --password flags).",
+          footer_built: "Built by",
+          footer_releases: "Releases",
+          footer_security: "Security",
+          footer_adr: "Architecture ADRs",
+          dl_default: "Download v0.1.1",
+          dl_win_smart: "Download for Windows (v0.1.1)",
+          dl_mac_arm_smart: "Download for macOS Apple Silicon (v0.1.1)",
+          dl_mac_x64_smart: "Download for macOS Intel (v0.1.1)",
+          dl_linux_smart: "Download for Linux AppImage (v0.1.1)"
+        },
+        ru: {
+          nav_features: "Возможности",
+          nav_tour: "Обзор",
+          nav_formats: "Форматы",
+          nav_cli: "CLI",
+          nav_download: "Скачать",
+          hero_badge: "100% чистый Rust · Zero-Trust · MIT / Apache-2.0",
+          hero_title: "Zero-Trust архиватор на чистом Rust.",
+          hero_lead: "Мгновенно открывайте архивы на 2 000 000+ файлов, безопасно распаковывайте через cap-std, читайте RAR в песочнице ОС и храните секреты в сейфах .rsrar STREAM AEAD.",
+          cta_github: "Открыть на GitHub",
+          cta_releases: "Все релизы",
+          stat_vfs: "Виртуальных строк VFS",
+          stat_soa: "Размер узла SoA-арены",
+          stat_ui: "UI в gzip",
+          stat_c: "C/C++ кодеков архивов",
+          tour_eyebrow: "Обзор интерфейса",
+          tour_title: "Создан для скорости, ясности и недоверенных архивов",
+          tour_sub: "Десктопный клиент Tauri v2 + SolidJS 1.9 с тёплой палитрой obsidian, нативными иконками ОС, масштабированием 90%–140% и бинарным IPC.",
+          tab_explorer: "Проводник и Quick Look",
+          tab_queue: 'Очередь "RSRQ"',
+          tab_vault: "Сейфы .rsrar AEAD",
+          tab_settings: "Песочница и ОС",
+          feat_eyebrow: "Инженерия",
+          feat_title: "Безопасность на уровне архитектуры",
+          feat_sub: "Ноль C/C++ -sys зависимостей для архивов, сжатия, D-Bus и TLS — строго контролируется в CI через cargo-deny.",
+          f1_t: "Zero-Trust распаковка cap-std",
+          f1_d: 'Все записи идут исключительно через дескрипторы <code>CapStdExtractionSink</code> во временные файлы <code>.rsrar-part</code>. Симлинки и hardlink откладываются на фазу 2 (<code>finalize_links()</code>) и не могут выйти за пределы целевой папки.',
+          f2_t: "Защита от Zip-бомб и MOTW",
+          f2_d: 'Детектор перекрывающихся экстентов (<code>zbsm.zip</code>), лимит коэффициента сжатия 1000:1 после 64 МиБ, резерв свободного места и атомарная запись карантина MOTW / <code>com.apple.quarantine</code> до <code>chmod</code> и <code>rename</code>.',
+          f3_t: "Изолированная песочница RAR",
+          f3_d: 'Архивы RAR4/5/7 читаются в отдельном процессе <code>rsrar-worker</code>, который самоизолируется через <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong> или <strong>Windows AppContainer</strong> до чтения первого байта.',
+          f4_t: "VFS на 2M+ записей (48Б SoA)",
+          f4_d: 'Плоская арена Structure-of-Arrays с параллельной сортировкой <code>rayon</code> и автоопределением кодировок (UTF-8, CP866, Windows-1251, Shift-JIS, GBK). В UI передаются только видимые строки бинарными кадрами <code>"RSRV"</code>.',
+          f5_t: "Сейф .rsrar STREAM AEAD",
+          f5_d: 'Потоковое шифрование <code>ChaCha20-Poly1305</code> / <code>AES-256-GCM</code> с <code>Argon2id</code> (256 МиБ, t=3, p=4), опциональным 2FA ключ-файлом BLAKE3, шифрованием заголовков, <code>Zeroizing</code> + <code>mlock</code> и связкой ключей ОС.',
+          f6_t: "Удалённые архивы HTTP / S3",
+          f6_d: 'Просмотр, поиск, превью и извлечение отдельных файлов из многогигабайтных удалённых <code>.zip</code> по HTTP/HTTPS Byte-Range и S3 SigV4 со страничным кэшем и проверкой ETag.',
+          fmt_eyebrow: "Форматы",
+          fmt_title: "Современное сжатие, классические архивы и образы",
+          fmt_sub: "Все кодеки реализованы на чистом Rust с определением по сигнатуре и поддержкой шифрования заголовков.",
+          fmt_rw_t: "Чтение и запись",
+          fmt_rw_tag: "Полный R/W",
+          fmt_rw_note: "Zstd, LZMA/LZMA2 (7z AES-256 + шифрование заголовков), Deflate (zlib-rs), BZip2, LZ4, Brotli, WinZip AE-2 и .rsrar v1 STREAM AEAD.",
+          fmt_ro_t: "Только чтение и песочница",
+          fmt_ro_tag: "Просмотр и распаковка",
+          fmt_ro_note: "RAR читается через pure-Rust rar-rs строго внутри изолированного rsrar-worker, плюс опциональный мост к внешнему unrar/rar, если он установлен.",
+          cli_eyebrow: "Быстрый старт CLI",
+          cli_title: "Скриптовый rsrar и короткий алиас rr",
+          cli_sub: "Полный паритет с GUI через CommandSerializer, вывод событий в NDJSON и стандартизованные коды возврата.",
+          copy_btn: "Копировать",
+          copied_btn: "Скопировано",
+          dl_eyebrow: "Загрузка · v0.1.1",
+          dl_title: "Установка на Windows, macOS и Linux",
+          dl_sub: "Готовые установщики и консольные бинарники с контрольными суммами SHA-256, BLAKE3 и подписями Ed25519 minisign.",
+          dl_win_btn: "Setup (.exe)",
+          gk_note: '<strong>macOS Gatekeeper (ad-hoc подпись open-source сборки):</strong> после переноса <code>rsrar.app</code> в <code>/Applications</code> один раз снимите флаг карантина, если macOS не даёт открыть приложение:',
+          checksum_pre: "Контрольные суммы SHA-256 / BLAKE3 и подписи Ed25519 .sig опубликованы на",
+          faq_eyebrow: "Вопросы и ответы",
+          faq_title: "Частые вопросы",
+          q1: "Почему 100% чистый Rust вместо C/C++ библиотек вроде libarchive или unrar?",
+          a1: "Архиваторы постоянно разбирают недоверенные файлы из интернета. Отказ от C/C++ -sys зависимостей убирает целые классы уязвимостей памяти, упрощает кросс-компиляцию и сохраняет чистую лицензию MIT OR Apache-2.0.",
+          q2: "Как устроена изолированная песочница для RAR?",
+          a2: "Архивы RAR4/RAR5/RAR7 декодируются в отдельном процессе rsrar-worker по протоколу postcard RPC. До чтения первого байта архива включается самоизоляция ОС: Seatbelt на macOS, Landlock + seccomp-bpf на Linux и AppContainer + JobObject на Windows.",
+          q3: "Почему macOS показывает предупреждение Gatekeeper при первом запуске?",
+          a3: "Open-source сборки сейчас подписываются ad-hoc подписью без платного сертификата нотаризации Apple Developer ID. Перетащите rsrar.app в /Applications и выполните xattr -cr /Applications/rsrar.app один раз.",
+          q4: "Чем .rsrar STREAM AEAD лучше шифрования ZIP или 7z?",
+          a4: ".rsrar v1 использует чанковое аутентифицированное шифрование (ChaCha20-Poly1305 или AES-256-GCM) с Argon2id (256 МиБ, t=3, p=4), опциональным 2FA ключ-файлом BLAKE3, полным шифрованием имён/заголовков и защитой памяти mlock/VirtualLock — любая подмена блока мгновенно отклоняется.",
+          q5: "Можно ли использовать rsrar в CI и скриптах?",
+          a5: "Да. И rsrar, и короткий алиас rr поддерживают NDJSON (--json), стандартизованные коды возврата (0–7, 130), автодополнение оболочек и ввод паролей только через TTY, --password-stdin, --password-fd, --password-file или RSRAR_PASSWORD (флаг --password в открытом виде запрещён).",
+          footer_built: "Сделал",
+          footer_releases: "Релизы",
+          footer_security: "Безопасность",
+          footer_adr: "ADR архитектуры",
+          dl_default: "Скачать v0.1.1",
+          dl_win_smart: "Скачать для Windows (v0.1.1)",
+          dl_mac_arm_smart: "Скачать для macOS Apple Silicon (v0.1.1)",
+          dl_mac_x64_smart: "Скачать для macOS Intel (v0.1.1)",
+          dl_linux_smart: "Скачать AppImage для Linux (v0.1.1)"
+        }
+      };
+
+      var currentLang = "en";
+      var currentSlide = "explorer";
+
+      function detectOsDownload() {
+        var ua = (navigator.userAgent || "").toLowerCase();
+        var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+        if (ua.indexOf("win") !== -1 || plat.indexOf("win") !== -1) {
+          return {
+            key: "dl_win_smart",
+            href: "https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe"
+          };
+        }
+        if (ua.indexOf("mac") !== -1 || plat.indexOf("mac") !== -1) {
+          var isIntel = ua.indexOf("x86_64") !== -1 && ua.indexOf("arm") === -1;
+          try {
+            var canvas = document.createElement("canvas");
+            var gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+            if (gl) {
+              var dbg = gl.getExtension("WEBGL_debug_renderer_info");
+              if (dbg) {
+                var renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "");
+                if (/apple\s*(m\d|gpu)/i.test(renderer)) isIntel = false;
+                else if (/intel|amd|radeon/i.test(renderer)) isIntel = true;
+              }
+            }
+          } catch (e) {}
+          return isIntel
+            ? { key: "dl_mac_x64_smart", href: "https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg" }
+            : { key: "dl_mac_arm_smart", href: "https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg" };
+        }
+        if (ua.indexOf("linux") !== -1 || plat.indexOf("linux") !== -1) {
+          return {
+            key: "dl_linux_smart",
+            href: "https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage"
+          };
+        }
+        return { key: "dl_default", href: "#download" };
+      }
+
+      var osDl = detectOsDownload();
+
+      function applySlide(id) {
+        var s = slides[id];
+        if (!s) return;
+        currentSlide = id;
+        var img = document.getElementById("tour-img");
+        var t = document.getElementById("tour-cap-title");
+        var d = document.getElementById("tour-cap-desc");
+        var panel = document.getElementById("tour-panel");
+        img.src = s.src;
+        img.alt = currentLang === "ru" ? s.altRu : s.altEn;
+        t.textContent = currentLang === "ru" ? s.titleRu : s.titleEn;
+        d.textContent = currentLang === "ru" ? s.descRu : s.descEn;
+        panel.setAttribute("aria-labelledby", "tab-" + id);
+        document.querySelectorAll(".tour-tab").forEach(function (btn) {
+          btn.setAttribute("aria-selected", btn.getAttribute("data-slide") === id ? "true" : "false");
+        });
+      }
+
+      function applyLang(lang) {
+        if (!i18n[lang]) lang = "en";
+        currentLang = lang;
+        document.documentElement.lang = lang;
+        var dict = i18n[lang];
+        document.querySelectorAll("[data-i18n]").forEach(function (el) {
+          var k = el.getAttribute("data-i18n");
+          if (dict[k]) el.textContent = dict[k];
+        });
+        document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
+          var k = el.getAttribute("data-i18n-html");
+          if (dict[k]) el.innerHTML = dict[k];
+        });
+        var smartBtn = document.getElementById("smart-dl-btn");
+        if (smartBtn) {
+          smartBtn.href = osDl.href;
+          smartBtn.textContent = dict[osDl.key] || dict.dl_default;
+        }
+        document.querySelectorAll(".lang-btn").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-lang") === lang ? "true" : "false");
+        });
+        applySlide(currentSlide);
+        try { localStorage.setItem("rsrar-site-lang", lang); } catch (e) {}
+      }
+
+      document.querySelectorAll(".tour-tab").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          applySlide(btn.getAttribute("data-slide"));
+        });
+      });
+
+      document.querySelectorAll(".lang-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          applyLang(btn.getAttribute("data-lang"));
+        });
+      });
+
+      document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var el = document.getElementById(btn.getAttribute("data-copy-target"));
+          if (!el) return;
+          var text = el.textContent || "";
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              btn.classList.add("copied");
+              btn.textContent = i18n[currentLang].copied_btn;
+              setTimeout(function () {
+                btn.classList.remove("copied");
+                btn.textContent = i18n[currentLang].copy_btn;
+              }, 1600);
+            }).catch(function () {});
+          }
+        });
+      });
+
+      var initialLang = "en";
+      try {
+        var qp = new URLSearchParams(window.location.search).get("lang");
+        var saved = localStorage.getItem("rsrar-site-lang");
+        if (qp === "ru" || qp === "en") initialLang = qp;
+        else if (saved === "ru" || saved === "en") initialLang = saved;
+      } catch (e) {}
+      applyLang(initialLang);
+    })();
+  </script>
+</body>
+</html>

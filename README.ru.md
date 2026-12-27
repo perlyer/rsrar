@@ -29,6 +29,7 @@
   <p>
     <a href="README.md">English</a> · <strong>Русский</strong>
     &nbsp;&nbsp;|&nbsp;&nbsp;
+    <a href="https://perlyer.github.io/rsrar/"><strong>Сайт</strong></a> ·
     <a href="#highlights">Обзор</a> ·
     <a href="#formats">Форматы</a> ·
     <a href="#installation">Установка</a> ·
