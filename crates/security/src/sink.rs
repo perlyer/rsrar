@@ -199,8 +199,7 @@ impl CapStdExtractionSink {
     ) -> bool {
         let mut stack: Vec<String> = link_path
             .split_parent_and_name()
-            .map(|(p, _)| p.to_vec())
-            .unwrap_or_default();
+            .map_or_default(|(p, _)| p.to_vec());
         for raw_seg in target.split(['/', '\\']) {
             if raw_seg.is_empty() || raw_seg == "." {
                 continue;
