@@ -4150,16 +4150,6 @@ dependencies = [
 
 [[package]]
 name = "pbkdf2"
-version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
-dependencies = [
- "digest 0.10.7",
- "hmac 0.12.1",
-]
-
-[[package]]
-name = "pbkdf2"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
@@ -4901,7 +4891,6 @@ dependencies = [
  "getrandom 0.3.4",
  "keyring",
  "libc",
- "pbkdf2 0.12.2",
  "rsrar-core",
  "serde",
  "serde_json",
@@ -7973,7 +7962,7 @@ dependencies = [
  "lzma-rust2 0.26.1",
  "memchr",
  "nix 0.32.0",
- "pbkdf2 0.13.0",
+ "pbkdf2",
  "ppmd-rust",
  "sha1 0.11.0",
  "time",

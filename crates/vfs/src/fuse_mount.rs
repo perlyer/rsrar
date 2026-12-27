@@ -438,12 +438,9 @@ pub mod linux_mount {
             if e.inode < 2 {
                 e.inode = (i as u64) + 2;
             }
-            e.name = e
-                .name
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(&e.name)
-                .to_owned();
+            if let Some(pos) = e.name.rfind(['/', '\\']) {
+                e.name.drain(..=pos);
+            }
             by_name.insert(e.name.clone(), e.inode);
             by_inode.insert(e.inode, e.clone());
             ordered.push(e);
