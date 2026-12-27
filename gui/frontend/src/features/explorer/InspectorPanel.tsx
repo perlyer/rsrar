@@ -2,6 +2,8 @@ import { Show, createSignal } from "solid-js";
 import { FLAG_DIR, FLAG_ENCRYPTED, FLAG_SYMLINK, type ViewportRow } from "../../ipc/binaryViewport";
 import type { SessionMeta } from "../../ipc/client";
 import {
+  ENCODINGS,
+  basename,
   describeFileType,
   formatBytes,
   formatDateTime,
@@ -49,9 +51,9 @@ export function InspectorPanel(props: InspectorPanelProps) {
           fallback={
             <>
               <div class="insp-head">
-                <SystemFileIcon name={props.session.source.split(/[/\\]/).pop() ?? "archive.zip"} size={28} />
+                <SystemFileIcon name={basename(props.session.source) || "archive.zip"} size={28} />
                 <div style={{ "min-width": 0 }}>
-                  <div class="insp-title">{props.session.source.split(/[/\\]/).pop()}</div>
+                  <div class="insp-title">{basename(props.session.source)}</div>
                   <div class="insp-sub">{props.session.format}</div>
                 </div>
               </div>
@@ -89,13 +91,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   value={props.session.activeEncoding}
                   onChange={(e) => props.onEncodingChange(e.currentTarget.value)}
                 >
-                  <option value="utf-8">UTF-8</option>
-                  <option value="cp866">CP866 (DOS)</option>
-                  <option value="windows-1251">Windows-1251</option>
-                  <option value="windows-1252">Windows-1252</option>
-                  <option value="cp437">CP437 (DOS)</option>
-                  <option value="shift-jis">Shift-JIS</option>
-                  <option value="gbk">GBK</option>
+                  {ENCODINGS.map(([v, l]) => <option value={v}>{l}</option>)}
                 </select>
               </div>
 

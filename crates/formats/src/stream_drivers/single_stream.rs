@@ -13,7 +13,7 @@ use rsrar_crypto::{
     Argon2Params, CipherId, ContainerMetadata, KeyfileDigest, RsrarEncryptWriter, SecretPassword,
 };
 
-use super::codecs::{format_outer_codec, open_stream_decoder};
+use super::codecs::{brotli_quality, format_outer_codec, open_stream_decoder};
 use crate::tar_driver::copy_limited;
 
 pub struct SingleStreamReader {
@@ -44,8 +44,14 @@ impl SingleStreamReader {
     ) -> Self {
         let raw_name = file_name_hint.unwrap_or("output.bin");
         let ext = format!(".{}", format.default_extension());
-        let stripped = raw_name
-            .strip_suffix(&ext)
+        let stripped = strip_suffix_ignore_ascii_case(raw_name, &ext)
+            .or_else(|| {
+                if matches!(format, ArchiveFormatId::Zstd) {
+                    strip_suffix_ignore_ascii_case(raw_name, ".zstd")
+                } else {
+                    None
+                }
+            })
             .filter(|s| !s.is_empty())
             .unwrap_or(raw_name);
         Self {
@@ -119,18 +125,20 @@ impl ArchiveReader for SingleStreamReader {
             dir_count: 0,
             total_uncompressed: 0,
             total_compressed: self.backend.len(),
-            solid_block_count: 0,
             warnings: Vec::new(),
         })
     }
 
     fn extract_entries(
         &self,
-        _indices: &[u32],
+        indices: &[u32],
         extractor: &dyn SafeEntrySink,
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
+        if !indices.is_empty() && !indices.contains(&0) {
+            return Ok(ExtractionReport::default());
+        }
         progress.on_phase_change(OperationPhase::Extracting);
         let mut dec = open_stream_decoder(
             self.format,
@@ -142,6 +150,7 @@ impl ArchiveReader for SingleStreamReader {
         progress.on_entry_start(0, &self.inner_name, 0);
         let written = extractor.write_file(&entry, &self.inner_name, &mut dec, cancel)?;
         progress.on_bytes_processed(written, self.backend.len());
+        progress.on_phase_change(OperationPhase::FinalizingLinks);
         extractor.finalize_links()
     }
 
@@ -285,7 +294,8 @@ impl<W: Write + Send + 'static> ArchiveWriter for SingleStreamWriter<W> {
                 n
             }
             ArchiveFormatId::Brotli => {
-                let cfg = mbrotli::EncoderConfig::default().with_quality(mbrotli::Quality::Q5);
+                let cfg =
+                    mbrotli::EncoderConfig::default().with_quality(brotli_quality(self.level));
                 let mut comp = mbrotli::Compressor::new(cfg)
                     .map_err(|e| CoreError::Internal(format!("mbrotli init: {e}")))?;
                 let mut w = comp
@@ -336,14 +346,14 @@ impl<W: Write + Send + 'static> ArchiveWriter for SingleStreamWriter<W> {
         Ok(())
     }
 
-    fn set_comment(&mut self, _comment: &str) -> Result<(), CoreError> {
-        Err(CoreError::Unsupported(
-            "single stream format does not support comments".to_owned(),
-        ))
-    }
-
     fn finish(self: Box<Self>, cancel: &CancelToken) -> Result<WriteSummary, CoreError> {
         cancel.check_or_wait()?;
         Ok(self.summary)
     }
+}
+
+fn strip_suffix_ignore_ascii_case<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let start = s.len().checked_sub(suffix.len())?;
+    let tail = s.get(start..)?;
+    tail.eq_ignore_ascii_case(suffix).then(|| s.get(..start))?
 }

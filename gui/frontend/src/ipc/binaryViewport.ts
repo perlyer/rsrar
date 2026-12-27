@@ -9,7 +9,6 @@ export {
 export {
   describeFileType,
   formatBytes,
-  formatDateShort,
   formatDateTime,
   formatPermissions,
   methodLabel,
@@ -25,7 +24,6 @@ export const MAX_SAFE_SCROLL_PX = 16_000_000;
 export const FLAG_DIR = 1 << 0;
 export const FLAG_SYMLINK = 1 << 1;
 export const FLAG_ENCRYPTED = 1 << 2;
-export const FLAG_SOLID = 1 << 3;
 
 export interface ViewportRow {
   nodeId: number;

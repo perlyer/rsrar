@@ -377,7 +377,7 @@ fn wim_extracts_xpress_compressed_and_raw_entries_with_xml_manifest() {
         rec[0..8].copy_from_slice(&(total as u64).to_le_bytes());
         rec[8..12].copy_from_slice(&0x20u32.to_le_bytes()); // FILE_ATTRIBUTE_ARCHIVE
         rec[64..84].copy_from_slice(&sha);
-        rec[98..100].copy_from_slice(&(name_u16.len() as u16).to_le_bytes());
+        rec[100..102].copy_from_slice(&(name_u16.len() as u16).to_le_bytes());
         rec[102..102 + name_u16.len()].copy_from_slice(&name_u16);
         rec
     };

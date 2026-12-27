@@ -65,15 +65,15 @@ impl ZipArchiveReader {
         zip::ZipArchive::new(BackendReadSeek::new(Arc::clone(&self.backend))).map_err(map_zip_err)
     }
 
-    fn extract_single_index(
+    fn extract_single_with_archive(
         &self,
+        archive: &mut zip::ZipArchive<BackendReadSeek>,
         index: usize,
         extractor: &dyn SafeEntrySink,
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
     ) -> Result<(), CoreError> {
         cancel.check_or_wait()?;
-        let mut archive = self.open_zip()?;
         let pw_bytes = self.password.as_ref().map(SecretPassword::as_bytes);
 
         // Read metadata first via raw handle (works for encrypted & method-93 Zstd too).
@@ -121,7 +121,7 @@ impl ZipArchiveReader {
 
         if is_symlink {
             let mut target_buf = Vec::new();
-            let mut file = open_zip_entry(&mut archive, index, pw_bytes)?;
+            let mut file = open_zip_entry(archive, index, pw_bytes)?;
             file.read_to_end(&mut target_buf)?;
             let target = String::from_utf8_lossy(&target_buf).into_owned();
             return extractor.queue_symlink(&decoded, &target);
@@ -154,7 +154,7 @@ impl ZipArchiveReader {
             let mut dec = open_zstd_decoder(io::Cursor::new(payload))?;
             extractor.write_file(&entry, &decoded, &mut dec, cancel)?
         } else {
-            let mut file = open_zip_entry(&mut archive, index, pw_bytes)?;
+            let mut file = open_zip_entry(archive, index, pw_bytes)?;
             extractor.write_file(&entry, &decoded, &mut file, cancel)?
         };
         progress.on_bytes_processed(written, compressed);
@@ -270,36 +270,48 @@ impl ArchiveReader for ZipArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: std::collections::HashSet<u32> = indices.iter().copied().collect();
         let mut archive = self.open_zip()?;
         let mut jobs: Vec<(u64, usize, bool)> = Vec::new();
         for i in 0..archive.len() {
             let idx_u32 = u32::try_from(i).unwrap_or(u32::MAX);
-            if !indices.is_empty() && !indices.contains(&idx_u32) {
+            if !wanted.is_empty() && !wanted.contains(&idx_u32) {
                 continue;
             }
             if let Ok(raw) = archive.by_index_raw(i) {
                 jobs.push((raw.data_start().unwrap_or(0), i, raw.is_dir()));
             }
         }
-        drop(archive);
 
         // Sort physically by data offset to avoid random disk thrashing.
         jobs.sort_unstable_by_key(|&(off, _, _)| off);
 
-        // Create directories sequentially first.
+        // Create directories sequentially first, reusing the open `ZipArchive`.
         let mut files = Vec::new();
         for (_, idx, is_dir) in jobs {
             if is_dir {
-                self.extract_single_index(idx, extractor, progress, cancel)?;
+                self.extract_single_with_archive(&mut archive, idx, extractor, progress, cancel)?;
             } else {
                 files.push(idx);
             }
         }
+        drop(archive);
 
-        // Extract regular files in parallel using lock-free positional `StorageBackend::read_at`.
-        files
-            .par_iter()
-            .try_for_each(|&idx| self.extract_single_index(idx, extractor, progress, cancel))?;
+        // Extract regular files in parallel, opening Central Directory once per Rayon chunk.
+        let chunk_size = (files.len() / rayon::current_num_threads().max(1)).max(64);
+        files.par_chunks(chunk_size).try_for_each(|chunk| {
+            let mut worker_archive = self.open_zip()?;
+            for &idx in chunk {
+                self.extract_single_with_archive(
+                    &mut worker_archive,
+                    idx,
+                    extractor,
+                    progress,
+                    cancel,
+                )?;
+            }
+            Ok::<(), CoreError>(())
+        })?;
 
         progress.on_phase_change(OperationPhase::FinalizingLinks);
         extractor.finalize_links()
@@ -403,6 +415,11 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for ZipArchiveWriter<W> {
         if let Some(mode) = meta.unix_mode {
             opts = opts.unix_permissions(mode);
         }
+        if let Some(mtime_sec) = meta.mtime_unix_sec
+            && let Some(dt) = unix_sec_to_zip_datetime(mtime_sec)
+        {
+            opts = opts.last_modified_time(dt);
+        }
         let pw_string = self
             .password
             .as_ref()
@@ -440,11 +457,6 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for ZipArchiveWriter<W> {
         Ok(())
     }
 
-    fn set_comment(&mut self, comment: &str) -> Result<(), CoreError> {
-        self.writer.set_comment(comment).map_err(map_zip_err)?;
-        Ok(())
-    }
-
     fn finish(mut self: Box<Self>, cancel: &CancelToken) -> Result<WriteSummary, CoreError> {
         cancel.check_or_wait()?;
         let mut inner = self.writer.finish().map_err(map_zip_err)?;
@@ -467,7 +479,40 @@ fn open_zip_entry<'a, R: Read + Seek>(
 }
 
 fn is_utf8_raw_zip(entry: &zip::read::ZipFile<'_, BackendReadSeek>) -> bool {
-    std::str::from_utf8(entry.name_raw()).is_ok() && entry.name_raw().is_ascii()
+    std::str::from_utf8(entry.name_raw()).is_ok()
+}
+
+fn unix_sec_to_zip_datetime(secs: i64) -> Option<zip::DateTime> {
+    if secs < 315_532_800 {
+        // Clamp pre-1980 timestamps to DOS epoch floor.
+        return zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0).ok();
+    }
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let hour = u8::try_from(sod / 3600).ok()?;
+    let min = u8::try_from((sod % 3600) / 60).ok()?;
+    let sec = u8::try_from(sod % 60).ok()?;
+    let (year, month, day) = civil_from_days(days);
+    let y = u16::try_from(year.clamp(1980, 2107)).ok()?;
+    zip::DateTime::from_date_and_time(y, month, day, hour, min, sec).ok()
+}
+
+/// Howard Hinnant's days-since-1970-01-01 to civil `(year, month, day)` conversion.
+fn civil_from_days(z: i64) -> (i64, u8, u8) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097).cast_unsigned();
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe.cast_signed() + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (
+        y + i64::from(m <= 2),
+        u8::try_from(m).unwrap_or(1),
+        u8::try_from(d).unwrap_or(1),
+    )
 }
 
 fn compression_to_u16(m: zip::CompressionMethod) -> u16 {
@@ -513,10 +558,10 @@ fn extract_zip_timestamps(
         match field {
             zip::extra_fields::ExtraField::Ntfs(ntfs) => {
                 if mtime_ns.is_none() && ntfs.mtime() > 0 {
-                    mtime_ns = Some((i128::from(ntfs.mtime()) - 116_444_736_000_000_000) * 100);
+                    mtime_ns = crate::windows_filetime_to_unix_ns(ntfs.mtime());
                 }
                 if ctime_ns.is_none() && ntfs.ctime() > 0 {
-                    ctime_ns = Some((i128::from(ntfs.ctime()) - 116_444_736_000_000_000) * 100);
+                    ctime_ns = crate::windows_filetime_to_unix_ns(ntfs.ctime());
                 }
             }
             zip::extra_fields::ExtraField::ExtendedTimestamp(ext) => {

@@ -9,7 +9,7 @@ use crate::protocol::{
     WorkerEntryMeta, WorkerErrorKind, WorkerRequest, WorkerResponse, read_frame, write_frame,
 };
 
-fn map_worker_error(kind: WorkerErrorKind, message: String) -> CoreError {
+pub fn map_worker_error(kind: WorkerErrorKind, message: String) -> CoreError {
     match kind {
         WorkerErrorKind::AuthFailed => CoreError::AuthFailed(message),
         WorkerErrorKind::NotFound => CoreError::NotFound(message),
@@ -115,10 +115,7 @@ impl WorkerClient {
     ) -> Result<Vec<WorkerEntryMeta>, CoreError> {
         write_frame(
             &mut self.stdin,
-            &WorkerRequest::InspectRarBytes {
-                archive_bytes: Vec::new(),
-                password,
-            },
+            &WorkerRequest::InspectRarBytes { password },
         )?;
         let mut entries = Vec::new();
         while let Some(frame) = read_frame::<_, WorkerResponse>(&mut self.stdout)? {
@@ -129,6 +126,34 @@ impl WorkerClient {
                     return Err(map_worker_error(kind, message));
                 }
                 _ => {}
+            }
+        }
+        Err(CoreError::Worker(
+            "worker closed before Completed".to_owned(),
+        ))
+    }
+
+    /// Streams selected RAR entry payloads from the jailed worker into `on_frame`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] on worker, auth, format, or callback errors.
+    pub fn extract_rar_stream(
+        &mut self,
+        indices: Vec<u32>,
+        password: Option<String>,
+        mut on_frame: impl FnMut(WorkerResponse) -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        write_frame(
+            &mut self.stdin,
+            &WorkerRequest::ExtractRarBytes { indices, password },
+        )?;
+        while let Some(frame) = read_frame::<_, WorkerResponse>(&mut self.stdout)? {
+            match frame {
+                WorkerResponse::Completed { .. } => return Ok(()),
+                WorkerResponse::Error { kind, message } => {
+                    return Err(map_worker_error(kind, message));
+                }
+                other => on_frame(other)?,
             }
         }
         Err(CoreError::Worker(
@@ -184,4 +209,22 @@ pub fn locate_worker_binary() -> Result<PathBuf, CoreError> {
     Err(CoreError::Worker(format!(
         "{exe_name} binary not found alongside executable or in PATH"
     )))
+}
+
+/// Finds an executable by base name in `PATH`.
+#[must_use]
+pub fn find_in_path(name: &str) -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(&exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }

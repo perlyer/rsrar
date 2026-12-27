@@ -61,7 +61,7 @@ fn default_io_priority() -> String {
     "normal".to_owned()
 }
 fn default_remote_cache_pages() -> usize {
-    256
+    rsrar_vfs::DEFAULT_CACHE_PAGES
 }
 fn default_update_channel() -> String {
     "stable".to_owned()
@@ -381,11 +381,33 @@ pub fn settings_get_diagnostics() -> SystemDiagnosticsDto {
     }
 }
 
-/// Cleans temporary drag-out staging sessions immediately via `rsrar-os-integration`.
+/// Cleans temporary drag-out staging sessions, stale Live Edit sandboxes, remote L2 cache,
+/// and the in-memory OS icon cache.
 #[tauri::command]
-pub fn settings_clear_cache() -> u64 {
-    let cleaned = rsrar_os_integration::sweep_stale_drag_sessions(Duration::ZERO);
-    u64::try_from(cleaned).unwrap_or(0)
+pub fn settings_clear_cache(state: tauri::State<'_, crate::state::AppState>) -> u64 {
+    let mut cleaned = rsrar_os_integration::sweep_stale_drag_sessions(Duration::ZERO);
+    cleaned += rsrar_os_integration::sweep_stale_live_edit_dirs(Duration::ZERO);
+    let remote_dir = std::env::temp_dir().join("rsrar-remote-cache");
+    if remote_dir.is_dir() && std::fs::remove_dir_all(&remote_dir).is_ok() {
+        cleaned += 1;
+    }
+    let icons_cleared = state.icon_cache.lock().len();
+    state.icon_cache.lock().clear();
+    u64::try_from(cleaned + usize::from(icons_cleared > 0)).unwrap_or(0)
+}
+
+fn build_updater(
+    app: &tauri::AppHandle,
+    custom_ep: Option<&str>,
+) -> tauri_plugin_updater::UpdaterBuilder {
+    let ub = app.updater_builder();
+    if let Some(ep_str) = custom_ep
+        && let Ok(parsed_url) = tauri::Url::parse(ep_str)
+        && let Ok(with_ep) = ub.endpoints(vec![parsed_url])
+    {
+        return with_ep;
+    }
+    app.updater_builder()
 }
 
 /// Checks GitHub Releases via `tauri-plugin-updater` (with minisign verification) and falls back
@@ -423,58 +445,48 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
         .filter(|s| !s.trim().is_empty());
 
     // Try signed Tauri updater first on stable channel (or when RSRAR_UPDATER_ENDPOINT is set).
-    if cfg.update_channel == "stable" || custom_ep.is_some() {
-        let mut ub = app.updater_builder();
-        if let Some(ep_str) = &custom_ep
-            && let Ok(parsed_url) = tauri::Url::parse(ep_str)
-            && let Ok(with_ep) = ub.endpoints(vec![parsed_url])
-        {
-            ub = with_ep;
-        } else {
-            ub = app.updater_builder();
-        }
-
-        if let Ok(updater) = ub.build() {
-            match updater.check().await {
-                Ok(Some(update)) => {
-                    return Ok(UpdateStatusDto {
-                        status: "available".to_owned(),
-                        latest_version: update.version.clone(),
-                        current_version: current,
-                        auto_update_enabled: cfg.auto_update,
-                        channel: cfg.update_channel,
-                        checked_at_unix: now,
-                        can_install: true,
-                        download_url: Some(update.download_url.to_string()),
-                        notes: update.body.clone(),
-                        message: if ru {
-                            format!("Доступно подписанное обновление v{}", update.version)
-                        } else {
-                            format!("Signed update v{} is available", update.version)
-                        },
-                    });
-                }
-                Ok(None) => {
-                    return Ok(UpdateStatusDto {
-                        status: "up_to_date".to_owned(),
-                        latest_version: current.clone(),
-                        current_version: current.clone(),
-                        auto_update_enabled: cfg.auto_update,
-                        channel: cfg.update_channel,
-                        checked_at_unix: now,
-                        can_install: false,
-                        download_url: None,
-                        notes: None,
-                        message: if ru {
-                            format!("Установлена последняя версия v{current}")
-                        } else {
-                            format!("You are running the latest version v{current}")
-                        },
-                    });
-                }
-                Err(_) => {
-                    // Fall through to GitHub Releases API check (e.g. before first binary release or 404 on latest.json).
-                }
+    if (cfg.update_channel == "stable" || custom_ep.is_some())
+        && let Ok(updater) = build_updater(&app, custom_ep.as_deref()).build()
+    {
+        match updater.check().await {
+            Ok(Some(update)) => {
+                return Ok(UpdateStatusDto {
+                    status: "available".to_owned(),
+                    latest_version: update.version.clone(),
+                    current_version: current,
+                    auto_update_enabled: cfg.auto_update,
+                    channel: cfg.update_channel,
+                    checked_at_unix: now,
+                    can_install: true,
+                    download_url: Some(update.download_url.to_string()),
+                    notes: update.body.clone(),
+                    message: if ru {
+                        format!("Доступно подписанное обновление v{}", update.version)
+                    } else {
+                        format!("Signed update v{} is available", update.version)
+                    },
+                });
+            }
+            Ok(None) => {
+                return Ok(UpdateStatusDto {
+                    status: "up_to_date".to_owned(),
+                    latest_version: current.clone(),
+                    current_version: current.clone(),
+                    auto_update_enabled: cfg.auto_update,
+                    channel: cfg.update_channel,
+                    checked_at_unix: now,
+                    can_install: false,
+                    download_url: None,
+                    notes: None,
+                    message: if ru {
+                        format!("Установлена последняя версия v{current}")
+                    } else {
+                        format!("You are running the latest version v{current}")
+                    },
+                });
+            }
+            Err(_) => {
+                // Fall through to GitHub Releases API check (e.g. before first binary release or 404 on latest.json).
             }
         }
     }
@@ -538,19 +550,13 @@ pub async fn app_install_update(app: tauri::AppHandle) -> Result<String, String>
     if is_distro_packaged() {
         return Err("In-app updates are disabled in distro-packaged builds".to_owned());
     }
-    let mut ub = app.updater_builder();
-    if let Ok(ep_str) = std::env::var("RSRAR_UPDATER_ENDPOINT")
-        && !ep_str.trim().is_empty()
-        && let Ok(parsed_url) = tauri::Url::parse(&ep_str)
-        && let Ok(with_ep) = ub.endpoints(vec![parsed_url])
-    {
-        ub = with_ep;
-    } else {
-        ub = app.updater_builder();
-    }
-
+    let custom_ep = std::env::var("RSRAR_UPDATER_ENDPOINT")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
     let ru = is_russian_locale(&settings_get());
-    let updater = ub.build().map_err(|e| e.to_string())?;
+    let updater = build_updater(&app, custom_ep.as_deref())
+        .build()
+        .map_err(|e| e.to_string())?;
     let update = updater
         .check()
         .await
@@ -566,7 +572,7 @@ pub async fn app_install_update(app: tauri::AppHandle) -> Result<String, String>
     update
         .download_and_install(|_chunk_len, _content_len| {}, || {})
         .await
-        .map_err(|e| format!("Ошибка загрузки или проверки подписи обновления: {e}"))?;
+        .map_err(|e| format!("Failed to download or verify update signature: {e}"))?;
     Ok(ver)
 }
 

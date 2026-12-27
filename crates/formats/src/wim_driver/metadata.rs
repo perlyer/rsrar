@@ -131,7 +131,11 @@ fn parse_wim_metadata_resource(
     let Ok(sec_total) = read_le_u32(meta, 0) else {
         return;
     };
-    let root_off = (sec_total as usize + 7) & !7;
+    let root_off = if sec_total == 0 {
+        8
+    } else {
+        (sec_total as usize).saturating_add(7) & !7
+    };
     parse_direntry_siblings(meta, root_off, prefix, sha1_map, out, 0);
 }
 
@@ -164,7 +168,9 @@ fn parse_direntry_siblings(
             .get(off + 64..off + 84)
             .and_then(|s| <[u8; 20]>::try_from(s).ok())
             .unwrap_or([0u8; 20]);
-        let name_len = usize::from(read_le_u16(meta, off + 98).unwrap_or(0));
+        let w_streams = read_le_u16(meta, off + 96).unwrap_or(0);
+        // Offset 98..100 is wShortNameLength (8.3 DOS name); offset 100..102 is wFileNameLength.
+        let name_len = usize::from(read_le_u16(meta, off + 100).unwrap_or(0));
         let name_slice = meta.get(off + 102..off + 102 + name_len).unwrap_or(&[]);
         let name = decode_utf16le_lossy(name_slice)
             .trim_end_matches('\0')
@@ -203,21 +209,45 @@ fn parse_direntry_siblings(
                 };
                 parse_direntry_siblings(meta, sub, &next_parent, sha1_map, out, depth + 1);
             }
-        } else if !full_path.is_empty()
-            && let Some(&res) = sha1_map.get(&sha1)
-        {
-            out.push(WimScannedEntry {
-                path: full_path,
-                is_dir: false,
-                size: res.original_size,
-                mtime_unix_ns,
-                ctime_unix_ns,
-                win_attrs: attrs,
-                source: WimEntrySource::Resource { res },
-            });
+        } else if !full_path.is_empty() {
+            if sha1 == [0u8; 20] {
+                // Empty 0-byte WIM files have an all-zero SHA-1 and no lookup-table entry.
+                out.push(WimScannedEntry {
+                    path: full_path,
+                    is_dir: false,
+                    size: 0,
+                    mtime_unix_ns,
+                    ctime_unix_ns,
+                    win_attrs: attrs,
+                    source: WimEntrySource::HeaderFallback(Vec::new()),
+                });
+            } else if let Some(&res) = sha1_map.get(&sha1) {
+                out.push(WimScannedEntry {
+                    path: full_path,
+                    is_dir: false,
+                    size: res.original_size,
+                    mtime_unix_ns,
+                    ctime_unix_ns,
+                    win_attrs: attrs,
+                    source: WimEntrySource::Resource { res },
+                });
+            }
         }
 
         off = off.saturating_add(len_usize);
+        // Skip any attached alternate data stream (STREAMENTRY) records.
+        for _ in 0..w_streams {
+            let Ok(s_len) = read_le_u64(meta, off) else {
+                break;
+            };
+            let Ok(s_usize) = usize::try_from(s_len) else {
+                break;
+            };
+            if s_usize == 0 || off.saturating_add(s_usize) > meta.len() {
+                break;
+            }
+            off = off.saturating_add(s_usize);
+        }
     }
 }
 

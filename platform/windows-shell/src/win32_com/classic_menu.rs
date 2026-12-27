@@ -1,5 +1,6 @@
 //! Classic `IShellExtInit`, `IContextMenu`, and `IClassFactory` COM implementations.
 
+use super::explorer_command::{EXPLORER_CMD_VTBL, RsrarExplorerCommand};
 use super::*;
 
 #[repr(C)]
@@ -97,12 +98,95 @@ unsafe extern "system" fn cm_menu_release(this: *mut c_void) -> u32 {
     };
     unsafe { cm_release(base) }
 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FORMATETC {
+    cf_format: u16,
+    ptd: *mut c_void,
+    dw_aspect: u32,
+    lindex: i32,
+    tymed: u32,
+}
+
+#[repr(C)]
+struct STGMEDIUM {
+    tymed: u32,
+    data: *mut c_void,
+    punk_for_release: *mut c_void,
+}
+
+#[repr(C)]
+struct IDataObjectGetVtbl {
+    _base: IUnknownVtbl,
+    get_data: unsafe extern "system" fn(*mut c_void, *const FORMATETC, *mut STGMEDIUM) -> HRESULT,
+}
+
+const CF_HDROP: u16 = 15;
+const DVASPECT_CONTENT: u32 = 1;
+const TYMED_HGLOBAL: u32 = 1;
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn DragQueryFileW(hdrop: *mut c_void, i_file: u32, lpsz_file: *mut u16, cch: u32) -> u32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn ReleaseStgMedium(pmedium: *mut STGMEDIUM);
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalLock(hmem: *mut c_void) -> *mut c_void;
+    fn GlobalUnlock(hmem: *mut c_void) -> i32;
+}
+
 unsafe extern "system" fn cm_init(
-    _this: *mut c_void,
+    this: *mut c_void,
     _folder: *const c_void,
-    _data: *mut c_void,
+    data_obj: *mut c_void,
     _hkey: *mut c_void,
 ) -> HRESULT {
+    if data_obj.is_null() {
+        return E_FAIL;
+    }
+    let fmt = FORMATETC {
+        cf_format: CF_HDROP,
+        ptd: ptr::null_mut(),
+        dw_aspect: DVASPECT_CONTENT,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL,
+    };
+    let mut med = STGMEDIUM {
+        tymed: 0,
+        data: ptr::null_mut(),
+        punk_for_release: ptr::null_mut(),
+    };
+    let vtbl = unsafe { *(*(data_obj.cast::<*const IDataObjectGetVtbl>())) };
+    if unsafe { (vtbl.get_data)(data_obj, &raw const fmt, &raw mut med) } < 0 || med.data.is_null() {
+        return E_FAIL;
+    }
+    let mut paths = Vec::new();
+    let hdrop = unsafe { GlobalLock(med.data) };
+    if !hdrop.is_null() {
+        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, ptr::null_mut(), 0) };
+        for i in 0..count {
+            let len = unsafe { DragQueryFileW(hdrop, i, ptr::null_mut(), 0) };
+            if len == 0 {
+                continue;
+            }
+            let mut buf = vec![0u16; (len as usize) + 1];
+            let got = unsafe { DragQueryFileW(hdrop, i, buf.as_mut_ptr(), len + 1) };
+            if got > 0 {
+                let slice = buf.get(..got as usize).unwrap_or(&buf);
+                paths.push(String::from_utf16_lossy(slice));
+            }
+        }
+        unsafe { GlobalUnlock(med.data) };
+    }
+    unsafe { ReleaseStgMedium(&raw mut med) };
+    let cm = unsafe { &mut *this.cast::<RsrarClassicContextMenu>() };
+    cm.paths = deduplicate_multivolume_paths(&paths);
     S_OK
 }
 unsafe extern "system" fn cm_query_menu(
@@ -132,6 +216,9 @@ unsafe extern "system" fn cm_query_menu(
     i32::try_from(ShellVerb::ALL.len()).unwrap_or(0)
 }
 unsafe extern "system" fn cm_invoke(this: *mut c_void, ici: *const CMINVOKECOMMANDINFO) -> HRESULT {
+    if ici.is_null() {
+        return E_FAIL;
+    }
     let base = unsafe {
         this.cast::<u8>()
             .sub(std::mem::size_of::<*const c_void>())
@@ -139,6 +226,10 @@ unsafe extern "system" fn cm_invoke(this: *mut c_void, ici: *const CMINVOKECOMMA
     };
     let cm = unsafe { &*base };
     let verb_ptr = unsafe { (*ici).lp_verb } as usize;
+    // HIWORD(lp_verb) != 0 means Explorer passed a canonical ANSI verb string, not a numeric ID.
+    if (verb_ptr >> 16) != 0 {
+        return E_FAIL;
+    }
     if let Some(&verb) = ShellVerb::ALL.get(verb_ptr) {
         dispatch_verb_to_gui(verb, &cm.paths);
         S_OK

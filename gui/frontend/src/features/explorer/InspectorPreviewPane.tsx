@@ -1,10 +1,17 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import {
   FLAG_DIR,
-  FLAG_ENCRYPTED,
   type ViewportRow,
   decodeViewportPacket,
 } from "../../ipc/binaryViewport";
+import {
+  AUDIO_EXT_RE as AUDIO_RE,
+  CODE_EXT_RE as CODE_RE,
+  CSV_EXT_RE,
+  IMAGE_EXT_RE as IMAGE_RE,
+  MARKDOWN_EXT_RE,
+  VIDEO_EXT_RE as VIDEO_RE,
+} from "../../ipc/previewHelper";
 import {
   type BinaryHeaderInfo,
   type ExifTagDto,
@@ -23,7 +30,6 @@ import { LockIcon, MaximizeIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
 import { CsvTableView, formatHexDump, parseCsv } from "../quicklook/HexAndCsvView";
 import { JsonTreeView } from "../quicklook/JsonTreeView";
-import { CODE_EXT_RE as CODE_RE, IMAGE_EXT_RE as IMAGE_RE } from "../quicklook/QuickLookModal";
 import { SafeMarkdown } from "../quicklook/SafeMarkdown";
 
 export interface InspectorPreviewPaneProps {
@@ -52,8 +58,6 @@ type InlineMode =
   | "hex"
   | "error";
 
-const AUDIO_RE = /\.(mp3|wav|flac|ogg|m4a|aac)$/i;
-const VIDEO_RE = /\.(mp4|webm|mov)$/i;
 const README_RE = /^readme(\.|$)/i;
 const PREVIEW_RANGE_BYTES = 16_384;
 const SOLID_AUTO_LIMIT = 8n * 1024n * 1024n;
@@ -145,11 +149,6 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
       return;
     }
 
-    if ((fileRow.flags & FLAG_ENCRYPTED) !== 0) {
-      setMode("encrypted");
-      return;
-    }
-
     const name = fileRow.name.toLowerCase();
     const isMedia = IMAGE_RE.test(name) || AUDIO_RE.test(name) || VIDEO_RE.test(name);
     const overLimit =
@@ -213,7 +212,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
           const text = new TextDecoder("utf-8").decode(buf);
           setContent(text);
 
-          if (name.endsWith(".md") || name.endsWith(".markdown")) {
+          if (MARKDOWN_EXT_RE.test(name)) {
             setMode("markdown");
           } else if (name.endsWith(".json")) {
             try {
@@ -222,7 +221,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
             } catch {
               setMode("text");
             }
-          } else if (name.endsWith(".csv") || name.endsWith(".tsv")) {
+          } else if (CSV_EXT_RE.test(name)) {
             setCsvRows(parseCsv(text, name.endsWith(".tsv") ? "\t" : ","));
             setMode("csv");
           } else if (CODE_RE.test(name)) {

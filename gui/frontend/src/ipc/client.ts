@@ -78,6 +78,10 @@ export async function archiveClose(sessionId: number): Promise<void> {
   return invoke<void>("archive_close", { sessionId });
 }
 
+export async function appSetWindowTitle(title: string): Promise<void> {
+  return invoke<void>("app_set_window_title", { title });
+}
+
 export async function vfsGetViewport(
   sessionId: number,
   dirNode: number,
@@ -258,13 +262,23 @@ export async function checkExtractConflicts(
   nodeIds: number[],
   outputDir: string,
   smartExtract?: string,
+  stripComponents?: number,
 ): Promise<ConflictItemDto[]> {
   return invoke<ConflictItemDto[]>("check_extract_conflicts", {
     sessionId,
     nodeIds,
     outputDir,
     smartExtract: smartExtract ?? null,
+    stripComponents: stripComponents ?? null,
   });
+}
+
+export async function schedulePostQueuePower(action: string, delaySecs = 30): Promise<void> {
+  return invoke<void>("schedule_post_queue_power", { action, delaySecs });
+}
+
+export async function cancelPostQueuePower(): Promise<void> {
+  return invoke<void>("cancel_post_queue_power");
 }
 
 export async function archiveDiff(pathA: string, pathB: string): Promise<DiffReport> {

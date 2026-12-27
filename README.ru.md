@@ -17,13 +17,13 @@
   </p>
 
   <p>
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe"><img src="docs/assets/os-windows.svg" width="16" height="16" align="absmiddle" alt="Windows" /> <strong>Windows x64</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64-setup.exe"><img src="docs/assets/os-windows.svg" width="16" height="16" align="absmiddle" alt="Windows" /> <strong>Windows x64</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg"><img src="docs/assets/os-macos.svg" width="16" height="16" align="absmiddle" alt="macOS Apple Silicon" /> <strong>macOS (Apple Silicon)</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_aarch64.dmg"><img src="docs/assets/os-macos.svg" width="16" height="16" align="absmiddle" alt="macOS Apple Silicon" /> <strong>macOS (Apple Silicon)</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg"><img src="docs/assets/os-macos-intel.svg" width="16" height="16" align="absmiddle" alt="macOS Intel" /> <strong>macOS (Intel)</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64.dmg"><img src="docs/assets/os-macos-intel.svg" width="16" height="16" align="absmiddle" alt="macOS Intel" /> <strong>macOS (Intel)</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage"><img src="docs/assets/os-linux.svg" width="16" height="16" align="absmiddle" alt="Linux" /> <strong>Linux x64</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_amd64.AppImage"><img src="docs/assets/os-linux.svg" width="16" height="16" align="absmiddle" alt="Linux" /> <strong>Linux x64</strong></a>
   </p>
 
   <p>
@@ -68,7 +68,7 @@
 
 ### Очередь задач `"RSRQ"` и телеметрия скорости в реальном времени
 
-Фоновые операции передают бинарные кадры `"RSRQ"` напрямую в `<canvas>`-графики 60 fps с управлением приоритетом I/O, паузой и компактным мини-окном быстрой распаковки (`< 11 КиБ`).
+Фоновые операции передают бинарные кадры `"RSRQ"` напрямую в `<canvas>`-графики 60 fps с управлением приоритетом I/O задач, паузой и компактным мини-окном быстрой распаковки (`< 11 КиБ`).
 
 <p align="center">
   <img src="docs/assets/queue-telemetry.png" width="100%" alt="Очередь задач rsrar с графиками скорости и прогрессом" />
@@ -109,43 +109,43 @@
 <table align="center">
   <tr>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64-setup.exe">
         <img src="docs/assets/os-windows.svg" width="44" height="44" alt="Windows" /><br />
         <strong>Windows</strong>
       </a><br />
       <sub>x64 · Windows 10 / 11</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64-setup.exe"><strong>Setup (.exe)</strong></a> ·
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64_en-US.msi">.msi</a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-pc-windows-msvc.zip">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-pc-windows-msvc.zip">CLI ARM64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64-setup.exe"><strong>Setup (.exe)</strong></a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64_en-US.msi">.msi</a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-cli-x86_64-pc-windows-msvc.zip">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-cli-aarch64-pc-windows-msvc.zip">CLI ARM64</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_aarch64.dmg">
         <img src="docs/assets/os-macos.svg" width="44" height="44" alt="macOS Apple Silicon" /><br />
         <strong>macOS (Apple Silicon)</strong>
       </a><br />
       <sub>M1 / M2 / M3 / M4</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_aarch64.dmg"><strong>.dmg (aarch64)</strong></a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-apple-darwin.tar.gz">CLI aarch64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_aarch64.dmg"><strong>.dmg (aarch64)</strong></a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-cli-aarch64-apple-darwin.tar.gz">CLI aarch64</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64.dmg">
         <img src="docs/assets/os-macos-intel.svg" width="44" height="44" alt="macOS Intel" /><br />
         <strong>macOS (Intel)</strong>
       </a><br />
       <sub>x86_64 Mac</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_x64.dmg"><strong>.dmg (x64)</strong></a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-apple-darwin.tar.gz">CLI x86_64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_x64.dmg"><strong>.dmg (x64)</strong></a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-cli-x86_64-apple-darwin.tar.gz">CLI x86_64</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_amd64.AppImage">
         <img src="docs/assets/os-linux.svg" width="44" height="44" alt="Linux" /><br />
         <strong>Linux</strong>
       </a><br />
       <sub>x64 / ARM64 CLI</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.AppImage"><strong>.AppImage</strong></a> ·
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar_0.1.1_amd64.deb">.deb</a> ·
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-0.1.1-1.x86_64.rpm">.rpm</a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-x86_64-unknown-linux-gnu.tar.gz">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.1/rsrar-cli-aarch64-unknown-linux-gnu.tar.gz">CLI ARM64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_amd64.AppImage"><strong>.AppImage</strong></a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar_0.1.2_amd64.deb">.deb</a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-0.1.2-1.x86_64.rpm">.rpm</a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-cli-x86_64-unknown-linux-gnu.tar.gz">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.2/rsrar-cli-aarch64-unknown-linux-gnu.tar.gz">CLI ARM64</a></sub>
     </td>
   </tr>
 </table>
@@ -245,7 +245,7 @@ flowchart LR
   Sink["rsrar-security<br/>(CapStdExtractionSink · MOTW · Квоты)"]
   Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / AppContainer)"]
 
-  CLI --> Core
+  CLI --> Sched
   GUI <-->|"Бинарный RSRV & RSRQ + rsrar-preview"| Host
   Host --> VFS
   Host --> Sched
@@ -264,7 +264,7 @@ flowchart LR
 | [`crates/worker-sandbox`](crates/worker-sandbox) | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | Самоизоляция ОС (`Seatbelt` / `Landlock`+`seccomp` / `AppContainer`), RAR RPC |
 | [`crates/formats`](crates/formats) | `rsrar-formats` | `#![forbid(unsafe_code)]` | Реестр сигнатур и драйверы чтения/записи форматов на чистом Rust |
 | [`crates/vfs`](crates/vfs) | `rsrar-vfs` | `#![deny(unsafe_code)]` | Индекс SoA `48 Б`, бинарный IPC `"RSRV"`, HTTP/S3 Range, Linux FUSE |
-| [`crates/scheduler`](crates/scheduler) | `rsrar-scheduler` | `#![forbid(unsafe_code)]` | `TaskQueue`, телеметрия `"RSRQ"`, Smart Extract/Compress, транзакции |
+| [`crates/scheduler`](crates/scheduler) | `rsrar-scheduler` | `#![forbid(unsafe_code)]` | `TaskQueue`, телеметрия `"RSRQ"`, Smart Extract/Compress, общие `ops`, транзакции |
 | [`crates/os-integration`](crates/os-integration) | `rsrar-os-integration` | `#![deny(unsafe_code)]` | Нативная Корзина, Drag-Out, Live Edit (`F4`), ассоциации и меню ОС |
 | [`crates/cli`](crates/cli) | `rsrar-cli` | `#![forbid(unsafe_code)]` | Бинарники `rsrar` и `rr`, NDJSON, `CommandSerializer`, проверка обновлений |
 | [`gui/src-tauri`](gui/src-tauri) | `rsrar-gui` | `#![deny(unsafe_code)]` | Хост Tauri v2, Range-протокол `rsrar-preview://`, трей и диалоги ОС |

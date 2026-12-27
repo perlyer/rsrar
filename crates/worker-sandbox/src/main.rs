@@ -46,20 +46,24 @@ fn main() {
     while let Ok(Some(req)) = read_frame::<_, WorkerRequest>(&mut reader) {
         match req {
             WorkerRequest::Ping => {
-                let _ = write_frame(
+                if write_frame(
                     &mut writer,
                     &WorkerResponse::Pong {
                         sandbox_active,
                         platform: std::env::consts::OS.to_owned(),
                     },
-                );
+                )
+                .is_err()
+                {
+                    break;
+                }
             }
             WorkerRequest::TestSandboxViolation {
                 forbidden_write_path,
             } => {
                 let (write_blocked, write_error, network_blocked, network_error) =
                     run_sandbox_self_test(&forbidden_write_path);
-                let _ = write_frame(
+                if write_frame(
                     &mut writer,
                     &WorkerResponse::SandboxTestResult {
                         write_blocked,
@@ -67,9 +71,13 @@ fn main() {
                         network_blocked,
                         network_error,
                     },
-                );
+                )
+                .is_err()
+                {
+                    break;
+                }
             }
-            WorkerRequest::InspectRarBytes { password, .. } => {
+            WorkerRequest::InspectRarBytes { password } => {
                 if let Some(ref err_msg) = jail_err {
                     let _ = write_frame(
                         &mut writer,
@@ -84,40 +92,54 @@ fn main() {
                     match inspect_rar_readonly(path, password.as_deref()) {
                         Ok(entries) => {
                             let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+                            let mut broken = false;
                             for entry in entries {
-                                let _ = write_frame(&mut writer, &WorkerResponse::Entry(entry));
+                                if write_frame(&mut writer, &WorkerResponse::Entry(entry)).is_err()
+                                {
+                                    broken = true;
+                                    break;
+                                }
                             }
-                            let _ = write_frame(
-                                &mut writer,
-                                &WorkerResponse::Completed {
-                                    entries: count,
-                                    bytes_streamed: 0,
-                                },
-                            );
+                            if broken
+                                || write_frame(
+                                    &mut writer,
+                                    &WorkerResponse::Completed {
+                                        entries: count,
+                                        bytes_streamed: 0,
+                                    },
+                                )
+                                .is_err()
+                            {
+                                break;
+                            }
                         }
                         Err(e) => {
-                            let _ = write_frame(
+                            if write_frame(
                                 &mut writer,
                                 &WorkerResponse::Error {
                                     kind: classify_error(&e),
                                     message: e.to_string(),
                                 },
-                            );
+                            )
+                            .is_err()
+                            {
+                                break;
+                            }
                         }
                     }
-                } else {
-                    let _ = write_frame(
-                        &mut writer,
-                        &WorkerResponse::Error {
-                            kind: WorkerErrorKind::Worker,
-                            message: "no --archive path supplied to worker".to_owned(),
-                        },
-                    );
+                } else if write_frame(
+                    &mut writer,
+                    &WorkerResponse::Error {
+                        kind: WorkerErrorKind::Worker,
+                        message: "no --archive path supplied to worker".to_owned(),
+                    },
+                )
+                .is_err()
+                {
+                    break;
                 }
             }
-            WorkerRequest::ExtractRarBytes {
-                indices, password, ..
-            } => {
+            WorkerRequest::ExtractRarBytes { indices, password } => {
                 if let Some(ref err_msg) = jail_err {
                     let _ = write_frame(
                         &mut writer,
@@ -136,32 +158,42 @@ fn main() {
                         &mut writer,
                     ) {
                         Ok((entries, bytes_streamed)) => {
-                            let _ = write_frame(
+                            if write_frame(
                                 &mut writer,
                                 &WorkerResponse::Completed {
                                     entries,
                                     bytes_streamed,
                                 },
-                            );
+                            )
+                            .is_err()
+                            {
+                                break;
+                            }
                         }
                         Err(e) => {
-                            let _ = write_frame(
+                            if write_frame(
                                 &mut writer,
                                 &WorkerResponse::Error {
                                     kind: classify_error(&e),
                                     message: e.to_string(),
                                 },
-                            );
+                            )
+                            .is_err()
+                            {
+                                break;
+                            }
                         }
                     }
-                } else {
-                    let _ = write_frame(
-                        &mut writer,
-                        &WorkerResponse::Error {
-                            kind: WorkerErrorKind::Worker,
-                            message: "no --archive path supplied to worker".to_owned(),
-                        },
-                    );
+                } else if write_frame(
+                    &mut writer,
+                    &WorkerResponse::Error {
+                        kind: WorkerErrorKind::Worker,
+                        message: "no --archive path supplied to worker".to_owned(),
+                    },
+                )
+                .is_err()
+                {
+                    break;
                 }
             }
             WorkerRequest::Shutdown => break,

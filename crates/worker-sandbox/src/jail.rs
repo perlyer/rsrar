@@ -176,6 +176,9 @@ fn engage_linux_landlock_seccomp(
         libc::SYS_accept,
         libc::SYS_accept4,
         libc::SYS_sendto,
+        libc::SYS_sendmsg,
+        libc::SYS_sendmmsg,
+        libc::SYS_socketpair,
         libc::SYS_execve,
         libc::SYS_execveat,
         libc::SYS_ptrace,
@@ -187,6 +190,14 @@ fn engage_linux_landlock_seccomp(
         libc::SYS_keyctl,
         libc::SYS_add_key,
         libc::SYS_request_key,
+        libc::SYS_io_uring_setup,
+        // `clone`/`clone3` remain allowed so in-process Rayon / `rar-rs` parallel threads keep
+        // working on glibc 2.34+, while `fork`, `vfork`, `execve*`, `unshare`, and `setns` stay blocked.
+        libc::SYS_memfd_create,
+        libc::SYS_unshare,
+        libc::SYS_setns,
+        libc::SYS_process_vm_readv,
+        libc::SYS_process_vm_writev,
         #[cfg(target_arch = "x86_64")]
         libc::SYS_fork,
         #[cfg(target_arch = "x86_64")]
@@ -210,13 +221,18 @@ fn engage_linux_landlock_seccomp(
     seccompiler::apply_filter(&bpf)
         .map_err(|e| CoreError::Worker(format!("seccomp apply_filter: {e}")))?;
 
-    let detail = match status.ruleset {
-        RulesetStatus::FullyEnforced => "Landlock V5 + seccomp-bpf fully enforced",
-        RulesetStatus::PartiallyEnforced => "Landlock partially enforced + seccomp-bpf active",
-        RulesetStatus::NotEnforced => "seccomp-bpf active (Landlock unavailable on kernel)",
+    let (active, detail) = match status.ruleset {
+        RulesetStatus::FullyEnforced => (true, "Landlock V5 + seccomp-bpf fully enforced"),
+        RulesetStatus::PartiallyEnforced => {
+            (true, "Landlock partially enforced + seccomp-bpf active")
+        }
+        RulesetStatus::NotEnforced => (
+            false,
+            "seccomp-bpf active (Landlock unavailable on kernel — FS isolation inactive)",
+        ),
     };
     Ok(JailStatus {
-        active: true,
+        active,
         mechanism: "linux-landlock-seccomp",
         detail: detail.to_owned(),
     })
@@ -316,21 +332,33 @@ fn engage_windows_job_sandbox() -> Result<JailStatus, CoreError> {
             | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
         ext.basic.active_process_limit = 1;
         ext.process_memory_limit = 1024 * 1024 * 1024;
-        let _ = SetInformationJobObject(
+        if SetInformationJobObject(
             job,
             JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
             (&raw const ext).cast::<c_void>(),
             u32::try_from(std::mem::size_of::<ExtendedLimitInfo>()).unwrap_or(0),
-        );
+        ) == 0
+        {
+            CloseHandle(job);
+            return Err(CoreError::Worker(
+                "SetInformationJobObject(ExtendedLimitInfo) failed".to_owned(),
+            ));
+        }
         let ui = BasicUiRestrictions {
             ui_restrictions_class: JOB_OBJECT_UILIMIT_ALL,
         };
-        let _ = SetInformationJobObject(
+        if SetInformationJobObject(
             job,
             JOB_OBJECT_BASIC_UI_RESTRICTIONS,
             (&raw const ui).cast::<c_void>(),
             u32::try_from(std::mem::size_of::<BasicUiRestrictions>()).unwrap_or(0),
-        );
+        ) == 0
+        {
+            CloseHandle(job);
+            return Err(CoreError::Worker(
+                "SetInformationJobObject(BasicUiRestrictions) failed".to_owned(),
+            ));
+        }
         let assigned = AssignProcessToJobObject(job, GetCurrentProcess());
         if assigned == 0 {
             CloseHandle(job);
@@ -342,16 +370,20 @@ fn engage_windows_job_sandbox() -> Result<JailStatus, CoreError> {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &raw mut token) != 0
             && !token.is_null()
         {
-            let _ =
+            let priv_ok =
                 AdjustTokenPrivileges(token, 1, ptr::null(), 0, ptr::null_mut(), ptr::null_mut());
             CloseHandle(token);
+            if priv_ok == 0 {
+                return Err(CoreError::Worker("AdjustTokenPrivileges failed".to_owned()));
+            }
         }
     }
 
+    // JobObject limits resources/UI only; full AppContainer FS/network isolation is not engaged.
     Ok(JailStatus {
-        active: true,
-        mechanism: "windows-job-restricted",
-        detail: "JobObject (1 proc, 1 GiB cap, UI isolated) + token privileges stripped".to_owned(),
+        active: false,
+        mechanism: "windows-job-limited",
+        detail: "JobObject (1 proc, 1 GiB cap, UI isolated) + token privileges stripped (no AppContainer FS/net jail)".to_owned(),
     })
 }
 

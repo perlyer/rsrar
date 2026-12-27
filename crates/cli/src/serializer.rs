@@ -1,8 +1,8 @@
 //! Bidirectional `OperationPlan <-> CLI tokens` serializer ensuring 100% GUI/CLI parity.
 
 use rsrar_core::{
-    ArchiveFormatId, CompressOpts, ExtractOpts, IoPriority, OperationKind, OperationPlan,
-    OverwritePolicy, SandboxMode, SecretSource, ShellDialect, SmartExtractMode,
+    ArchiveFormatId, CompressOpts, CompressionMethod, ExtractOpts, IoPriority, OperationKind,
+    OperationPlan, OverwritePolicy, SandboxMode, SecretSource, ShellDialect, SmartExtractMode,
 };
 
 /// Escapes a single argument safely for the target shell dialect.
@@ -17,7 +17,10 @@ pub fn quote_arg(arg: &str, dialect: ShellDialect) -> String {
     match dialect {
         ShellDialect::Posix => format!("'{}'", arg.replace('\'', "'\\''")),
         ShellDialect::PowerShell => format!("'{}'", arg.replace('\'', "''")),
-        ShellDialect::Cmd => format!("\"{}\"", arg.replace('"', "\"\"")),
+        ShellDialect::Cmd => {
+            let escaped = arg.replace('%', "%%").replace('"', "\"\"");
+            format!("\"{escaped}\"")
+        }
     }
 }
 
@@ -99,13 +102,28 @@ pub fn serialize_plan_to_tokens(plan: &OperationPlan) -> Vec<String> {
         } => {
             t.push("compress".to_owned());
             push_compress_opts(&mut t, options);
-            t.push(output.to_string_lossy().into_owned());
+            let out_s = output.to_string_lossy().into_owned();
+            let needs_sep = (out_s.starts_with('-') && out_s != "-")
+                || inputs.iter().any(|p| {
+                    let s = p.to_string_lossy();
+                    s.starts_with('-') && s != "-"
+                });
+            if needs_sep {
+                t.push("--".to_owned());
+            }
+            t.push(out_s);
             for inp in inputs {
                 t.push(inp.to_string_lossy().into_owned());
             }
         }
         OperationKind::Test { archives } => {
             t.push("test".to_owned());
+            if archives.iter().any(|a| {
+                let s = a.to_string_lossy();
+                s.starts_with('-') && s != "-"
+            }) {
+                t.push("--".to_owned());
+            }
             for a in archives {
                 t.push(a.to_string_lossy().into_owned());
             }
@@ -157,6 +175,10 @@ fn push_extract_opts(t: &mut Vec<String>, opts: &ExtractOpts) {
         t.push("--limit-mem".to_owned());
         t.push(format_size_flag(m));
     }
+    if let Some(io_bps) = opts.limit_io_bps {
+        t.push("--limit-io".to_owned());
+        t.push(format_size_flag(io_bps));
+    }
     if let Some(enc) = &opts.encoding {
         t.push("--encoding".to_owned());
         t.push(enc.clone());
@@ -176,6 +198,9 @@ fn push_extract_opts(t: &mut Vec<String>, opts: &ExtractOpts) {
     if opts.trash_source {
         t.push("--trash-source".to_owned());
     }
+    if !opts.skip_os_junk {
+        t.push("--include-os-junk".to_owned());
+    }
     if opts.allow_unsafe_links {
         t.push("--allow-unsafe-links".to_owned());
     }
@@ -193,6 +218,10 @@ fn push_compress_opts(t: &mut Vec<String>, opts: &CompressOpts) {
     if let Some(lv) = opts.level {
         t.push("--level".to_owned());
         t.push(lv.to_string());
+    }
+    if let Some(method) = opts.method {
+        t.push("--method".to_owned());
+        t.push(method_str(method).to_owned());
     }
     if let Some(d) = opts.dict_bytes {
         t.push("--dict".to_owned());
@@ -227,6 +256,14 @@ fn push_compress_opts(t: &mut Vec<String>, opts: &CompressOpts) {
         t.push("--threads".to_owned());
         t.push(opts.threads.to_string());
     }
+    if let Some(m) = opts.limit_mem_bytes {
+        t.push("--limit-mem".to_owned());
+        t.push(format_size_flag(m));
+    }
+    if let Some(io_bps) = opts.limit_io_bps {
+        t.push("--limit-io".to_owned());
+        t.push(format_size_flag(io_bps));
+    }
     if opts.encrypt {
         t.push("--encrypt".to_owned());
     }
@@ -238,8 +275,18 @@ fn push_compress_opts(t: &mut Vec<String>, opts: &CompressOpts) {
         t.push("--keyfile".to_owned());
         t.push(kf.to_string_lossy().into_owned());
     }
+    if opts.preserve_symlinks {
+        t.push("--preserve-symlinks".to_owned());
+    }
+    if !opts.preserve_permissions {
+        t.push("--no-preserve-permissions".to_owned());
+    }
     if opts.trash_source {
         t.push("--trash-source".to_owned());
+    }
+    if let Some(comment) = &opts.comment {
+        t.push("--comment".to_owned());
+        t.push(comment.clone());
     }
     if opts.io_priority != IoPriority::Normal {
         t.push("--io-priority".to_owned());
@@ -290,6 +337,51 @@ const fn io_priority_str(p: IoPriority) -> &'static str {
         IoPriority::Low => "low",
         IoPriority::Normal => "normal",
         IoPriority::High => "high",
+    }
+}
+
+const fn method_str(m: CompressionMethod) -> &'static str {
+    match m {
+        CompressionMethod::Store => "store",
+        CompressionMethod::Deflate => "deflate",
+        CompressionMethod::Deflate64 => "deflate64",
+        CompressionMethod::Bzip2 => "bzip2",
+        CompressionMethod::Lzma => "lzma",
+        CompressionMethod::Lzma2 => "lzma2",
+        CompressionMethod::Zstd => "zstd",
+        CompressionMethod::Lz4 => "lz4",
+        CompressionMethod::Brotli => "brotli",
+        CompressionMethod::Ppmd => "ppmd",
+        CompressionMethod::Lzfse => "lzfse",
+        CompressionMethod::Xpress => "xpress",
+        CompressionMethod::Lzx => "lzx",
+        CompressionMethod::Rar => "rar",
+        CompressionMethod::Aead => "aead",
+        CompressionMethod::Lzms => "lzms",
+        CompressionMethod::Unknown => "unknown",
+    }
+}
+
+/// Parses a compression method flag (`-m zstd`) into [`CompressionMethod`].
+pub fn parse_method_flag(s: &str) -> Option<CompressionMethod> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "store" | "copy" => Some(CompressionMethod::Store),
+        "deflate" => Some(CompressionMethod::Deflate),
+        "deflate64" => Some(CompressionMethod::Deflate64),
+        "bzip2" | "bz2" => Some(CompressionMethod::Bzip2),
+        "lzma" => Some(CompressionMethod::Lzma),
+        "lzma2" | "xz" => Some(CompressionMethod::Lzma2),
+        "zstd" | "zst" => Some(CompressionMethod::Zstd),
+        "lz4" => Some(CompressionMethod::Lz4),
+        "brotli" | "br" => Some(CompressionMethod::Brotli),
+        "ppmd" => Some(CompressionMethod::Ppmd),
+        "lzfse" => Some(CompressionMethod::Lzfse),
+        "xpress" => Some(CompressionMethod::Xpress),
+        "lzx" => Some(CompressionMethod::Lzx),
+        "rar" => Some(CompressionMethod::Rar),
+        "aead" => Some(CompressionMethod::Aead),
+        "lzms" => Some(CompressionMethod::Lzms),
+        _ => None,
     }
 }
 

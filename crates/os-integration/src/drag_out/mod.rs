@@ -118,6 +118,11 @@ pub fn sweep_stale_drag_sessions(max_age: Duration) -> usize {
     let now = SystemTime::now();
     let mut removed = 0usize;
     for entry in entries.flatten() {
+        let name = entry.file_name();
+        // Never sweep active or stale FUSE mountpoint directories directly via `remove_dir_all`.
+        if name.to_string_lossy().starts_with("fuse-") {
+            continue;
+        }
         let path: PathBuf = entry.path();
         if is_older_than(&path, now, max_age) && std::fs::remove_dir_all(&path).is_ok() {
             removed += 1;

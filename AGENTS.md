@@ -13,7 +13,7 @@ License: `MIT OR Apache-2.0`. Rust 2024 Edition (MSRV 1.98), `resolver = "3"`.
 | `crates/worker-sandbox` | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | OS self-jail (`Seatbelt`/`Landlock`+`seccomp`/`AppContainer`), postcard RPC, read-only RAR |
 | `crates/formats` | `rsrar-formats` | `#![forbid(unsafe_code)]` | Format magic registry + R/W ZIP, 7z, TAR, streams, read-only images/RAR bridge |
 | `crates/vfs` | `rsrar-vfs` | `#![deny(unsafe_code)]` | 48B SoA `ArchiveIndex` (2M+ rows), `"RSRV"` binary IPC, HTTP/S3 Range, encodings, Linux FUSE |
-| `crates/scheduler` | `rsrar-scheduler` | `#![forbid(unsafe_code)]` | `TaskQueue`, device throttling, Smart Extract/Compress, transactional rollback |
+| `crates/scheduler` | `rsrar-scheduler` | `#![forbid(unsafe_code)]` | `TaskQueue`, `"RSRQ"` telemetry, Smart Extract/Compress, shared archive `ops`, transactional rollback |
 | `crates/os-integration` | `rsrar-os-integration` | `#![deny(unsafe_code)]` | Native Trash (no `trash` crate), Drag-Out, Live Edit watcher, desktop actions, power |
 | `crates/cli` | `rsrar-cli` | `#![forbid(unsafe_code)]` | `rsrar` binary (alias `rr`), pipes, NDJSON, `CommandSerializer` |
 | `gui/src-tauri` | `rsrar-gui` | `#![deny(unsafe_code)]` | Tauri v2 host, `rsrar-preview://` Range protocol, binary `Response`/`Channel` |

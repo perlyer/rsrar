@@ -33,10 +33,7 @@ pub use multivolume::{
     volume_part_path,
 };
 pub use rar_driver::{SandboxedRarReader, detect_rar_signature};
-pub use registry::{
-    detect_file_format, detect_format, detect_from_extension, detect_from_magic,
-    is_zstd_or_skippable,
-};
+pub use registry::{detect_format, detect_from_extension, detect_from_magic, is_zstd_or_skippable};
 pub use repack::repack_archive_with_updates;
 pub use sevenz_driver::{SevenZArchiveReader, SevenZArchiveWriter};
 pub use stream_drivers::{
@@ -46,10 +43,38 @@ pub use stream_drivers::{
 pub use tar_driver::{TarStreamWriter, copy_limited, extract_tar_stream, scan_tar_stream};
 pub use wim_driver::{
     RES_FLAG_COMPRESSED, WIM_FLAG_COMPRESSION, WIM_FLAG_LZMS, WIM_FLAG_LZX, WIM_FLAG_XPRESS,
-    WimArchiveReader, WimHeaderInfo, WimLookupEntry, WimResHdrShort, decompress_lzx_chunk,
-    decompress_xpress_chunk, encode_xpress_chunk_simple, parse_wim_header, read_wim_resource,
+    WimArchiveReader, WimHeaderInfo, WimResHdrShort, decompress_lzx_chunk, decompress_xpress_chunk,
+    encode_xpress_chunk_simple, parse_wim_header, read_wim_resource,
 };
 pub use zip_driver::{ZipArchiveReader, ZipArchiveWriter};
+
+/// Converts a Windows FILETIME (100 ns intervals since 1601-01-01 UTC) to Unix nanoseconds.
+pub(crate) fn windows_filetime_to_unix_ns(ft: u64) -> Option<i128> {
+    const NT_UNIX_EPOCH_100NS: i128 = 116_444_736_000_000_000;
+    if ft == 0 {
+        return None;
+    }
+    Some((i128::from(ft) - NT_UNIX_EPOCH_100NS) * 100)
+}
+
+/// Reads up to `len` leading bytes from `backend`, looping past short reads until EOF or full.
+pub(crate) fn read_prefix(backend: &dyn StorageBackend, len: usize) -> Result<Vec<u8>, CoreError> {
+    let want = usize::try_from(backend.len().min(len as u64)).unwrap_or(len);
+    let mut out = vec![0u8; want];
+    let mut filled = 0usize;
+    while filled < want {
+        let Some(tail) = out.get_mut(filled..) else {
+            break;
+        };
+        let n = backend.read_at(filled as u64, tail)?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    out.truncate(filled);
+    Ok(out)
+}
 
 /// Detects format from a [`StorageBackend`] and opens the matching [`ArchiveReader`].
 pub fn open_archive(
@@ -58,10 +83,7 @@ pub fn open_archive(
     password: Option<SecretPassword>,
     keyfile: Option<KeyfileDigest>,
 ) -> Result<Box<dyn ArchiveReader>, CoreError> {
-    let peek_len = usize::try_from(backend.len().min(65_536)).unwrap_or(65_536);
-    let mut prefix = vec![0u8; peek_len];
-    let n = backend.read_at(0, &mut prefix)?;
-    prefix.truncate(n);
+    let prefix = read_prefix(&*backend, 65_536)?;
 
     // Check DMG 512-byte UDIF "koly" trailer.
     let mut fmt = {

@@ -1,6 +1,6 @@
 //! Transactional archive file creation (`{target}.rsrar-tmp-{uuid}` -> `sync_all` -> atomic `rename`).
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use rsrar_core::CoreError;
@@ -33,7 +33,10 @@ impl TransactionalFile {
         let short = id.get(..8).unwrap_or("tmp");
         let temp_name = format!("{fname}.rsrar-tmp-{short}");
         let temp_path = final_path.with_file_name(temp_name);
-        let file = File::create(&temp_path)?;
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
         Ok((
             file,
             Self {
@@ -51,9 +54,12 @@ impl TransactionalFile {
 
     /// Flushes OS buffers and atomically renames temp file to final destination.
     pub fn commit(mut self) -> Result<(), CoreError> {
-        if let Ok(f) = File::open(&self.temp_path) {
-            let _ = f.sync_all();
-        }
+        let f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.temp_path)?;
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(&self.temp_path, &self.final_path)?;
         self.committed = true;
         Ok(())

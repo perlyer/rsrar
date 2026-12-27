@@ -2,25 +2,31 @@
 
 #![allow(clippy::needless_pass_by_value)]
 
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ignore::WalkBuilder;
 use rsrar_cli::parse_format_flag;
 use rsrar_core::{
-    IoPriority, LocalFileBackend, OverwritePolicy, ProgressSink, SafeEntrySink, SmartExtractMode,
-    StorageBackend, WriteEntryMeta,
+    ArchiveFormatId, CompressOpts, ExtractOpts, IoPriority, OverwritePolicy, ProgressSink,
+    SmartExtractMode,
 };
 use rsrar_crypto::{Argon2Params, SecretPassword};
 use rsrar_formats::{CreateArchiveParams, create_archive, open_archive};
 use rsrar_os_integration::{apply_current_thread_io_priority, expand_user_path, user_home_dir};
 use rsrar_scheduler::{
-    CompressionAdvice, TransactionalFile, analyze_for_compression, plan_smart_extract,
+    TransactionalFile, convert_archive_file, extract_with_reader_policy, verify_archive_reader,
+    write_disk_inputs,
 };
-use rsrar_security::{CapStdExtractionSink, ExtractionOptions};
 
 use crate::state::AppState;
+
+const fn requires_password(fmt: ArchiveFormatId) -> bool {
+    matches!(
+        fmt,
+        ArchiveFormatId::RsrarVault | ArchiveFormatId::TarZstdRsrar | ArchiveFormatId::TarGzipRsrar
+    )
+}
 
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 #[tauri::command]
@@ -149,44 +155,50 @@ pub fn task_enqueue_extract(
             } else {
                 raw_out
             };
-            let plan = plan_smart_extract(&resolved_out, &arc_path, &refs, smart_mode);
-            let sink = CapStdExtractionSink::new(
-                &plan.destination,
-                ExtractionOptions {
-                    overwrite: ow,
-                    skip_os_junk: cfg.skip_os_junk,
-                    preserve_motw,
-                    allow_unsafe_links: cfg.allow_unsafe_links,
-                    preserve_permissions: cfg.preserve_permissions,
-                    taint_origin: taint,
-                    quota: rsrar_security::QuotaConfig {
-                        max_ratio: cfg.zip_bomb_max_ratio,
-                        free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-            )?;
-            sink.set_compressed_hint(compressed_len);
-            if (!has_selection_filter || !entry_indices.is_empty())
-                && let Err(e) = reader.extract_entries(
+            let opts = ExtractOpts {
+                output_dir: resolved_out,
+                smart_extract: smart_mode,
+                overwrite: ow,
+                preserve_motw,
+                trash_source,
+                skip_os_junk: cfg.skip_os_junk,
+                allow_unsafe_links: cfg.allow_unsafe_links,
+                io_priority: prio,
+                ..Default::default()
+            };
+            let quota = rsrar_security::QuotaConfig {
+                max_ratio: cfg.zip_bomb_max_ratio,
+                free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
+                ..Default::default()
+            };
+            let dest_dir = if !has_selection_filter || !entry_indices.is_empty() {
+                let (_report, plan) = extract_with_reader_policy(
+                    &*reader,
+                    &arc_path,
+                    compressed_len,
                     &entry_indices,
-                    &sink,
+                    &refs,
+                    &opts,
+                    taint,
+                    cfg.preserve_permissions,
+                    quota,
                     &*handle.telemetry,
                     &handle.cancel,
-                )
-            {
-                sink.rollback();
-                return Err(e);
-            }
+                )?;
+                Some(plan.destination)
+            } else {
+                None
+            };
             if trash_source
                 && let Some(p) = &local_path
-                && p.exists()
+                && p.symlink_metadata().is_ok()
             {
                 let _ = rsrar_os_integration::move_to_trash(p);
             }
-            if cfg.open_folder_after_extract {
-                super::settings::reveal_local_directory(&plan.destination);
+            if cfg.open_folder_after_extract
+                && let Some(dest) = dest_dir
+            {
+                super::settings::reveal_local_directory(&dest);
             }
             Ok(())
         })();
@@ -213,10 +225,12 @@ pub fn task_enqueue_compress(
     password: Option<String>,
 ) -> Result<String, String> {
     let fmt = parse_format_flag(&format).ok_or_else(|| format!("unsupported format: {format}"))?;
-    let secret = if encrypt {
-        password
+    let need_pw = encrypt || requires_password(fmt);
+    let secret = if need_pw {
+        let pw = password
             .filter(|s| !s.is_empty())
-            .map(SecretPassword::from_string)
+            .ok_or_else(|| "password is required for encrypted archives".to_owned())?;
+        Some(SecretPassword::from_string(pw))
     } else {
         None
     };
@@ -242,14 +256,15 @@ pub fn task_enqueue_compress(
     std::thread::spawn(move || {
         let _ = apply_current_thread_io_priority(prio);
         let res: Result<(), rsrar_core::CoreError> = (|| {
-            let total_input_bytes: u64 = inputs
+            let resolved_inputs: Vec<PathBuf> =
+                inputs.iter().map(|i| expand_user_path(i)).collect();
+            let total_input_bytes: u64 = resolved_inputs
                 .iter()
-                .map(|inp| {
-                    let p = expand_user_path(inp);
+                .map(|p| {
                     if p.is_file() {
                         p.metadata().map_or(0, |m| m.len())
                     } else if p.is_dir() {
-                        WalkBuilder::new(&p)
+                        WalkBuilder::new(p)
                             .git_ignore(respect_gitignore)
                             .hidden(false)
                             .build()
@@ -282,74 +297,27 @@ pub fn task_enqueue_compress(
                     argon2: Argon2Params::default(),
                 },
             )?;
-            for inp in inputs {
-                let p = expand_user_path(&inp);
-                if p.is_file() {
-                    let name = p
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("file.bin")
-                        .to_owned();
-                    add_file_entry(
-                        &mut *writer,
-                        &p,
-                        name,
-                        smart_compress,
-                        &*handle.telemetry,
-                        &handle.cancel,
-                    )?;
-                } else if p.is_dir() {
-                    let root_name = p
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("dir")
-                        .to_owned();
-                    let walker = WalkBuilder::new(&p)
-                        .git_ignore(respect_gitignore)
-                        .hidden(false)
-                        .build();
-                    for item in walker {
-                        handle.cancel.check_or_wait()?;
-                        let Ok(entry) = item else {
-                            continue;
-                        };
-                        let ep = entry.path();
-                        let Ok(rel) = ep.strip_prefix(&p) else {
-                            continue;
-                        };
-                        if rel.as_os_str().is_empty() {
-                            continue;
-                        }
-                        let arc_name =
-                            format!("{root_name}/{}", rel.to_string_lossy().replace('\\', "/"));
-                        if ep.is_dir() {
-                            writer.add_entry(
-                                WriteEntryMeta {
-                                    archive_path: arc_name,
-                                    is_dir: true,
-                                    size_hint: Some(0),
-                                    mtime_unix_sec: None,
-                                    unix_mode: Some(0o755),
-                                    symlink_target: None,
-                                    force_store: false,
-                                },
-                                &mut &[][..],
-                                &*handle.telemetry,
-                                &handle.cancel,
-                            )?;
-                        } else if ep.is_file() {
-                            add_file_entry(
-                                &mut *writer,
-                                ep,
-                                arc_name,
-                                smart_compress,
-                                &*handle.telemetry,
-                                &handle.cancel,
-                            )?;
-                        }
-                    }
-                }
-            }
+            let opts = CompressOpts {
+                format: Some(fmt),
+                level: Some(level),
+                smart_compress,
+                respect_gitignore,
+                include_hidden: true,
+                encrypt: need_pw,
+                encrypt_headers,
+                preserve_permissions: cfg_now.preserve_permissions,
+                io_priority: prio,
+                ..Default::default()
+            };
+            write_disk_inputs(
+                &mut *writer,
+                &resolved_inputs,
+                &opts,
+                None,
+                None,
+                &*handle.telemetry,
+                &handle.cancel,
+            )?;
             writer.finish(&handle.cancel)?;
             tx.commit()?;
             Ok(())
@@ -360,45 +328,6 @@ pub fn task_enqueue_compress(
         }
     });
     Ok(task_id)
-}
-
-fn add_file_entry(
-    writer: &mut dyn rsrar_core::ArchiveWriter,
-    path: &Path,
-    archive_path: String,
-    smart_compress: bool,
-    progress: &dyn ProgressSink,
-    cancel: &rsrar_core::CancelToken,
-) -> Result<(), rsrar_core::CoreError> {
-    let mut f = std::fs::File::open(path)?;
-    let md = f.metadata()?;
-    let size = md.len();
-    let force_store = if smart_compress {
-        let mut head = [0u8; 8192];
-        let n = f.read(&mut head)?;
-        f.seek(SeekFrom::Start(0))?;
-        matches!(
-            analyze_for_compression(head.get(..n).unwrap_or(&[]), None),
-            CompressionAdvice::Store
-        )
-    } else {
-        false
-    };
-    writer.add_entry(
-        WriteEntryMeta {
-            archive_path,
-            is_dir: false,
-            size_hint: Some(size),
-            mtime_unix_sec: None,
-            unix_mode: Some(0o644),
-            symlink_target: None,
-            force_store,
-        },
-        &mut f,
-        progress,
-        cancel,
-    )?;
-    Ok(())
 }
 
 /// Streams every file entry in the active session archive to `io::sink()` to verify integrity.
@@ -447,26 +376,7 @@ pub fn task_enqueue_test(
         let _ = apply_current_thread_io_priority(IoPriority::Low);
         let res: Result<(), rsrar_core::CoreError> = (|| {
             let reader = open_archive(backend, local_path.as_deref(), session_pw, None)?;
-            let mut entries = Vec::new();
-            reader.scan_entries(
-                &mut |e| {
-                    if matches!(e.kind, rsrar_core::EntryKind::File) {
-                        entries.push(e);
-                    }
-                    Ok(())
-                },
-                &handle.cancel,
-            )?;
-            for e in entries {
-                handle.cancel.check_or_wait()?;
-                let path_str = String::from_utf8_lossy(&e.raw_path).into_owned();
-                handle
-                    .telemetry
-                    .on_entry_start(e.index, &path_str, e.uncompressed_size);
-                let mut sink = std::io::sink();
-                let n = reader.read_entry_stream(e.index, &mut sink, None, &handle.cancel)?;
-                handle.telemetry.on_bytes_processed(n, 0);
-            }
+            let _ = verify_archive_reader(&*reader, &*handle.telemetry, &handle.cancel)?;
             Ok(())
         })();
         match res {
@@ -485,7 +395,7 @@ pub fn task_enqueue_batch_convert(
     archives: Vec<String>,
     target_format: String,
     output_dir: String,
-    level: u8,
+    _level: u8,
     verify_after: bool,
     trash_originals: bool,
     password: Option<String>,
@@ -495,8 +405,8 @@ pub fn task_enqueue_batch_convert(
     let secret = password
         .filter(|s| !s.is_empty())
         .map(SecretPassword::from_string);
-    if matches!(fmt, rsrar_core::ArchiveFormatId::RsrarVault) && secret.is_none() {
-        return Err("password is required for .rsrar vault conversion".to_owned());
+    if requires_password(fmt) && secret.is_none() {
+        return Err("password is required for encrypted .rsrar conversion".to_owned());
     }
     let cfg_now = super::settings::settings_get();
     let ru = super::settings::is_russian_locale(&cfg_now);
@@ -524,101 +434,37 @@ pub fn task_enqueue_batch_convert(
         let _ = apply_current_thread_io_priority(prio);
         let res: Result<(), rsrar_core::CoreError> = (|| {
             let out_base = expand_user_path(&output_dir);
-            std::fs::create_dir_all(&out_base)?;
             for (idx, src_str) in archives.iter().enumerate() {
                 handle.cancel.check_or_wait()?;
                 let src_path = expand_user_path(src_str);
-                let backend: Arc<dyn StorageBackend> = Arc::new(LocalFileBackend::open(&src_path)?);
-                let reader = open_archive(backend, Some(&src_path), None, None)?;
-                let stem = rsrar_scheduler::archive_stem(&src_path);
-                let dst_path = out_base.join(format!("{stem}.{}", fmt.default_extension()));
                 handle
                     .telemetry
                     .on_entry_start(u32::try_from(idx).unwrap_or(0), src_str, 0);
-
-                let (file, tx) = TransactionalFile::create(&dst_path)?;
-                let mut writer = create_archive(
-                    file,
-                    &CreateArchiveParams {
-                        format: fmt,
-                        method: None,
-                        level: Some(level),
-                        password: secret.as_ref(),
-                        keyfile: None,
-                        encrypt_headers: secret.is_some(),
-                        argon2: Argon2Params::default(),
-                    },
-                )?;
-                let mut entries = Vec::new();
-                reader.scan_entries(
-                    &mut |e| {
-                        entries.push(e);
-                        Ok(())
-                    },
+                let dst_path = convert_archive_file(
+                    &src_path,
+                    &out_base,
+                    fmt,
+                    secret.as_ref(),
+                    None,
+                    false,
+                    &rsrar_core::NullProgressSink,
                     &handle.cancel,
                 )?;
-                for e in entries {
-                    handle.cancel.check_or_wait()?;
-                    let name = String::from_utf8_lossy(&e.raw_path).into_owned();
-                    if matches!(e.kind, rsrar_core::EntryKind::Directory) {
-                        writer.add_entry(
-                            WriteEntryMeta {
-                                archive_path: name,
-                                is_dir: true,
-                                size_hint: Some(0),
-                                mtime_unix_sec: None,
-                                unix_mode: e.unix_mode,
-                                symlink_target: None,
-                                force_store: false,
-                            },
-                            &mut &[][..],
-                            &rsrar_core::NullProgressSink,
-                            &handle.cancel,
-                        )?;
-                    } else if matches!(e.kind, rsrar_core::EntryKind::File) {
-                        let mut buf = Vec::new();
-                        let _ =
-                            reader.read_entry_stream(e.index, &mut buf, None, &handle.cancel)?;
-                        writer.add_entry(
-                            WriteEntryMeta {
-                                archive_path: name,
-                                is_dir: false,
-                                size_hint: Some(buf.len() as u64),
-                                mtime_unix_sec: None,
-                                unix_mode: e.unix_mode,
-                                symlink_target: None,
-                                force_store: false,
-                            },
-                            &mut &buf[..],
-                            &rsrar_core::NullProgressSink,
-                            &handle.cancel,
-                        )?;
-                    }
-                }
-                writer.finish(&handle.cancel)?;
-                tx.commit()?;
-
                 if verify_after {
-                    let vb: Arc<dyn StorageBackend> = Arc::new(LocalFileBackend::open(&dst_path)?);
+                    let vb: Arc<dyn rsrar_core::StorageBackend> =
+                        Arc::new(rsrar_core::LocalFileBackend::open(&dst_path)?);
                     let vr = open_archive(vb, Some(&dst_path), secret.clone(), None)?;
-                    let mut v_entries = Vec::new();
-                    vr.scan_entries(
-                        &mut |e| {
-                            v_entries.push(e);
-                            Ok(())
-                        },
-                        &handle.cancel,
-                    )?;
-                    for ve in v_entries {
-                        if matches!(ve.kind, rsrar_core::EntryKind::File) {
-                            let mut sink = std::io::sink();
-                            let _ =
-                                vr.read_entry_stream(ve.index, &mut sink, None, &handle.cancel)?;
-                        }
-                    }
+                    let _ =
+                        verify_archive_reader(&*vr, &rsrar_core::NullProgressSink, &handle.cancel)?;
                 }
-                if trash_originals && src_path.exists() {
-                    let _ = rsrar_os_integration::move_to_trash(&src_path);
+                if trash_originals {
+                    let same = match (src_path.canonicalize(), dst_path.canonicalize()) {
+                        (Ok(a), Ok(b)) => a == b,
+                        _ => src_path == dst_path,
+                    };
+                    if !same && src_path.symlink_metadata().is_ok() {
+                        let _ = rsrar_os_integration::move_to_trash(&src_path);
+                    }
                 }
                 handle.telemetry.on_bytes_processed(1, 0);
             }

@@ -3,7 +3,6 @@ import { tr } from "../../stores/i18n";
 import { CheckIcon, ChevronRightIcon, CopyIcon } from "../../ui/icons";
 
 export interface JsonTreeViewProps {
-  label?: string;
   value: unknown;
   compact?: boolean;
 }

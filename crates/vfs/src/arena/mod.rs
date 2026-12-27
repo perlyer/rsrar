@@ -52,7 +52,6 @@ pub struct ArchiveIndex {
     pub entry_indices: Vec<u32>,
     pub method_codes: Vec<u16>,
     pub mode_shorts: Vec<u16>,
-    pub solid_blocks: Vec<u32>,
     pub ctime_unix: Vec<i64>,
     pub dir_child_counts: HashMap<u32, u32>,
     pub names_arena: Vec<u8>,
@@ -82,7 +81,6 @@ impl ArchiveIndex {
             entry_indices: Vec::with_capacity(estimated_entries.saturating_add(1)),
             method_codes: Vec::with_capacity(estimated_entries.saturating_add(1)),
             mode_shorts: Vec::with_capacity(estimated_entries.saturating_add(1)),
-            solid_blocks: Vec::with_capacity(estimated_entries.saturating_add(1)),
             ctime_unix: Vec::with_capacity(estimated_entries.saturating_add(1)),
             dir_child_counts: HashMap::new(),
             names_arena: Vec::with_capacity(estimated_entries.saturating_mul(24)),
@@ -106,7 +104,6 @@ impl ArchiveIndex {
         idx.entry_indices.push(NONE_NODE);
         idx.method_codes.push(0);
         idx.mode_shorts.push(0o755);
-        idx.solid_blocks.push(NONE_NODE);
         idx.ctime_unix.push(0);
         idx.last_child.push(NONE_NODE);
         idx
@@ -123,18 +120,15 @@ impl ArchiveIndex {
             + self.entry_indices.len() * 4
             + self.method_codes.len() * 2
             + self.mode_shorts.len() * 2
-            + self.solid_blocks.len() * 4
+            + self.ctime_unix.len() * 8
+            + self.dir_child_counts.len() * std::mem::size_of::<(u32, u32)>()
             + self.names_arena.len()
             + self.last_child.len() * 4
     }
 
     /// Inserts a scanned [`ArchiveEntry`] into the tree, synthesizing missing parent directories.
     pub fn insert_entry(&mut self, entry: &ArchiveEntry) {
-        let mut raw_segs: Vec<&[u8]> = entry
-            .raw_path
-            .split(|&b| b == b'/' || b == b'\\')
-            .filter(|s| !s.is_empty() && *s != b".")
-            .collect();
+        let mut raw_segs: Vec<&[u8]> = split_archive_path_segments(&entry.raw_path);
         if raw_segs.is_empty() {
             return;
         }
@@ -219,8 +213,6 @@ impl ArchiveIndex {
             .map_or(default_mode, |m| {
                 u16::try_from(m & 0xFFFF).unwrap_or(default_mode)
             });
-        let solid = entry.solid_block_id.unwrap_or(NONE_NODE);
-
         let _ = self.append_node(
             parent,
             leaf_name,
@@ -239,7 +231,6 @@ impl ArchiveIndex {
             entry.index,
             entry.method as u16,
             mode_short,
-            solid,
             ctime,
         );
     }
@@ -267,7 +258,6 @@ impl ArchiveIndex {
             NONE_NODE,
             0,
             0o755,
-            NONE_NODE,
             0,
         );
         self.dir_lookup.insert(key, id);
@@ -282,7 +272,6 @@ impl ArchiveIndex {
         entry_idx: u32,
         method: u16,
         mode: u16,
-        solid: u32,
         ctime: i64,
     ) -> u32 {
         let name_offset = u32::try_from(self.names_arena.len()).unwrap_or(u32::MAX);
@@ -299,7 +288,6 @@ impl ArchiveIndex {
         self.entry_indices.push(entry_idx);
         self.method_codes.push(method);
         self.mode_shorts.push(mode);
-        self.solid_blocks.push(solid);
         self.ctime_unix.push(ctime);
         self.last_child.push(NONE_NODE);
 
@@ -351,7 +339,6 @@ impl ArchiveIndex {
                 u32::try_from(i).unwrap_or(0),
                 6,
                 0o644,
-                NONE_NODE,
                 1_766_654_000,
             );
         }
@@ -366,6 +353,14 @@ impl ArchiveIndex {
         self.last_child.clear();
         self.last_child.shrink_to_fit();
         self.dir_child_counts.clear();
+
+        // Reset directory totals so repeated calls to `finalize()` are idempotent.
+        for node in &mut self.nodes {
+            if (node.flags & FLAG_DIR) != 0 {
+                node.uncompressed_size = 0;
+                node.compressed_size = 0;
+            }
+        }
 
         // `ensure_dir` always allocates parents before children, so reverse order is strictly bottom-up.
         for id in (1..self.nodes.len()).rev() {
@@ -415,6 +410,10 @@ impl ArchiveIndex {
     /// Decodes a node's display name using the active encoding (zero disk I/O!).
     pub fn decoded_name(&self, node_id: u32) -> String {
         let raw = self.raw_name(node_id);
+        let has_non_ascii = raw.iter().any(|&b| b >= 0x80);
+        if self.active_encoding != EncodingId::Utf8 && has_non_ascii {
+            return decode_name(raw, self.active_encoding);
+        }
         let is_utf8 = self
             .nodes
             .get(node_id as usize)
@@ -519,4 +518,36 @@ impl ArchiveIndex {
         indices.dedup();
         indices
     }
+}
+
+/// Splits raw archive path bytes into path segments without breaking Shift-JIS / GBK trail `0x5C`.
+fn split_archive_path_segments(raw: &[u8]) -> Vec<&[u8]> {
+    let maybe_dbcs = std::str::from_utf8(raw).is_err();
+    let mut segs = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < raw.len() {
+        let b = raw.get(i).copied().unwrap_or(0);
+        if maybe_dbcs && matches!(b, 0x81..=0xFE) && raw.get(i + 1) == Some(&b'\\') {
+            i += 2;
+            continue;
+        }
+        if b == b'/' || b == b'\\' {
+            if let Some(seg) = raw.get(start..i)
+                && !seg.is_empty()
+                && seg != b"."
+            {
+                segs.push(seg);
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if let Some(seg) = raw.get(start..)
+        && !seg.is_empty()
+        && seg != b"."
+    {
+        segs.push(seg);
+    }
+    segs
 }

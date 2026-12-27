@@ -5,15 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Parser;
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use rsrar_core::{
-    CancelToken, CoreError, ExitCode, LocalFileBackend, SecurityViolation, StorageBackend,
-};
+use rsrar_core::{CancelToken, CoreError, ExitCode, LocalFileBackend, StorageBackend};
 use rsrar_crypto::{KeyfileDigest, SecretPassword};
 use rsrar_formats::try_open_multivolume;
-use rsrar_os_integration::{consume_secret_env, expand_user_path, resolve_secret_from_source};
+use rsrar_os_integration::{
+    consume_secret_env, expand_user_path, install_sigint_cancel_hook, resolve_secret_from_source,
+};
 use rsrar_security::read_taint_origin;
-use rsrar_vfs::CachedRangeBackend;
+use rsrar_vfs::{CachedRangeBackend, DEFAULT_CACHE_PAGES};
 
 mod compress;
 mod extract;
@@ -50,9 +49,7 @@ pub fn run_cli() -> ExitCode {
             "error: plaintext --password flag is forbidden for security (leaks in process list). \
              Use --password-stdin, --password-fd <FD>, --password-file <PATH>, or RSRAR_PASSWORD."
         );
-        return ExitCode::from_violation(&SecurityViolation::InsecureFlag {
-            flag: "--password".to_owned(),
-        });
+        return ExitCode::UsageErr;
     }
 
     match dispatch(&cli, env_password) {
@@ -73,15 +70,9 @@ pub fn run_cli() -> ExitCode {
     }
 }
 
-trait ViolationCode {
-    fn from_violation(_v: &SecurityViolation) -> ExitCode {
-        ExitCode::UsageErr
-    }
-}
-impl ViolationCode for ExitCode {}
-
 fn dispatch(cli: &Cli, env_password: Option<SecretPassword>) -> Result<ExitCode, CoreError> {
     let cancel = CancelToken::new();
+    install_sigint_cancel_hook(&cancel);
     match &cli.command {
         Commands::Extract(a) => cmd_extract(cli, a, env_password, &cancel),
         Commands::Compress(a) => cmd_compress(cli, a, env_password, &cancel),
@@ -91,7 +82,7 @@ fn dispatch(cli: &Cli, env_password: Option<SecretPassword>) -> Result<ExitCode,
         Commands::Cat(a) => cmd_cat(a, env_password, &cancel),
         Commands::Convert(a) => cmd_convert(cli, a, env_password.as_ref(), &cancel),
         Commands::Diff(a) => cmd_diff(cli, a, env_password, &cancel),
-        Commands::Remote(a) => cmd_remote(cli, a, &cancel),
+        Commands::Remote(a) => cmd_remote(cli, a, env_password, &cancel),
         Commands::Completions(a) => cmd_completions(a),
         Commands::Config(a) => cmd_config(cli, a),
         Commands::Update(a) => cmd_update(cli, a),
@@ -139,7 +130,7 @@ pub(super) fn open_source_backend(spec: &str) -> Result<OpenedSource, CoreError>
         ));
     }
     if spec.starts_with("http://") || spec.starts_with("https://") || spec.starts_with("s3://") {
-        let remote = CachedRangeBackend::open_url_or_s3(spec, 256, None)?;
+        let remote = CachedRangeBackend::open_url_or_s3(spec, DEFAULT_CACHE_PAGES, None)?;
         let taint = rsrar_core::TaintOrigin::from_remote_url(spec);
         let hint = spec
             .split('?')
@@ -156,21 +147,4 @@ pub(super) fn open_source_backend(spec: &str) -> Result<OpenedSource, CoreError>
     let backend = LocalFileBackend::open(&path)?;
     let taint = read_taint_origin(&path);
     Ok((Arc::new(backend), Some(path), taint))
-}
-
-pub(super) fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>, CoreError> {
-    if patterns.is_empty() {
-        return Ok(None);
-    }
-    let mut b = GlobSetBuilder::new();
-    for p in patterns {
-        let g = GlobBuilder::new(p)
-            .build()
-            .map_err(|e| CoreError::InvalidArgument(format!("invalid glob '{p}': {e}")))?;
-        b.add(g);
-    }
-    let set = b
-        .build()
-        .map_err(|e| CoreError::InvalidArgument(format!("glob build error: {e}")))?;
-    Ok(Some(set))
 }

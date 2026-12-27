@@ -7,7 +7,7 @@
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   IgnorableNamespaces="uap10 rescap com desktop4 desktop5">
-  <Identity Name="Rsrar.Desktop" Publisher="CN=rsrar Open Source" Version="0.1.0.0" />
+  <Identity Name="Rsrar.Desktop" Publisher="CN=rsrar Open Source" Version="0.1.2.0" />
   <Properties>
     <DisplayName>rsrar</DisplayName>
     <PublisherDisplayName>rsrar</PublisherDisplayName>
@@ -23,7 +23,7 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:SurrogateServer DisplayName="rsrar Explorer Commands">
-              <com:Class Id="8F4E3A21-7C1B-4D9A-9E62-41B2C3D4E5F6"
+              <com:Class Id="7A9C4E12-5B31-4E88-9211-525352415201"
                 Path="rsrar_shell.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
@@ -31,10 +31,10 @@
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
-              <desktop5:Verb Id="RsrarFileMenu" Clsid="8F4E3A21-7C1B-4D9A-9E62-41B2C3D4E5F6" />
+              <desktop5:Verb Id="RsrarFileMenu" Clsid="7A9C4E12-5B31-4E88-9211-525352415201" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="RsrarFolderMenu" Clsid="8F4E3A21-7C1B-4D9A-9E62-41B2C3D4E5F6" />
+              <desktop5:Verb Id="RsrarFolderMenu" Clsid="7A9C4E12-5B31-4E88-9211-525352415201" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

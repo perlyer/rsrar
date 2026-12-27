@@ -58,11 +58,11 @@ pub fn search_archive_contents(
             break;
         }
         let mut content = Vec::new();
-        let Ok(_) =
-            reader.read_entry_stream(*idx, &mut content, Some(query.max_file_bytes), cancel)
-        else {
-            continue;
-        };
+        match reader.read_entry_stream(*idx, &mut content, Some(query.max_file_bytes), cancel) {
+            Ok(_) => {}
+            Err(err @ (CoreError::Cancelled | CoreError::AuthFailed(_))) => return Err(err),
+            Err(_) => continue,
+        }
         if content.contains(&0) {
             continue; // skip binary entries
         }

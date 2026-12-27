@@ -32,14 +32,21 @@ pub fn rsrar_mime_xml() -> &'static str {
 "#
 }
 
+/// Quotes an executable path for FreeDesktop `.desktop` / `.nemo_action` `Exec=` lines.
+fn quote_desktop_exec(exec_gui: &str) -> String {
+    let escaped = exec_gui.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
 /// Generates the standard FreeDesktop `.desktop` launcher entry.
 pub fn desktop_entry(exec_gui: &str) -> String {
+    let exec = quote_desktop_exec(exec_gui);
     format!(
         "[Desktop Entry]\n\
         Name=rsrar\n\
         GenericName=Archive Manager\n\
         Comment=Cross-platform pure-Rust archive manager\n\
-        Exec={exec_gui} %U\n\
+        Exec={exec} %U\n\
         Icon=rsrar\n\
         Terminal=false\n\
         Type=Application\n\
@@ -50,6 +57,7 @@ pub fn desktop_entry(exec_gui: &str) -> String {
 
 /// Generates KDE Plasma 6 Dolphin Service Menu (`rsrar.desktop`).
 pub fn kde_dolphin_service_menu(exec_gui: &str) -> String {
+    let exec = quote_desktop_exec(exec_gui);
     format!(
         "[Desktop Entry]\n\
         Type=Service\n\
@@ -58,23 +66,24 @@ pub fn kde_dolphin_service_menu(exec_gui: &str) -> String {
         X-KDE-Submenu=rsrar\n\n\
         [Desktop Action ExtractHere]\n\
         Name=Extract Here\n\
-        Exec={exec_gui} --quick-extract %U\n\n\
+        Exec={exec} --quick-extract %U\n\n\
         [Desktop Action ExtractSubdir]\n\
         Name=Extract to Subfolder\n\
-        Exec={exec_gui} --quick-extract --smart %U\n\n\
+        Exec={exec} --quick-extract --smart-extract=always %U\n\n\
         [Desktop Action TestArchive]\n\
         Name=Test Archive Integrity\n\
-        Exec={exec_gui} --test %U\n"
+        Exec={exec} --test %U\n"
     )
 }
 
 /// Generates Cinnamon Nemo `.nemo_action` definition.
 pub fn nemo_action(exec_gui: &str) -> String {
+    let exec = quote_desktop_exec(exec_gui);
     format!(
         "[Nemo Action]\n\
         Name=Extract with rsrar\n\
         Comment=Smart extract selected archive(s)\n\
-        Exec={exec_gui} --quick-extract %F\n\
+        Exec={exec} --quick-extract %F\n\
         Selection=notnone\n\
         Extensions=zip;7z;rar;tar;gz;zst;xz;bz2;lz4;rsrar;\n"
     )
@@ -82,6 +91,7 @@ pub fn nemo_action(exec_gui: &str) -> String {
 
 /// Generates a minimal `nautilus-python` extension for GNOME Files.
 pub fn nautilus_python_extension(exec_gui: &str) -> String {
+    let py_exec = exec_gui.replace('\\', "\\\\").replace('\'', "\\'");
     format!(
         "import subprocess\n\
         from gi.repository import Nautilus, GObject\n\n\
@@ -91,15 +101,8 @@ pub fn nautilus_python_extension(exec_gui: &str) -> String {
                 if not paths:\n\
                     return []\n\
                 item = Nautilus.MenuItem(name='Rsrar::Extract', label='Extract with rsrar')\n\
-                item.connect('activate', lambda *_: subprocess.Popen(['{exec_gui}', '--quick-extract', *paths]))\n\
+                item.connect('activate', lambda *_: subprocess.Popen(['{py_exec}', '--quick-extract', *paths]))\n\
                 return [item]\n"
-    )
-}
-
-/// Generates XFCE Thunar `uca.xml` custom action snippet.
-pub fn thunar_uca_snippet(exec_gui: &str) -> String {
-    format!(
-        "<action>\n  <name>Extract with rsrar</name>\n  <command>{exec_gui} --quick-extract %F</command>\n  <description>Smart extract with rsrar</description>\n  <patterns>*.zip;*.7z;*.rar;*.tar.*;*.zst;*.rsrar</patterns>\n  <other-files/>\n</action>\n"
     )
 }
 
@@ -151,10 +154,10 @@ pub fn plan_macos_quick_actions(home_dir: &Path, exec_gui: &str) -> Vec<DesktopA
     for (wf_name, menu_title, flag) in [
         (
             "Extract with rsrar.workflow",
-            "Распаковать через rsrar",
+            "Extract with rsrar",
             " --quick-extract",
         ),
-        ("Open in rsrar.workflow", "Открыть в rsrar", ""),
+        ("Open in rsrar.workflow", "Open in rsrar", ""),
     ] {
         let base = services.join(wf_name).join("Contents");
         let info_plist = format!(
@@ -260,13 +263,13 @@ pub fn install_os_context_menus(
         for ext in ASSOCIATED_EXTENSIONS {
             let key_base =
                 format!(r"HKCU\Software\Classes\SystemFileAssociations\.{ext}\shell\rsrar.extract");
-            let _ = run_reg_add(&key_base, None, "Распаковать через rsrar");
-            let _ = run_reg_add(&format!(r"{key_base}\command"), None, &extract_cmd);
+            run_reg_add(&key_base, None, "Extract with rsrar")?;
+            run_reg_add(&format!(r"{key_base}\command"), None, &extract_cmd)?;
             registered.push(PathBuf::from(key_base));
         }
         let star_key = r"HKCU\Software\Classes\*\shell\rsrar.open";
-        let _ = run_reg_add(star_key, None, "Открыть в rsrar");
-        let _ = run_reg_add(&format!(r"{star_key}\command"), None, &open_cmd);
+        run_reg_add(star_key, None, "Open in rsrar")?;
+        run_reg_add(&format!(r"{star_key}\command"), None, &open_cmd)?;
         registered.push(PathBuf::from(star_key));
         Ok(registered)
     }
@@ -408,7 +411,7 @@ fn register_macos_uti_defaults(bundle_id: &str) -> Result<usize, CoreError> {
     unsafe {
         CFRelease(cf_bundle);
     }
-    Ok(applied.max(UTIS.len()))
+    Ok(applied)
 }
 
 #[cfg(target_os = "windows")]
@@ -453,9 +456,11 @@ fn register_windows_progid_defaults(exec_gui: &str) -> Result<usize, CoreError> 
     let mut count = 0usize;
     for ext in ASSOCIATED_EXTENSIONS {
         let ext_key = format!(r"HKCU\Software\Classes\.{ext}");
-        let _ = run_reg_add(&ext_key, None, prog_id);
-        let _ = run_reg_add(&format!(r"{ext_key}\OpenWithProgids"), Some(prog_id), "");
-        count += 1;
+        if run_reg_add(&ext_key, None, prog_id).is_ok()
+            && run_reg_add(&format!(r"{ext_key}\OpenWithProgids"), Some(prog_id), "").is_ok()
+        {
+            count += 1;
+        }
     }
     notify_windows_shell_assoc_changed();
     Ok(count)
@@ -525,7 +530,7 @@ fn register_linux_xdg_defaults(exec_gui: &str, home_dir: Option<&Path>) -> usize
             count += 1;
         }
     }
-    count.max(MIMES.len())
+    count
 }
 
 #[cfg(test)]

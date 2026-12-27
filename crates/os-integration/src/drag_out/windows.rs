@@ -397,18 +397,23 @@ mod windows_drag {
                 }
             } else {
                 let mut buf = Vec::new();
-                if let Ok(td) = tempfile::tempdir() {
-                    if (promise.fulfill_to_dir)(td.path()).is_ok() {
-                        let base = promise
-                            .file_name
-                            .rsplit(['/', '\\'])
-                            .next()
-                            .unwrap_or(&promise.file_name);
-                        let target = td.path().join(base);
-                        if let Ok(mut file) = std::fs::File::open(target) {
-                            let _ = file.read_to_end(&mut buf);
-                        }
-                    }
+                let Ok(td) = tempfile::tempdir() else {
+                    return E_FAIL;
+                };
+                if (promise.fulfill_to_dir)(td.path()).is_err() {
+                    return E_FAIL;
+                }
+                let base = promise
+                    .file_name
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&promise.file_name);
+                let target = td.path().join(base);
+                let Ok(mut file) = std::fs::File::open(target) else {
+                    return E_FAIL;
+                };
+                if file.read_to_end(&mut buf).is_err() {
+                    return E_FAIL;
                 }
                 buf
             };
@@ -513,7 +518,7 @@ mod windows_drag {
                 cf_format: obj.cf_contents,
                 ptd: ptr::null_mut(),
                 dw_aspect: DVASPECT_CONTENT,
-                lindex: 0,
+                lindex: -1,
                 tymed: TYMED_ISTREAM,
             });
         }

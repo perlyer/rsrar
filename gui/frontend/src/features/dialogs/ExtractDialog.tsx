@@ -64,7 +64,10 @@ export function ExtractDialog(props: ExtractDialogProps) {
   const browseDir = async () => {
     if (!isTauri()) return;
     const picked = await pickDirectoryDialog();
-    if (picked) setOutputDir(picked);
+    if (picked) {
+      setConflicts(null);
+      setOutputDir(picked);
+    }
   };
 
   const enqueue = async (policy: string) => {
@@ -136,7 +139,7 @@ export function ExtractDialog(props: ExtractDialogProps) {
           </Show>
           <Field label={tr("Destination folder", "Папка назначения")} forId="extract-dir">
             <div class="ui-input-row">
-              <input id="extract-dir" class="ui-input" value={outputDir()} onInput={(e) => setOutputDir(e.currentTarget.value)} />
+              <input id="extract-dir" class="ui-input" value={outputDir()} onInput={(e) => { setConflicts(null); setOutputDir(e.currentTarget.value); }} />
               <Button onClick={() => void browseDir()}>
                 <FolderInputIcon size={13} />
                 <span>{tr("Browse…", "Обзор…")}</span>
@@ -146,7 +149,7 @@ export function ExtractDialog(props: ExtractDialogProps) {
 
           <div class="grid-2">
             <Field label="Smart Extract" forId="extract-smart">
-              <select id="extract-smart" class="ui-select" value={smartExtract()} onChange={(e) => setSmartExtract(e.currentTarget.value)}>
+              <select id="extract-smart" class="ui-select" value={smartExtract()} onChange={(e) => { setConflicts(null); setSmartExtract(e.currentTarget.value); }}>
                 <option value="auto">{tr("Auto (no nested folder)", "Авто (без двойной папки)")}</option>
                 <option value="always">{tr("Always create subfolder", "Всегда создавать подпапку")}</option>
                 <option value="never">{tr("Directly into destination", "Прямо в папку назначения")}</option>

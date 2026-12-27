@@ -16,12 +16,12 @@ crc32fast.workspace = true
 blake3.workspace = true
 uuid.workspace = true
 parking_lot.workspace = true
-bytes.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 xattr.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

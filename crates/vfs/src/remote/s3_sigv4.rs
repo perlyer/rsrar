@@ -65,19 +65,24 @@ pub fn parse_s3_uri(
             "empty bucket or key in {uri}"
         )));
     }
-    let encoded_key = encode_s3_path(key);
+    let mut encoded_key = String::with_capacity(key.len());
+    crate::fuse_mount::percent_encode_uri_path(key, &mut encoded_key);
     if let Some(ep) = endpoint_override {
         let trimmed = ep.trim_end_matches('/');
         let url = format!("{trimmed}/{bucket}/{encoded_key}");
-        let host = trimmed
+        let without_scheme = trimmed
             .strip_prefix("https://")
             .or_else(|| trimmed.strip_prefix("http://"))
-            .unwrap_or(trimmed)
-            .split('/')
-            .next()
-            .unwrap_or(trimmed)
-            .to_owned();
-        let canonical_uri = format!("/{bucket}/{encoded_key}");
+            .unwrap_or(trimmed);
+        let (host, prefix) = without_scheme
+            .split_once('/')
+            .map_or((without_scheme, ""), |(h, p)| (h, p));
+        let host = host.to_owned();
+        let canonical_uri = if prefix.is_empty() {
+            format!("/{bucket}/{encoded_key}")
+        } else {
+            format!("/{}/{bucket}/{encoded_key}", prefix.trim_matches('/'))
+        };
         Ok((url, host, canonical_uri))
     } else {
         let host = format!("{bucket}.s3.{region}.amazonaws.com");
@@ -85,19 +90,6 @@ pub fn parse_s3_uri(
         let canonical_uri = format!("/{encoded_key}");
         Ok((url, host, canonical_uri))
     }
-}
-
-fn encode_s3_path(key: &str) -> String {
-    let mut out = String::with_capacity(key.len());
-    for b in key.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
 }
 
 /// Computes pure-Rust AWS Signature Version 4 (`AWS4-HMAC-SHA256`) headers for an S3 request.

@@ -33,14 +33,11 @@ clap_mangen.workspace = true
 indicatif.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-zeroize.workspace = true
 blake3.workspace = true
 globset.workspace = true
 ignore.workspace = true
 reqwest.workspace = true
 tempfile.workspace = true
-uuid.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tempfile.workspace = true

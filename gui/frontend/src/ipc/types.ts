@@ -65,6 +65,8 @@ export interface ConflictItemDto {
 
 export interface ContentSearchHit {
   entry_index: number;
+  node_id: number;
+  parent_dir_node: number;
   path: string;
   line_number: number;
   snippet: string;

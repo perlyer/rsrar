@@ -3,6 +3,7 @@
 use std::io::{self, Read};
 
 use rsrar_core::CoreError;
+use zeroize::Zeroizing;
 
 use super::{ContainerHeader, ContainerMetadata, HEADER_SIZE, aead_decrypt, stream_nonce};
 use crate::kdf::{DerivedKeys, derive_master_and_subkeys};
@@ -15,7 +16,7 @@ pub struct RsrarDecryptReader<R: Read> {
     header_bytes: [u8; HEADER_SIZE],
     metadata: ContainerMetadata,
     keys: DerivedKeys,
-    chunk_buf: Vec<u8>,
+    chunk_buf: Zeroizing<Vec<u8>>,
     chunk_pos: usize,
     chunk_index: u64,
     seen_last: bool,
@@ -59,7 +60,13 @@ impl<R: Read> RsrarDecryptReader<R> {
         let keys = derive_master_and_subkeys(password, keyfile, &header.salt, header.argon2)?;
 
         let mut meta_len_buf = [0u8; 4];
-        inner.read_exact(&mut meta_len_buf)?;
+        inner.read_exact(&mut meta_len_buf).map_err(|e| {
+            if e.kind() == io::ErrorKind::UnexpectedEof {
+                CoreError::CorruptData("truncated .rsrar metadata length".to_owned())
+            } else {
+                CoreError::Io(e)
+            }
+        })?;
         let meta_len = u32::from_le_bytes(meta_len_buf) as usize;
         if meta_len > 4 * 1024 * 1024 {
             return Err(CoreError::CorruptData(
@@ -67,15 +74,21 @@ impl<R: Read> RsrarDecryptReader<R> {
             ));
         }
         let mut meta_ct = vec![0u8; meta_len];
-        inner.read_exact(&mut meta_ct)?;
+        inner.read_exact(&mut meta_ct).map_err(|e| {
+            if e.kind() == io::ErrorKind::UnexpectedEof {
+                CoreError::CorruptData("truncated .rsrar metadata payload".to_owned())
+            } else {
+                CoreError::Io(e)
+            }
+        })?;
         let meta_nonce = stream_nonce(&header.nonce_prefix, u64::MAX, true);
-        let meta_plain = aead_decrypt(
+        let meta_plain = Zeroizing::new(aead_decrypt(
             header.cipher,
             keys.header_key.as_bytes(),
             &meta_nonce,
             &header_bytes,
             &meta_ct,
-        )?;
+        )?);
         let metadata: ContainerMetadata = serde_json::from_slice(&meta_plain)
             .map_err(|e| CoreError::CorruptData(format!("invalid container metadata: {e}")))?;
 
@@ -85,17 +98,11 @@ impl<R: Read> RsrarDecryptReader<R> {
             header_bytes,
             metadata,
             keys,
-            chunk_buf: Vec::new(),
+            chunk_buf: Zeroizing::new(Vec::new()),
             chunk_pos: 0,
             chunk_index: 0,
             seen_last: false,
         })
-    }
-
-    /// Returns the parsed cleartext header.
-    #[must_use]
-    pub const fn header(&self) -> &ContainerHeader {
-        &self.header
     }
 
     /// Returns the authenticated container metadata.
@@ -165,7 +172,17 @@ impl<R: Read> RsrarDecryptReader<R> {
             &ct,
         )?;
 
-        self.chunk_buf = plain;
+        if is_last {
+            // Reject unauthenticated trailing bytes appended after the final chunk.
+            let mut trailing = [0u8; 1];
+            if self.inner.read(&mut trailing)? != 0 {
+                return Err(CoreError::CorruptData(
+                    "unexpected trailing bytes after final AEAD chunk".to_owned(),
+                ));
+            }
+        }
+
+        self.chunk_buf = Zeroizing::new(plain);
         self.chunk_pos = 0;
         self.chunk_index = self.chunk_index.saturating_add(1);
         self.seen_last = is_last;

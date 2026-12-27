@@ -26,24 +26,42 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        _ => {
+        Some("-h" | "--help") => {
             println!(
                 "Usage: cargo run -p xtask -- <prepare-corpora [OUT_DIR] | checksums <FILE> <TARGET>>"
             );
+        }
+        _ => {
+            eprintln!(
+                "Usage: cargo run -p xtask -- <prepare-corpora [OUT_DIR] | checksums <FILE> <TARGET>>"
+            );
+            std::process::exit(2);
         }
     }
 }
 
 fn write_release_checksums(asset: &Path, target: &str) -> std::io::Result<()> {
     use sha2::{Digest, Sha256};
+    use std::io::Read;
 
-    let bytes = std::fs::read(asset)?;
+    let mut file = std::fs::File::open(asset)?;
     let name = asset
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("artifact");
     let mut sha = Sha256::new();
-    sha.update(&bytes);
+    let mut b3 = blake3::Hasher::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if let Some(chunk) = buf.get(..n) {
+            sha.update(chunk);
+            b3.update(chunk);
+        }
+    }
     let sha_hex: String = sha
         .finalize()
         .iter()
@@ -52,7 +70,7 @@ fn write_release_checksums(asset: &Path, target: &str) -> std::io::Result<()> {
             let _ = write!(acc, "{b:02x}");
             acc
         });
-    let b3_hex = blake3::hash(&bytes).to_hex();
+    let b3_hex = b3.finalize().to_hex();
 
     std::fs::write(
         format!("SHA256SUMS-{target}.txt"),

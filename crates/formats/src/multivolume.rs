@@ -2,7 +2,7 @@
 //! (`MultiVolumeBackend`) for `.001`, `.002`, `.003`, ... archive sets (`#![forbid(unsafe_code)]`).
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -317,6 +317,7 @@ fn read_file_positional(file: &File, offset: u64, dst: &mut [u8]) -> Result<usiz
     }
     #[cfg(not(any(unix, windows)))]
     {
+        use std::io::Read;
         let mut clone = file.try_clone()?;
         clone.seek(SeekFrom::Start(offset))?;
         Ok(clone.read(dst)?)
@@ -338,7 +339,7 @@ pub fn try_open_multivolume(
     let parent = first_part.parent().unwrap_or_else(|| Path::new("."));
     let base_path = parent.join(base_name);
     let mut parts = Vec::new();
-    for idx in 1..=999 {
+    for idx in 1..=99_999 {
         let p = volume_part_path(&base_path, idx);
         if p.is_file() {
             parts.push(p);
@@ -352,7 +353,3 @@ pub fn try_open_multivolume(
     let backend = MultiVolumeBackend::open_parts(&parts)?;
     Ok(Some((backend, base_path)))
 }
-
-// Re-export Read to silence unused import when only unix/windows targets are built.
-#[allow(unused_imports)]
-use Read as _;

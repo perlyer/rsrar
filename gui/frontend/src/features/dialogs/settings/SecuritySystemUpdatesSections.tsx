@@ -1,4 +1,4 @@
-import { Show, createSignal, onMount } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import {
   type IoPriorityMode,
   type SystemDiagnosticsDto,
@@ -10,7 +10,6 @@ import {
   osInstallContextMenu,
   osRegisterFileAssociations,
   settingsClearCache,
-  settingsGetDiagnostics,
 } from "../../../ipc/client";
 import { formatBytes } from "../../../ipc/formatters";
 import { tr } from "../../../stores/i18n";
@@ -83,16 +82,15 @@ export function SecuritySettingsSection(props: SettingsSectionProps) {
   );
 }
 
-export function SystemSettingsSection(props: SettingsSectionProps & { onClearRecent: () => void }) {
-  const [diag, setDiag] = createSignal<SystemDiagnosticsDto | null>(null);
+export function SystemSettingsSection(
+  props: SettingsSectionProps & {
+    diag: SystemDiagnosticsDto | null;
+    onRefreshDiag: () => void;
+    onClearRecent: () => void;
+  },
+) {
   const [cacheMsg, setCacheMsg] = createSignal<string | null>(null);
-
-  const loadDiag = () => {
-    if (!isTauri()) return;
-    void settingsGetDiagnostics().then(setDiag).catch(() => {});
-  };
-
-  onMount(loadDiag);
+  const diag = () => props.diag;
 
   const handleClearCache = async () => {
     if (!isTauri()) return;
@@ -103,7 +101,7 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
           ? tr(`Cleared temporary sessions: ${removed}`, `Очищено временных сессий: ${removed}`)
           : tr("Temporary cache is already empty", "Временный кэш уже пуст"),
       );
-      loadDiag();
+      props.onRefreshDiag();
     } catch (e) {
       setCacheMsg(tr(`Cleanup error: ${String(e)}`, `Ошибка очистки: ${String(e)}`));
     }
@@ -249,21 +247,11 @@ export function SystemSettingsSection(props: SettingsSectionProps & { onClearRec
   );
 }
 
-export function UpdatesSettingsSection(props: SettingsSectionProps) {
+export function UpdatesSettingsSection(props: SettingsSectionProps & { appVer: string }) {
   const [checking, setChecking] = createSignal(false);
   const [installing, setInstalling] = createSignal(false);
-  const [appVer, setAppVer] = createSignal("0.1.1");
   const [updateInfo, setUpdateInfo] = createSignal<UpdateStatusDto | null>(null);
-
-  onMount(() => {
-    if (isTauri()) {
-      void settingsGetDiagnostics()
-        .then((d) => {
-          if (d.version) setAppVer(d.version);
-        })
-        .catch(() => {});
-    }
-  });
+  const appVer = () => props.appVer;
 
   const checkUpdates = async () => {
     if (!isTauri()) return;

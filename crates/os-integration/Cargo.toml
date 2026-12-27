@@ -17,6 +17,7 @@ uuid.workspace = true
 parking_lot.workspace = true
 time.workspace = true
 serde.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

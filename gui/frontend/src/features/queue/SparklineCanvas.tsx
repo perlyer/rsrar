@@ -1,8 +1,7 @@
-import { Show, createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 
 export interface SparklineCanvasProps {
   speeds: number[];
-  ratios: number[];
   width?: number;
   height?: number;
 }
@@ -17,13 +16,20 @@ export function SparklineCanvas(props: SparklineCanvasProps) {
     const w = props.width ?? 220;
     const h = props.height ?? 32;
     const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+    const targetW = w * dpr;
+    const targetH = h * dpr;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const styles = getComputedStyle(document.documentElement);
-    const accent = styles.getPropertyValue("--accent-primary").trim() || "#e26d38";
+    const accent =
+      styles.getPropertyValue("--accent-primary").trim() ||
+      styles.getPropertyValue("--accent").trim() ||
+      "#e06d38";
     const muted = styles.getPropertyValue("--text-muted").trim() || styles.getPropertyValue("--muted").trim() || "#71717a";
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -89,8 +95,6 @@ export function SparklineCanvas(props: SparklineCanvasProps) {
         setHoverIdx(Math.round(ratio * Math.max(0, props.speeds.length - 1)));
       }}
       onPointerLeave={() => setHoverIdx(null)}
-    >
-      <Show when={hoverIdx() !== null}>{null}</Show>
-    </canvas>
+    />
   );
 }

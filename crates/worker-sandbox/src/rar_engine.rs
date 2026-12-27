@@ -3,11 +3,11 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use rar_rs::ArchiveReader as RarReadOnly;
 use rsrar_core::CoreError;
 
+use crate::client::find_in_path;
 use crate::protocol::{WorkerEntryMeta, WorkerResponse};
 
 /// Discovered external RARLAB tools installed by the user on the host OS.
@@ -18,64 +18,14 @@ pub struct ExternalRarEngines {
 }
 
 impl ExternalRarEngines {
-    /// Probes `PATH` and well-known system locations for `unrar` and `rar` binaries.
+    /// Probes `PATH` for `unrar` and `rar` binaries.
     #[must_use]
     pub fn discover() -> Self {
         Self {
-            unrar_bin: find_executable("unrar"),
-            rar_bin: find_executable("rar"),
+            unrar_bin: find_in_path("unrar"),
+            rar_bin: find_in_path("rar"),
         }
     }
-}
-
-fn find_executable(name: &str) -> Option<PathBuf> {
-    let exe_name = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_owned()
-    };
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(&exe_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-/// Builds a safe shell-free `Command` invoking an external `rar` binary for creation.
-///
-/// Never uses `sh -c` or `cmd /C`.
-///
-/// # Errors
-/// Returns [`CoreError::ExternalEngineMissing`] if no external `rar` binary is available.
-pub fn build_external_rar_create_command(
-    rar_bin: &Path,
-    output: &Path,
-    inputs: &[PathBuf],
-    level: u8,
-    encrypt_headers: bool,
-) -> Result<Command, CoreError> {
-    if !rar_bin.is_file() {
-        return Err(CoreError::ExternalEngineMissing(format!(
-            "external rar binary not found: {}",
-            rar_bin.display()
-        )));
-    }
-    let mut cmd = Command::new(rar_bin);
-    cmd.arg("a")
-        .arg(format!("-m{}", level.min(5)))
-        .arg("-r")
-        .arg("-ep1");
-    if encrypt_headers {
-        cmd.arg("-hp");
-    }
-    cmd.arg("--").arg(output);
-    for input in inputs {
-        cmd.arg(input);
-    }
-    Ok(cmd)
 }
 
 struct ChunkEmitter<'a, W: Write> {
@@ -158,11 +108,23 @@ pub fn inspect_rar_readonly(
         } else {
             None
         };
+        let (is_symlink, is_hardlink, link_target) = match entry.redirect() {
+            Some(redir) => {
+                let kind_str = format!("{redir:?}");
+                let is_hard = kind_str.to_ascii_lowercase().contains("hard");
+                let target = redir.target.clone();
+                (!is_hard, is_hard, Some(target))
+            }
+            None => (false, false, None),
+        };
         out.push(WorkerEntryMeta {
             index: u32::try_from(idx).unwrap_or(u32::MAX),
             path: name,
             raw_path,
             is_dir: entry.is_dir(),
+            is_symlink,
+            is_hardlink,
+            link_target,
             is_encrypted: entry.is_encrypted(),
             uncompressed_size: entry.unpacked_size(),
             compressed_size: entry.packed_size(),
@@ -192,7 +154,10 @@ pub fn stream_extract_rar_readonly<W: Write>(
         .enumerate()
         .filter_map(|(i, e)| {
             let idx = u32::try_from(i).ok()?;
-            if (indices.is_empty() || indices.contains(&idx)) && !e.is_dir() {
+            if (indices.is_empty() || indices.contains(&idx))
+                && !e.is_dir()
+                && e.redirect().is_none()
+            {
                 Some((idx, e.id(), e.name().to_owned(), e.unpacked_size()))
             } else {
                 None

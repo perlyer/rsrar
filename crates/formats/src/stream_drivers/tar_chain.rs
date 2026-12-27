@@ -14,7 +14,7 @@ use rsrar_crypto::{
 };
 
 use super::adapters::ChannelPipeWriter;
-use super::codecs::{format_outer_codec, open_stream_decoder};
+use super::codecs::{brotli_quality, format_outer_codec, open_stream_decoder};
 use crate::tar_driver::{
     TarStreamWriter, extract_tar_stream, read_tar_entry_stream, scan_tar_stream, tar_format_info,
 };
@@ -116,7 +116,10 @@ pub fn create_tar_chain_writer<W: Write + Send + 'static>(
     argon2: Argon2Params,
 ) -> Result<Box<dyn ArchiveWriter>, CoreError> {
     match format {
-        ArchiveFormatId::Tar => Ok(Box::new(TarStreamWriter::new(sink))),
+        ArchiveFormatId::Tar => Ok(Box::new(TarStreamWriter::with_finalizer(sink, |mut s| {
+            s.flush()?;
+            Ok(())
+        }))),
         ArchiveFormatId::TarGzip => {
             let lv = flate2::Compression::new(u32::from(level.unwrap_or(6).min(9)));
             let enc = flate2::write::GzEncoder::new(sink, lv);
@@ -178,18 +181,7 @@ pub fn create_tar_chain_writer<W: Write + Send + 'static>(
             )))
         }
         ArchiveFormatId::TarBrotli => {
-            let q = match level.unwrap_or(5) {
-                0 => mbrotli::Quality::Q0,
-                1 => mbrotli::Quality::Q1,
-                2 => mbrotli::Quality::Q2,
-                3 => mbrotli::Quality::Q3,
-                4 => mbrotli::Quality::Q4,
-                5 => mbrotli::Quality::Q5,
-                6 => mbrotli::Quality::Q6,
-                7 => mbrotli::Quality::Q7,
-                8 => mbrotli::Quality::Q8,
-                _ => mbrotli::Quality::Q9,
-            };
+            let q = brotli_quality(level);
             let pipe = ChannelPipeWriter::spawn(move |reader| {
                 let cfg = mbrotli::EncoderConfig::default().with_quality(q);
                 let mut comp = mbrotli::Compressor::new(cfg)

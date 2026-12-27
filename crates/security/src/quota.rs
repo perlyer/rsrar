@@ -215,10 +215,11 @@ impl<W: Write> QuotaGuardWriter<W> {
 
 impl<W: Write> Write for QuotaGuardWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
         self.counters
-            .charge(buf.len() as u64, &self.config)
+            .charge(n as u64, &self.config)
             .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
-        self.inner.write(buf)
+        Ok(n)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -255,7 +256,31 @@ pub fn available_disk_space(dir: &Path) -> Option<u64> {
             None
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[allow(unsafe_code)]
+        unsafe extern "system" {
+            fn GetDiskFreeSpaceExW(
+                directory: *const u16,
+                free_bytes_available: *mut u64,
+                total_bytes: *mut u64,
+                total_free_bytes: *mut u64,
+            ) -> i32;
+        }
+        let mut wide: Vec<u16> = dir.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut avail = 0u64;
+        let mut total = 0u64;
+        let mut free = 0u64;
+        #[allow(unsafe_code)]
+        // SAFETY: `wide` is NUL-terminated UTF-16 and output pointers reference valid stack `u64`s.
+        let rc = unsafe {
+            GetDiskFreeSpaceExW(wide.as_ptr(), &raw mut avail, &raw mut total, &raw mut free)
+        };
+        (rc != 0).then_some(avail)
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
     {
         let _ = dir;
         None

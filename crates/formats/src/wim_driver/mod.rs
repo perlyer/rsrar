@@ -18,7 +18,7 @@ use rsrar_core::{
     StorageBackend,
 };
 
-pub use header::{WimHeaderInfo, WimLookupEntry, WimResHdrShort, parse_wim_header};
+pub use header::{WimHeaderInfo, WimResHdrShort, parse_wim_header};
 pub use lzx::decompress_lzx_chunk;
 pub use metadata::read_wim_resource;
 pub use xpress::{decompress_xpress_chunk, encode_xpress_chunk_simple};
@@ -183,6 +183,7 @@ impl ArchiveReader for WimArchiveReader {
                 progress.on_bytes_processed(written, 0);
             }
         }
+        progress.on_phase_change(OperationPhase::FinalizingLinks);
         extractor.finalize_links()
     }
 

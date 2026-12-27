@@ -49,13 +49,13 @@ impl ShellVerb {
     /// Display title rendered inside Explorer.
     pub const fn title(self) -> &'static str {
         match self {
-            Self::ExtractHere => "Извлечь здесь",
-            Self::ExtractToSubfolder => "Извлечь в папку",
-            Self::ExtractDialog => "Извлечь файлы...",
-            Self::Compress7z => "Добавить в .7z",
-            Self::CompressTarZst => "Добавить в .tar.zst",
-            Self::CompressZip => "Добавить в .zip",
-            Self::TestIntegrity => "Проверить архив",
+            Self::ExtractHere => "Extract Here",
+            Self::ExtractToSubfolder => "Extract to Subfolder",
+            Self::ExtractDialog => "Extract Files...",
+            Self::Compress7z => "Add to .7z",
+            Self::CompressTarZst => "Add to .tar.zst",
+            Self::CompressZip => "Add to .zip",
+            Self::TestIntegrity => "Test Archive Integrity",
         }
     }
 

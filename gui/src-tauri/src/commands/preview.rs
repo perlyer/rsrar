@@ -2,14 +2,27 @@
 
 #![allow(clippy::needless_pass_by_value)]
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use rsrar_core::{ArchiveReader, CancelToken};
-use rsrar_vfs::{ContentSearchHit, ContentSearchQuery, search_archive_contents};
+use rsrar_vfs::{ContentSearchQuery, search_archive_contents};
+use serde::Serialize;
 
 use crate::preview_protocol::{BinaryHeaderInfo, inspect_binary_header};
 use crate::state::AppState;
 use crate::syntax::{ExifTagDto, HighlightedCodeDto, highlight_code, inspect_image_metadata};
+
+/// Content search hit enriched with VFS navigation IDs (`node_id` and `parent_dir_node`).
+#[derive(Debug, Clone, Serialize)]
+pub struct ContentSearchHitDto {
+    pub entry_index: u32,
+    pub node_id: u32,
+    pub parent_dir_node: u32,
+    pub path: String,
+    pub line_number: u64,
+    pub snippet: String,
+}
 
 fn lookup_entry_reader(
     state: &tauri::State<'_, AppState>,
@@ -38,26 +51,32 @@ pub async fn search_inside_contents(
     state: tauri::State<'_, AppState>,
     session_id: u32,
     pattern: String,
-) -> Result<Vec<ContentSearchHit>, String> {
-    let (reader, targets) = {
+) -> Result<Vec<ContentSearchHitDto>, String> {
+    let (reader, targets, node_map) = {
         let guard = state.sessions.lock();
         let sess = guard
             .get(&session_id)
             .ok_or_else(|| "session not found".to_owned())?;
-        let targets: Vec<(u32, String)> = (1..sess.index.node_count())
-            .filter_map(|i| {
-                let nid = u32::try_from(i).ok()?;
-                let eidx = sess.index.entry_indices.get(i).copied()?;
-                if eidx == u32::MAX {
-                    return None;
-                }
-                Some((eidx, sess.index.full_path(nid)))
-            })
-            .collect();
-        (Arc::clone(&sess.reader), targets)
+        let mut targets = Vec::new();
+        let mut node_map = HashMap::new();
+        for i in 1..sess.index.node_count() {
+            let Ok(nid) = u32::try_from(i) else {
+                continue;
+            };
+            let Some(&eidx) = sess.index.entry_indices.get(i) else {
+                continue;
+            };
+            if eidx == u32::MAX {
+                continue;
+            }
+            let parent = sess.index.nodes.get(i).map_or(0, |n| n.parent_idx);
+            targets.push((eidx, sess.index.full_path(nid)));
+            node_map.insert(eidx, (nid, parent));
+        }
+        (Arc::clone(&sess.reader), targets, node_map)
     };
     tauri::async_runtime::spawn_blocking(move || {
-        search_archive_contents(
+        let hits = search_archive_contents(
             &*reader,
             &targets,
             &ContentSearchQuery {
@@ -66,7 +85,22 @@ pub async fn search_inside_contents(
             },
             &CancelToken::new(),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        Ok(hits
+            .into_iter()
+            .map(|h| {
+                let (node_id, parent_dir_node) =
+                    node_map.get(&h.entry_index).copied().unwrap_or((0, 0));
+                ContentSearchHitDto {
+                    entry_index: h.entry_index,
+                    node_id,
+                    parent_dir_node,
+                    path: h.path,
+                    line_number: h.line_number,
+                    snippet: h.snippet,
+                }
+            })
+            .collect())
     })
     .await
     .map_err(|e| e.to_string())?

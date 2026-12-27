@@ -12,13 +12,15 @@ workspace = true
 rsrar-core.workspace = true
 rsrar-security.workspace = true
 rsrar-crypto.workspace = true
-bytes.workspace = true
+rsrar-formats.workspace = true
+rsrar-os-integration.workspace = true
+globset.workspace = true
+ignore.workspace = true
+tempfile.workspace = true
 parking_lot.workspace = true
-rayon.workspace = true
 serde.workspace = true
 uuid.workspace = true
 blake3.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

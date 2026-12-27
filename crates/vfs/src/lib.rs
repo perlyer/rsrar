@@ -28,5 +28,6 @@ pub use remote::{
 pub use search::{ContentSearchHit, ContentSearchQuery, search_archive_contents};
 pub use viewport::{
     DecodedViewportPacket, DecodedViewportRow, RSRV_HEADER_LEN, RSRV_MAGIC, RSRV_ROW_FIXED_LEN,
-    decode_viewport_packet, encode_viewport_packet,
+    compute_view_totals, decode_viewport_packet, encode_viewport_packet,
+    encode_viewport_packet_with_totals,
 };

@@ -118,32 +118,33 @@ pub(super) fn cmd_test(
         env_pw,
     )?;
     let kf = load_keyfile(args.keyfile.as_deref())?;
+    let mut json_results = Vec::new();
     for path in &args.archives {
         let (backend, hint, _) = open_source_backend(&path.to_string_lossy())?;
         let reader = open_archive(backend, hint.as_deref(), pw.clone(), kf.clone())?;
-        let mut entries = Vec::new();
-        reader.scan_entries(
-            &mut |e| {
-                entries.push(e);
-                Ok(())
-            },
+        let verified = rsrar_scheduler::verify_archive_reader(
+            &*reader,
+            &rsrar_core::NullProgressSink,
             cancel,
         )?;
-        let mut verified = 0u32;
-        for e in &entries {
-            if matches!(e.kind, rsrar_core::EntryKind::File) {
-                let mut sink = io::sink();
-                let _ = reader.read_entry_stream(e.index, &mut sink, None, cancel)?;
-                verified = verified.saturating_add(1);
-            }
-        }
         if cli.json {
-            println!(
-                "{}",
-                serde_json::json!({ "archive": path, "status": "ok", "files_verified": verified })
+            json_results.push(
+                serde_json::json!({ "archive": path, "status": "ok", "files_verified": verified }),
             );
         } else if cli.quiet == 0 {
             println!("OK: {} ({verified} files verified)", path.display());
+        }
+    }
+    if cli.json {
+        if json_results.len() == 1 {
+            if let Some(single) = json_results.first() {
+                println!("{single}");
+            }
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json_results).unwrap_or_default()
+            );
         }
     }
     Ok(ExitCode::Ok)

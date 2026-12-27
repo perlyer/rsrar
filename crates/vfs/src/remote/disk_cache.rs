@@ -10,9 +10,8 @@ use parking_lot::Mutex;
 use rsrar_core::CoreError;
 
 #[derive(Debug)]
-/// Persistent L2 sparse disk page cache keyed by `BLAKE3(url + etag)`.
+/// Persistent L2 sparse disk page cache keyed by `BLAKE3(url + etag + total_len)`.
 pub struct SparseDiskPageCache {
-    dir: PathBuf,
     page_size: u64,
     total_pages: usize,
     inner: Mutex<DiskCacheInner>,
@@ -40,6 +39,8 @@ impl SparseDiskPageCache {
         if let Some(e) = etag {
             hasher.update(e.as_bytes());
         }
+        hasher.update(b"\x00");
+        hasher.update(&total_len.to_le_bytes());
         let key_hex = hasher.finalize().to_hex().to_string();
         let dir = base_dir.join(key_hex);
         std::fs::create_dir_all(&dir)?;
@@ -61,7 +62,6 @@ impl SparseDiskPageCache {
         }
 
         Ok(Self {
-            dir,
             page_size,
             total_pages,
             inner: Mutex::new(DiskCacheInner {
@@ -70,10 +70,6 @@ impl SparseDiskPageCache {
                 bitmap_path,
             }),
         })
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     /// Reads a resident page from L2 disk cache, returning `None` on cache miss.
@@ -94,8 +90,11 @@ impl SparseDiskPageCache {
         Some(Bytes::from(buf))
     }
 
-    /// Persists a fetched page into the L2 sparse cache file and updates `bitmap.bin`.
-    pub fn write_page(&self, page_idx: u64, data: &[u8]) {
+    /// Persists a fetched page into the L2 sparse cache file and atomically updates `bitmap.bin`.
+    pub fn write_page(&self, page_idx: u64, expected_len: usize, data: &[u8]) {
+        if data.len() != expected_len {
+            return;
+        }
         let Ok(idx) = usize::try_from(page_idx) else {
             return;
         };
@@ -112,9 +111,15 @@ impl SparseDiskPageCache {
         if guard.pages_file.write_all(data).is_err() {
             return;
         }
+        if guard.pages_file.sync_data().is_err() {
+            return;
+        }
         if let Some(byte) = guard.bitmap.get_mut(idx / 8) {
             *byte |= 1u8 << (idx % 8);
         }
-        let _ = std::fs::write(&guard.bitmap_path, &guard.bitmap);
+        let tmp_path = guard.bitmap_path.with_extension("bin.tmp");
+        if std::fs::write(&tmp_path, &guard.bitmap).is_ok() {
+            let _ = std::fs::rename(&tmp_path, &guard.bitmap_path);
+        }
     }
 }

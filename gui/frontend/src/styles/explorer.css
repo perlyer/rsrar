@@ -649,7 +649,9 @@
 @container (max-width: 500px) {
   .table-pane .vt-header,
   .table-pane .vt-row {
-    --vt-cols: minmax(130px, 1fr) 84px 118px;
+    --vt-cols: minmax(112px, 1fr) 74px 124px;
+    padding: 0 10px;
+    column-gap: 10px;
   }
   .table-pane .col-type {
     display: none !important;
@@ -940,8 +942,9 @@
   display: flex;
   flex-direction: column;
   gap: 11px;
-  flex-shrink: 0;
-  max-height: 52%;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 55%;
   overflow-y: auto;
 }
 
@@ -1292,8 +1295,8 @@
 /* Settings Sidebar Layout & Pinned GitHub/Version Footer */
 .settings-layout {
   display: flex;
-  height: min(588px, 76vh);
-  min-height: 440px;
+  height: min(588px, calc(72vh / var(--ui-scale, 1)));
+  min-height: 280px;
   overflow: hidden;
 }
 
@@ -2176,7 +2179,7 @@
     gap: 10px;
   }
   .settings-layout {
-    height: min(480px, 74vh);
-    min-height: 340px;
+    height: min(480px, calc(70vh / var(--ui-scale, 1)));
+    min-height: 260px;
   }
 }

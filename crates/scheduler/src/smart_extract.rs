@@ -63,9 +63,10 @@ pub fn archive_stem(archive_path: &Path) -> String {
             {
                 stem = stem.get(..idx).unwrap_or(stem);
             }
-            if !stem.is_empty() {
+            if !stem.is_empty() && stem != "." && stem != ".." {
                 return stem.to_owned();
             }
+            return "archive".to_owned();
         }
     }
     // Strip numeric split `.001` suffix.
@@ -75,11 +76,15 @@ pub fn archive_stem(archive_path: &Path) -> String {
     {
         return archive_stem(Path::new(base));
     }
-    archive_path
+    let fallback = archive_path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("archive")
-        .to_owned()
+        .unwrap_or("archive");
+    if fallback.is_empty() || fallback == "." || fallback == ".." {
+        "archive".to_owned()
+    } else {
+        fallback.to_owned()
+    }
 }
 
 /// Computes the optimal extraction target folder from top-level entry paths.
@@ -122,18 +127,56 @@ pub fn plan_smart_extract(
     let stem = archive_stem(archive_path);
     let mut candidate = base_dir.join(&stem);
     if candidate.exists() {
+        let mut found = None;
         for idx in 2..=999u32 {
             let next = base_dir.join(format!("{stem} ({idx})"));
             if !next.exists() {
-                candidate = next;
+                found = Some(next);
                 break;
             }
         }
+        candidate = found.unwrap_or_else(|| {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let short = id.get(..8).unwrap_or("tmp");
+            base_dir.join(format!("{stem}-{short}"))
+        });
     }
     SmartExtractPlan {
         destination: candidate,
         created_subfolder: true,
         root_item_count: root_count,
         reason: format!("Archive root contains {root_count} items — created dedicated subfolder"),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_stem_guards_dot_and_dotdot() {
+        assert_eq!(archive_stem(Path::new(".zip")), "archive");
+        assert_eq!(archive_stem(Path::new("..tar.gz")), "archive");
+        assert_eq!(archive_stem(Path::new("photos.part01.rar")), "photos");
+        assert_eq!(archive_stem(Path::new("data.7z.001")), "data");
+    }
+
+    #[test]
+    fn plan_smart_extract_falls_back_to_unique_uuid_when_suffixes_exhausted() {
+        let td = tempfile::tempdir().unwrap();
+        let base = td.path();
+        std::fs::create_dir_all(base.join("arc")).unwrap();
+        for i in 2..=999u32 {
+            std::fs::create_dir_all(base.join(format!("arc ({i})"))).unwrap();
+        }
+        let plan = plan_smart_extract(
+            base,
+            Path::new("arc.zip"),
+            &["a.txt", "b.txt"],
+            SmartExtractMode::Auto,
+        );
+        assert!(plan.created_subfolder);
+        assert!(!plan.destination.exists());
     }
 }

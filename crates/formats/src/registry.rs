@@ -1,16 +1,17 @@
 //! Magic-byte and composite format chain detection (ADR 0001 & Section C.3).
 
-use std::path::Path;
-
 use rsrar_core::ArchiveFormatId;
+use rsrar_crypto::is_rsrar_magic;
 
 /// Detects archive/compression format from a leading byte slice (up to `64 KiB`)
 /// and an optional filename/extension hint.
 #[must_use]
 pub fn detect_format(prefix: &[u8], name_hint: Option<&str>) -> ArchiveFormatId {
     if let Some(ext_fmt) = name_hint.and_then(detect_from_extension) {
-        // Trust compound container hints when outer magic matches.
-        if prefix.is_empty() || magic_matches_outer(prefix, ext_fmt) {
+        // Only trust extension hints immediately when the format actually has a verifiable outer magic.
+        if prefix.is_empty()
+            || (has_verifiable_magic(ext_fmt) && magic_matches_outer(prefix, ext_fmt))
+        {
             return ext_fmt;
         }
     }
@@ -48,36 +49,10 @@ pub fn detect_format(prefix: &[u8], name_hint: Option<&str>) -> ArchiveFormatId 
         .unwrap_or(ArchiveFormatId::Unknown)
 }
 
-/// Detects format from a file path by reading up to `64 KiB` (plus trailing DMG `koly` if large).
-///
-/// # Errors
-/// Returns [`std::io::Error`] if opening or reading fails.
-pub fn detect_file_format(path: &Path) -> std::io::Result<ArchiveFormatId> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    let read_len = usize::try_from(len.min(65_536)).unwrap_or(65_536);
-    let mut prefix = vec![0u8; read_len];
-    let n = file.read(&mut prefix)?;
-    prefix.truncate(n);
-
-    // Check DMG 512-byte UDIF "koly" trailer.
-    if len >= 512 {
-        let _ = file.seek(SeekFrom::End(-512));
-        let mut trailer = [0u8; 4];
-        if file.read_exact(&mut trailer).is_ok() && &trailer == b"koly" {
-            return Ok(ArchiveFormatId::Dmg);
-        }
-    }
-
-    let hint = path.file_name().and_then(|s| s.to_str());
-    Ok(detect_format(&prefix, hint))
-}
-
 /// Inspects magic bytes only (handles Zstd skippable frames, SFX ZIP, and AppImage).
 #[must_use]
 pub fn detect_from_magic(prefix: &[u8]) -> Option<ArchiveFormatId> {
-    if prefix.starts_with(b"RSRAR\x01\x00\x00") {
+    if is_rsrar_magic(prefix) {
         return Some(ArchiveFormatId::RsrarVault);
     }
     if prefix.starts_with(b"PK\x03\x04")
@@ -223,11 +198,22 @@ pub fn detect_from_extension(name: &str) -> Option<ArchiveFormatId> {
     None
 }
 
+const fn has_verifiable_magic(fmt: ArchiveFormatId) -> bool {
+    !matches!(
+        fmt,
+        ArchiveFormatId::TarBrotli
+            | ArchiveFormatId::Brotli
+            | ArchiveFormatId::Dmg
+            | ArchiveFormatId::Lzma
+            | ArchiveFormatId::Unknown
+    )
+}
+
 fn magic_matches_outer(prefix: &[u8], fmt: ArchiveFormatId) -> bool {
     match fmt {
         ArchiveFormatId::RsrarVault
         | ArchiveFormatId::TarZstdRsrar
-        | ArchiveFormatId::TarGzipRsrar => prefix.starts_with(b"RSRAR\x01\x00\x00"),
+        | ArchiveFormatId::TarGzipRsrar => is_rsrar_magic(prefix),
         ArchiveFormatId::TarGzip | ArchiveFormatId::Gzip => prefix.starts_with(b"\x1F\x8B"),
         ArchiveFormatId::TarZstd | ArchiveFormatId::Zstd => is_zstd_or_skippable(prefix),
         ArchiveFormatId::TarXz | ArchiveFormatId::Xz => prefix.starts_with(b"\xFD7zXZ\x00"),
@@ -300,6 +286,11 @@ mod tests {
         assert_eq!(
             detect_format(b"7z\xBC\xAF\x27\x1C", None),
             ArchiveFormatId::SevenZ
+        );
+        // Real magic must beat extension hints for magic-less formats (.br, .lzma, .dmg).
+        assert_eq!(
+            detect_format(b"PK\x03\x04\x14\x00", Some("fake.br")),
+            ArchiveFormatId::Zip
         );
     }
 }

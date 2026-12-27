@@ -159,14 +159,9 @@ impl ArchiveReader for SevenZArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: std::collections::HashSet<u32> = indices.iter().copied().collect();
         let mut reader = self.open_inner()?;
-        let name_to_idx: std::collections::HashMap<String, u32> = reader
-            .archive()
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (e.name().to_owned(), u32::try_from(i).unwrap_or(u32::MAX)))
-            .collect();
+        let mut next_idx = 0u32;
 
         let mut err_slot: Option<CoreError> = None;
         let res = reader.for_each_entries(|entry, data_reader| {
@@ -174,8 +169,9 @@ impl ArchiveReader for SevenZArchiveReader {
                 err_slot = Some(e);
                 return Ok(false);
             }
-            let idx = name_to_idx.get(entry.name()).copied().unwrap_or(0);
-            if !indices.is_empty() && !indices.contains(&idx) {
+            let idx = next_idx;
+            next_idx = next_idx.saturating_add(1);
+            if !wanted.is_empty() && !wanted.contains(&idx) {
                 return Ok(true);
             }
             if entry.is_directory() {
@@ -246,17 +242,17 @@ impl ArchiveReader for SevenZArchiveReader {
         cancel: &CancelToken,
     ) -> Result<u64, CoreError> {
         let mut reader = self.open_inner()?;
-        let target_name = reader
-            .archive()
-            .files
-            .get(index as usize)
-            .map(|e| e.name().to_owned())
-            .ok_or_else(|| CoreError::NotFound(format!("7z entry {index}")))?;
+        if (index as usize) >= reader.archive().files.len() {
+            return Err(CoreError::NotFound(format!("7z entry {index}")));
+        }
 
+        let mut next_idx = 0u32;
         let mut copied = 0u64;
         let mut err_slot: Option<CoreError> = None;
-        let res = reader.for_each_entries(|entry, data_reader| {
-            if entry.name() == target_name {
+        let res = reader.for_each_entries(|_entry, data_reader| {
+            let idx = next_idx;
+            next_idx = next_idx.saturating_add(1);
+            if idx == index {
                 match copy_limited(data_reader, writer, max_bytes, cancel) {
                     Ok(n) => {
                         copied = n;
@@ -377,6 +373,7 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for SevenZArchiveWriter<W> 
             let mut counted = CountingRead {
                 inner: source,
                 bytes: 0,
+                cancel,
             };
             self.writer
                 .push_archive_entry(file_entry, Some(&mut counted))
@@ -386,12 +383,6 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for SevenZArchiveWriter<W> 
             self.summary.bytes_input = self.summary.bytes_input.saturating_add(counted.bytes);
         }
         Ok(())
-    }
-
-    fn set_comment(&mut self, _comment: &str) -> Result<(), CoreError> {
-        Err(CoreError::Unsupported(
-            "7z format does not support archive comments".to_owned(),
-        ))
     }
 
     fn finish(self: Box<Self>, cancel: &CancelToken) -> Result<WriteSummary, CoreError> {
@@ -407,10 +398,14 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for SevenZArchiveWriter<W> 
 struct CountingRead<'a> {
     inner: &'a mut dyn Read,
     bytes: u64,
+    cancel: &'a CancelToken,
 }
 
 impl Read for CountingRead<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.cancel
+            .check_or_wait()
+            .map_err(|e| io::Error::new(io::ErrorKind::Interrupted, e))?;
         let n = self.inner.read(buf)?;
         self.bytes = self.bytes.saturating_add(n as u64);
         Ok(n)
@@ -428,7 +423,7 @@ fn archive_has_aes_coder(archive: &sevenz_rust2::Archive) -> bool {
 
 fn to_sevenz_pw(pw: Option<&SecretPassword>) -> Result<Password, CoreError> {
     match pw {
-        Some(p) if !p.is_empty() => {
+        Some(p) if !p.as_bytes().is_empty() => {
             let s = std::str::from_utf8(p.as_bytes())
                 .map_err(|_| CoreError::InvalidArgument("password must be UTF-8".to_owned()))?;
             Ok(Password::from(s))
@@ -437,15 +432,11 @@ fn to_sevenz_pw(pw: Option<&SecretPassword>) -> Result<Password, CoreError> {
     }
 }
 
-const NT_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
-
 fn nt_time_to_unix_ns(nt: sevenz_rust2::NtTime) -> Option<i128> {
-    let ft = u64::from(nt);
-    if ft == 0 {
-        return None;
-    }
-    Some((i128::from(ft) - i128::from(NT_UNIX_EPOCH_100NS)) * 100)
+    crate::windows_filetime_to_unix_ns(u64::from(nt))
 }
+
+const NT_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
 
 fn unix_secs_to_nt_time(secs: i64) -> Option<sevenz_rust2::NtTime> {
     let ft_i128 = i128::from(secs)

@@ -2,7 +2,7 @@
 //! workflows (`#![forbid(unsafe_code)]`).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -98,6 +98,10 @@ pub fn repack_archive_with_updates(
                 cancel.check_or_wait()?;
                 let norm = normalize_repack_path(&String::from_utf8_lossy(&entry.raw_path));
                 if norm_deletions.contains(&norm) {
+                    continue;
+                }
+                if norm_replacements.contains_key(&norm) && !matches!(entry.kind, EntryKind::File) {
+                    // Skip existing dir/symlink if replacement supplies a file at the same path.
                     continue;
                 }
                 let mtime_sec = entry
@@ -197,7 +201,7 @@ pub fn repack_archive_with_updates(
         return Err(err);
     }
 
-    if let Ok(f) = File::open(&tmp_path) {
+    if let Ok(f) = OpenOptions::new().write(true).open(&tmp_path) {
         let _ = f.sync_all();
     }
     std::fs::rename(&tmp_path, archive_path)?;

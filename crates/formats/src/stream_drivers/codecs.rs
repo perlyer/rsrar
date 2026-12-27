@@ -9,20 +9,79 @@ use rsrar_crypto::{KeyfileDigest, RsrarDecryptReader, SecretPassword};
 
 use super::adapters::{BackendReadSeek, ResultChannelReader};
 
+const MAX_LZMA_MEM_BYTES: u32 = 256 * 1024 * 1024;
+
+pub(super) fn brotli_quality(level: Option<u8>) -> mbrotli::Quality {
+    match level.unwrap_or(5) {
+        0 => mbrotli::Quality::Q0,
+        1 => mbrotli::Quality::Q1,
+        2 => mbrotli::Quality::Q2,
+        3 => mbrotli::Quality::Q3,
+        4 => mbrotli::Quality::Q4,
+        5 => mbrotli::Quality::Q5,
+        6 => mbrotli::Quality::Q6,
+        7 => mbrotli::Quality::Q7,
+        8 => mbrotli::Quality::Q8,
+        _ => mbrotli::Quality::Q9,
+    }
+}
+
+fn spawn_decoder_pump<F>(f: F) -> Box<dyn Read + Send>
+where
+    F: FnOnce(&mpsc::SyncSender<Result<Vec<u8>, String>>) + Send + 'static,
+{
+    let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(4);
+    std::thread::spawn(move || f(&tx));
+    Box::new(ResultChannelReader {
+        rx,
+        cur: Vec::new(),
+        pos: 0,
+    })
+}
+
+fn pump_reader(r: &mut dyn Read, tx: &mpsc::SyncSender<Result<Vec<u8>, String>>) {
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        match r.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(k) => {
+                if let Some(s) = chunk.get(..k)
+                    && tx.send(Ok(s.to_vec())).is_err()
+                {
+                    break;
+                }
+            }
+            Err(e) => {
+                let _ = tx.send(Err(e.to_string()));
+                break;
+            }
+        }
+    }
+}
+
 pub fn open_zstd_decoder<R: Read + Send + 'static>(
     reader: R,
 ) -> Result<Box<dyn Read + Send>, CoreError> {
-    // Try `mzstd` via a small buffered channel or direct owned wrapper by reading first frame header.
     let mut rdr = reader;
     let mut prefix = Vec::with_capacity(8);
     let mut buf = [0u8; 8];
-    let n = rdr.read(&mut buf)?;
+    let mut n = 0usize;
+    while n < 4 {
+        let Some(tail) = buf.get_mut(n..) else {
+            break;
+        };
+        let k = rdr.read(tail)?;
+        if k == 0 {
+            break;
+        }
+        n += k;
+    }
     if let Some(s) = buf.get(..n) {
         prefix.extend_from_slice(s);
     }
     let chained = io::Cursor::new(prefix).chain(rdr);
 
-    // Check legacy v0.x magic (0xFD2FB522..=27) -> use ruzstd; otherwise mzstd (with ruzstd fallback).
+    // Check legacy v0.x magic (0xFD2FB522..=27) -> use ruzstd; otherwise mzstd.
     let use_ruzstd = if n >= 4 {
         let m = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
         (0xFD2F_B522..=0xFD2F_B527).contains(&m)
@@ -36,40 +95,16 @@ pub fn open_zstd_decoder<R: Read + Send + 'static>(
         return Ok(Box::new(dec));
     }
 
-    // Wrap `mzstd::Decompressor` in a background pipe so we return `'static` owned `Read`.
-    let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(4);
-    std::thread::spawn(move || {
+    Ok(spawn_decoder_pump(move |tx| {
         let mut dec = mzstd::Decompressor::default();
         let mut r = dec.reader(chained);
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            match r.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(k) => {
-                    if let Some(s) = chunk.get(..k)
-                        && tx.send(Ok(s.to_vec())).is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e.to_string()));
-                    break;
-                }
-            }
-        }
-    });
-    Ok(Box::new(ResultChannelReader {
-        rx,
-        cur: Vec::new(),
-        pos: 0,
+        pump_reader(&mut r, tx);
     }))
 }
 
 /// Pure-Rust Brotli decoding reader wrapping `mbrotli`.
 pub fn open_brotli_decoder<R: Read + Send + 'static>(reader: R) -> Box<dyn Read + Send> {
-    let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(4);
-    std::thread::spawn(move || {
+    spawn_decoder_pump(move |tx| {
         let Ok(mut dec) = mbrotli::Decompressor::new(mbrotli::DecoderConfig::default()) else {
             let _ = tx.send(Err("mbrotli init failed".to_owned()));
             return;
@@ -81,28 +116,7 @@ pub fn open_brotli_decoder<R: Read + Send + 'static>(reader: R) -> Box<dyn Read 
                 return;
             }
         };
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            match r.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(k) => {
-                    if let Some(s) = chunk.get(..k)
-                        && tx.send(Ok(s.to_vec())).is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e.to_string()));
-                    break;
-                }
-            }
-        }
-    });
-    Box::new(ResultChannelReader {
-        rx,
-        cur: Vec::new(),
-        pos: 0,
+        pump_reader(&mut r, tx);
     })
 }
 
@@ -124,7 +138,7 @@ pub fn open_stream_decoder(
             Ok(Box::new(lzma_rust2::XzReader::new(base, true)))
         }
         ArchiveFormatId::Lzma => {
-            let r = lzma_rust2::LzmaReader::new_mem_limit(base, u32::MAX, None)
+            let r = lzma_rust2::LzmaReader::new_mem_limit(base, MAX_LZMA_MEM_BYTES, None)
                 .map_err(|e| CoreError::CorruptData(format!("LZMA init: {e}")))?;
             Ok(Box::new(r))
         }

@@ -203,9 +203,14 @@ pub async fn start_native_drag_out(
                 tokio::task::spawn_blocking(move || -> Result<(PathBuf, Vec<PathBuf>), String> {
                     let session_dir = create_drag_session_dir().map_err(|e| e.to_string())?;
                     let compressed_len = backend.len();
+                    let cfg = super::settings::settings_get();
                     let sink = CapStdExtractionSink::new(
                         &session_dir,
                         ExtractionOptions {
+                            skip_os_junk: cfg.skip_os_junk,
+                            preserve_motw: cfg.preserve_motw,
+                            allow_unsafe_links: cfg.allow_unsafe_links,
+                            preserve_permissions: cfg.preserve_permissions,
                             taint_origin: taint,
                             ..Default::default()
                         },
@@ -478,6 +483,41 @@ pub async fn start_native_drag_out(
                     lazy_reader,
                 )
                 .map_err(|e| e.to_string())?;
+                if maybe_fuse.is_none() {
+                    // FUSE unavailable: stage selected files into `staged_dir` so `text/uri-list` points to real files.
+                    let indices: Vec<u32> = entries.iter().map(|e| e.entry_index).collect();
+                    if !indices.is_empty() {
+                        let cfg = super::settings::settings_get();
+                        let reader = open_archive(
+                            Arc::clone(&backend),
+                            local_path.as_deref(),
+                            session_pw.clone(),
+                            None,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let sink = CapStdExtractionSink::new(
+                            &staged_dir,
+                            ExtractionOptions {
+                                skip_os_junk: cfg.skip_os_junk,
+                                preserve_motw: cfg.preserve_motw,
+                                allow_unsafe_links: cfg.allow_unsafe_links,
+                                preserve_permissions: cfg.preserve_permissions,
+                                taint_origin: taint,
+                                ..Default::default()
+                            },
+                        )
+                        .map_err(|e| e.to_string())?;
+                        sink.set_compressed_hint(backend.len());
+                        reader
+                            .extract_entries(
+                                &indices,
+                                &sink,
+                                &rsrar_core::NullProgressSink,
+                                &CancelToken::new(),
+                            )
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
                 {
                     let mut fuse = state.fuse_sessions.lock();
                     let now = std::time::Instant::now();
@@ -530,12 +570,7 @@ pub async fn live_edit_open(
     let (path_str, watch, archive_path_copy) = tauri::async_runtime::spawn_blocking(move || {
         let mut buf = Vec::new();
         reader
-            .read_entry_stream(
-                entry_idx,
-                &mut buf,
-                Some(32 * 1024 * 1024),
-                &CancelToken::new(),
-            )
+            .read_entry_stream(entry_idx, &mut buf, None, &CancelToken::new())
             .map_err(|e| e.to_string())?;
 
         let app_handle = app.clone();
@@ -551,14 +586,16 @@ pub async fn live_edit_open(
             },
         )
         .map_err(|e| e.to_string())?;
-        let _ = open_path_in_default_app(&watch.temp_file);
+        open_path_in_default_app(&watch.temp_file).map_err(|e| e.to_string())?;
         let path_str = watch.temp_file.display().to_string();
         Ok::<_, String>((path_str, watch, archive_path_copy))
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    state.live_watchers.lock().push(LiveEditEntry {
+    let mut watchers = state.live_watchers.lock();
+    watchers.retain(|w| !(w.session_id == session_id && w.node_id == node_id));
+    watchers.push(LiveEditEntry {
         session_id,
         node_id,
         archive_path: archive_path_copy,
@@ -655,6 +692,7 @@ pub async fn live_edit_commit(
                 reader: Arc::from(reader),
                 password: session_pw,
                 index,
+                viewport_cache: None,
                 taint,
                 is_solid: info.is_solid,
                 is_encrypted: info.has_encrypted_entries || info.is_encrypted_headers,

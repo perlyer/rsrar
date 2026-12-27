@@ -28,16 +28,6 @@ impl BackendReadSeek {
     pub fn new(backend: Arc<dyn StorageBackend>) -> Self {
         Self { backend, pos: 0 }
     }
-
-    /// Returns the total byte length of the underlying backend.
-    pub fn len(&self) -> u64 {
-        self.backend.len()
-    }
-
-    /// Returns `true` if empty.
-    pub fn is_empty(&self) -> bool {
-        self.backend.is_empty()
-    }
 }
 
 impl Read for BackendReadSeek {
@@ -142,6 +132,16 @@ impl ChannelPipeWriter {
                 .map_err(|_| CoreError::Internal("codec pipe thread panicked".to_owned()))?;
         }
         Ok(())
+    }
+}
+
+impl Drop for ChannelPipeWriter {
+    fn drop(&mut self) {
+        // Always close channel and join worker so aborted/errored writers cannot leak background writes.
+        drop(self.tx.take());
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
     }
 }
 

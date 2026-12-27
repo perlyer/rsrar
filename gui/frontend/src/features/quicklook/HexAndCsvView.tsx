@@ -11,7 +11,10 @@ export function parseCsv(text: string, delim: string): string[][] {
       let quoted = false;
       for (let i = 0; i < line.length; i++) {
         const ch = line[i];
-        if (ch === '"') quoted = !quoted;
+        if (quoted && ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else if (ch === '"') quoted = !quoted;
         else if (ch === delim && !quoted) {
           cols.push(cur);
           cur = "";

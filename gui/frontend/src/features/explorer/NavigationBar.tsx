@@ -1,5 +1,6 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import { type BreadcrumbNode, modKey } from "../../ipc/client";
+import { basename } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon, XIcon } from "../../ui/icons";
@@ -25,22 +26,23 @@ export interface NavigationBarProps {
   addressInputRef?: (el: HTMLInputElement) => void;
 }
 
-function archiveLabel(source: string): string {
-  const parts = source.split(/[/\\]/);
-  return parts[parts.length - 1] || source;
-}
-
 export function NavigationBar(props: NavigationBarProps) {
   const [draft, setDraft] = createSignal("");
   let localAddressEl: HTMLInputElement | undefined;
 
+  createEffect(() => {
+    if (props.editingPath) {
+      setDraft(props.source);
+      queueMicrotask(() => {
+        localAddressEl?.focus();
+        localAddressEl?.select();
+      });
+    }
+  });
+
   const startEdit = () => {
     setDraft(props.source);
     props.onSetEditingPath(true);
-    queueMicrotask(() => {
-      localAddressEl?.focus();
-      localAddressEl?.select();
-    });
   };
 
   return (
@@ -65,7 +67,7 @@ export function NavigationBar(props: NavigationBarProps) {
       >
         <span class="crumb-lead-icon" aria-hidden="true">
           <SystemFileIcon
-            name={props.hasSession ? archiveLabel(props.source) : "folder"}
+            name={props.hasSession ? basename(props.source) : "folder"}
             isDir={!props.hasSession || props.canGoUp}
             size={15}
           />
@@ -114,7 +116,7 @@ export function NavigationBar(props: NavigationBarProps) {
                     props.onNavigateDir(b.node_id);
                   }}
                 >
-                  {b.node_id === 0 ? archiveLabel(props.source) : b.name}
+                  {b.node_id === 0 ? basename(props.source) : b.name}
                 </button>
               </>
             )}

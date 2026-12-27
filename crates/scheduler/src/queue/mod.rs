@@ -78,11 +78,11 @@ impl std::fmt::Debug for TaskTelemetry {
 struct TelemetryMeta {
     phase: OperationPhase,
     current_entry: String,
-    warnings: Vec<ArchiveWarning>,
     speed_history: VecDeque<f32>,
     ratio_history: VecDeque<f32>,
     last_sample_bytes: u64,
     last_sample_at: Instant,
+    last_speed_bps: u64,
 }
 
 impl TaskTelemetry {
@@ -99,11 +99,11 @@ impl TaskTelemetry {
             meta: Mutex::new(TelemetryMeta {
                 phase: OperationPhase::Preparing,
                 current_entry: String::new(),
-                warnings: Vec::new(),
                 speed_history: VecDeque::with_capacity(120),
                 ratio_history: VecDeque::with_capacity(120),
                 last_sample_bytes: 0,
                 last_sample_at: now,
+                last_speed_bps: 0,
             }),
         }
     }
@@ -118,6 +118,13 @@ impl TaskTelemetry {
 
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Acquire)
+    }
+
+    /// Resets the sampling baseline when resuming from a paused state.
+    pub fn on_resume(&self) {
+        let mut meta = self.meta.lock();
+        meta.last_sample_bytes = self.bytes_done.load(Ordering::Relaxed);
+        meta.last_sample_at = Instant::now();
     }
 
     /// Samples current speed/ratio into the 120-point ring and returns a UI snapshot.
@@ -139,9 +146,15 @@ impl TaskTelemetry {
                 status,
                 TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
             );
+        let is_paused = status == TaskStatus::Paused;
+        let ratio_pct = if done > 0 && packed > 0 {
+            ((packed as f64 / done as f64) * 100.0).clamp(0.0, 999.9)
+        } else {
+            100.0
+        };
 
         let mut meta = self.meta.lock();
-        let inst_speed = if is_done {
+        let inst_speed = if is_done || is_paused {
             0
         } else {
             let now = Instant::now();
@@ -157,29 +170,23 @@ impl TaskTelemetry {
                     meta.speed_history.pop_front();
                 }
                 meta.speed_history.push_back(mbs);
-                let ratio_pct = if done > 0 && packed > 0 {
-                    ((packed as f64 / done as f64) * 100.0).min(100.0) as f32
-                } else {
-                    100.0
-                };
                 if meta.ratio_history.len() >= 120 {
                     meta.ratio_history.pop_front();
                 }
-                meta.ratio_history.push_back(ratio_pct);
-                s as u64
+                meta.ratio_history.push_back(ratio_pct as f32);
+                let speed_u64 = s as u64;
+                meta.last_speed_bps = speed_u64;
+                speed_u64
+            } else if meta.last_speed_bps > 0 {
+                meta.last_speed_bps
             } else {
                 let elapsed = now.duration_since(self.started_at).as_secs_f64().max(0.001);
                 (done as f64 / elapsed) as u64
             }
         };
 
-        let ratio_pct = if done > 0 && packed > 0 {
-            (packed as f64 / done as f64) * 100.0
-        } else {
-            100.0
-        };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let eta_ms = if !is_done && total > done && inst_speed > 0 {
+        let eta_ms = if !is_done && !is_paused && total > done && inst_speed > 0 {
             Some(((total - done) as f64 / inst_speed as f64 * 1000.0) as u64)
         } else {
             None
@@ -204,17 +211,6 @@ impl TaskTelemetry {
             ratio_history: meta.ratio_history.iter().copied().collect(),
         }
     }
-
-    /// Computes percentage `0..=100` for taskbar/Dock progress bars.
-    pub fn percent_u8(&self) -> u8 {
-        let done = self.bytes_done.load(Ordering::Relaxed);
-        let total = self.bytes_total.load(Ordering::Relaxed);
-        if total == 0 {
-            return if self.is_finished() { 100 } else { 0 };
-        }
-        let pct = (done.saturating_mul(100) / total).min(100);
-        u8::try_from(pct).unwrap_or(100)
-    }
 }
 
 impl ProgressSink for TaskTelemetry {
@@ -232,12 +228,7 @@ impl ProgressSink for TaskTelemetry {
         self.packed_bytes.fetch_add(packed_delta, Ordering::Relaxed);
     }
 
-    fn on_warning(&self, _index: Option<u32>, warning: ArchiveWarning) {
-        let mut meta = self.meta.lock();
-        if meta.warnings.len() < 256 {
-            meta.warnings.push(warning);
-        }
-    }
+    fn on_warning(&self, _index: Option<u32>, _warning: ArchiveWarning) {}
 }
 
 /// Handle to a registered task inside [`TaskQueue`].
@@ -315,8 +306,12 @@ impl TaskQueue {
 
     pub fn mark_completed(&self, id: &str) {
         if let Some(t) = self.tasks.lock().get_mut(id) {
-            t.status = TaskStatus::Completed;
-            t.telemetry.on_phase_change(OperationPhase::Completed);
+            if t.cancel.is_cancelled() || t.status == TaskStatus::Cancelled {
+                t.status = TaskStatus::Cancelled;
+            } else {
+                t.status = TaskStatus::Completed;
+                t.telemetry.on_phase_change(OperationPhase::Completed);
+            }
             t.telemetry.mark_finished();
         }
     }
@@ -347,6 +342,7 @@ impl TaskQueue {
             t.cancel.resume();
             if t.status == TaskStatus::Paused {
                 t.status = TaskStatus::Running;
+                t.telemetry.on_resume();
             }
         }
     }
@@ -355,6 +351,7 @@ impl TaskQueue {
         if let Some(t) = self.tasks.lock().get_mut(id) {
             t.cancel.cancel();
             t.status = TaskStatus::Cancelled;
+            t.telemetry.mark_finished();
         }
     }
 
@@ -362,6 +359,16 @@ impl TaskQueue {
         if let Some(t) = self.tasks.lock().get_mut(id) {
             t.priority = priority;
         }
+    }
+
+    /// Returns `true` if any task is still queued, running, or paused.
+    pub fn has_active_tasks(&self) -> bool {
+        self.tasks.lock().values().any(|t| {
+            matches!(
+                t.status,
+                TaskStatus::Queued | TaskStatus::Running | TaskStatus::Paused
+            )
+        })
     }
 
     /// Removes a single finished (`Completed`, `Failed`, or `Cancelled`) task from history.
@@ -431,5 +438,35 @@ mod tests {
         assert_eq!(second_snap[0].id, h1.id);
         assert_eq!(second_snap[1].id, h2.id);
         assert_eq!(second_snap[2].id, h3.id);
+    }
+
+    #[test]
+    fn pause_freezes_speed_and_cancel_beats_complete_race() {
+        let q = TaskQueue::new();
+        let h = q.register("Work", 10_000, IoPriority::Normal);
+        h.telemetry.on_bytes_processed(4000, 2000);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let s1 = q.snapshots();
+        assert!(s1[0].speed_bps > 0);
+        // Immediate follow-up (< 50ms) returns cached last_speed_bps instead of cumulative jump.
+        let s2 = q.snapshots();
+        assert_eq!(s2[0].speed_bps, s1[0].speed_bps);
+
+        q.pause(&h.id);
+        let hist_len = q.snapshots()[0].speed_history.len();
+        std::thread::sleep(std::time::Duration::from_millis(65));
+        let sp = q.snapshots();
+        assert_eq!(sp[0].speed_bps, 0);
+        assert_eq!(sp[0].eta_ms, None);
+        assert_eq!(sp[0].speed_history.len(), hist_len);
+
+        q.resume(&h.id);
+        assert!(q.has_active_tasks());
+
+        q.cancel(&h.id);
+        assert!(!q.has_active_tasks());
+        q.mark_completed(&h.id);
+        let final_snap = q.snapshots();
+        assert_eq!(final_snap[0].status, TaskStatus::Cancelled);
     }
 }

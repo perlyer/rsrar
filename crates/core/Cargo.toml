@@ -13,7 +13,3 @@ bytes.workspace = true
 parking_lot.workspace = true
 thiserror.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
-tempfile.workspace = true

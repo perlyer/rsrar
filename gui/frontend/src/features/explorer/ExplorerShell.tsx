@@ -1,10 +1,11 @@
 import { TauriEvent, listen } from "@tauri-apps/api/event";
-import { Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { FLAG_DIR, type ViewportRow, decodeViewportPacket } from "../../ipc/binaryViewport";
-import { defaultExtractDirFor } from "../../ipc/formatters";
+import { basename, defaultExtractDirFor } from "../../ipc/formatters";
 import {
   type AppSettingsDto,
   type BreadcrumbNode,
+  type ConflictItemDto,
   DEFAULT_APP_SETTINGS,
   type FolderTreeNode,
   type SessionMeta,
@@ -14,8 +15,10 @@ import {
   appCheckUpdate,
   appInstallUpdate,
   appOpenUrl,
+  appSetWindowTitle,
   archiveClose,
   archiveOpen,
+  checkExtractConflicts,
   isTauri,
   liveEditCommit,
   liveEditOpen,
@@ -38,6 +41,7 @@ import { Button } from "../../ui/primitives";
 import { ArchiveDiffDialog } from "../dialogs/ArchiveDiffDialog";
 import { BatchConvertDialog } from "../dialogs/BatchConvertDialog";
 import { CommandPaletteDialog } from "../dialogs/CommandPaletteDialog";
+import { ConflictDialog } from "../dialogs/ConflictDialog";
 import { ContentSearchDialog } from "../dialogs/ContentSearchDialog";
 import { CreateArchiveDialog } from "../dialogs/CreateArchiveDialog";
 import { ExtractDialog } from "../dialogs/ExtractDialog";
@@ -127,8 +131,10 @@ function rowHeightForDensity(density: AppSettingsDto["rowDensity"]): number {
 
 function applyUiScale(scale: number) {
   const clamped = Math.max(80, Math.min(160, Math.round(scale || 100)));
+  const factor = clamped / 100;
   const rootStyle = document.documentElement.style as unknown as { zoom?: string };
-  rootStyle.zoom = clamped === 100 ? "" : String(clamped / 100);
+  rootStyle.zoom = clamped === 100 ? "" : String(factor);
+  document.documentElement.style.setProperty("--ui-scale", String(factor));
 }
 
 function applyVisualSettings(s: AppSettingsDto) {
@@ -160,8 +166,20 @@ export function ExplorerShell() {
   const [modal, setModal] = createSignal<string | null>(null);
   const [quickLookRow, setQuickLookRow] = createSignal<ViewportRow | null>(null);
   const [banner, setBanner] = createSignal<{ tone: "info" | "ok" | "error"; text: string } | null>(null);
-  const [pendingLiveEdit, setPendingLiveEdit] = createSignal<{ sessionId: number; nodeId: number } | null>(null);
+  const [pendingLiveEdit, setPendingLiveEdit] = createSignal<{
+    sessionId: number;
+    nodeId: number;
+    archivePath: string;
+  } | null>(null);
   const [pendingUpdate, setPendingUpdate] = createSignal<UpdateStatusDto | null>(null);
+  const [quickExtractConflicts, setQuickExtractConflicts] = createSignal<{
+    sessionId: number;
+    nodeIds: number[];
+    dest: string;
+    smartExtract: string;
+    preserveMotw: boolean;
+    conflicts: ConflictItemDto[];
+  } | null>(null);
   const [pwPrompt, setPwPrompt] = createSignal<{ source: string; tabId: string; invalid: boolean } | null>(null);
   const [createSeedPaths, setCreateSeedPaths] = createSignal<string[]>([]);
   const [externalDragOver, setExternalDragOver] = createSignal(false);
@@ -169,6 +187,14 @@ export function ExplorerShell() {
 
   let filterInputEl: HTMLInputElement | undefined;
   let addressInputEl: HTMLInputElement | undefined;
+  let filterTimer: number | undefined;
+  const viewSeqByTab = new Map<string, number>();
+  const nextViewSeq = (tid: string) => {
+    const seq = (viewSeqByTab.get(tid) ?? 0) + 1;
+    viewSeqByTab.set(tid, seq);
+    return seq;
+  };
+  const isLatestView = (tid: string, seq: number) => viewSeqByTab.get(tid) === seq;
 
   const activeTab = createMemo(() => tabs().find((t) => t.id === activeTabId()) ?? tabs()[0]);
   const activeTree = createMemo(() => activeTab().tree);
@@ -177,6 +203,16 @@ export function ExplorerShell() {
   const selectedRow = createMemo(() => {
     const id = activeTab().selectedIds[0];
     return id !== undefined ? activeTab().rows.find((r) => r.nodeId === id) ?? null : null;
+  });
+  const fileRows = createMemo(() => activeTab().rows.filter((r) => (r.flags & FLAG_DIR) === 0));
+
+  createEffect(() => {
+    const src = activeTab().session?.source ?? "";
+    const title = src ? `${basename(src)} — rsrar` : "rsrar";
+    document.title = title;
+    if (isTauri()) {
+      void appSetWindowTitle(title).catch(() => {});
+    }
   });
 
   const patchTab = (tabId: string, updater: (t: TabState) => TabState) => {
@@ -221,6 +257,7 @@ export function ExplorerShell() {
   const loadViewport = async (tabId: string, offset = 0, limit = 120) => {
     const tab = tabs().find((t) => t.id === tabId);
     if (!tab?.session || !isTauri()) return;
+    const seq = nextViewSeq(tabId);
     try {
       const buf = await vfsGetViewport(
         tab.session.sessionId,
@@ -231,6 +268,7 @@ export function ExplorerShell() {
         offset,
         limit,
       );
+      if (!isLatestView(tabId, seq)) return;
       const packet = decodeViewportPacket(buf);
       patchTab(tabId, (t) => ({
         ...t,
@@ -240,7 +278,7 @@ export function ExplorerShell() {
         rows: packet.rows,
       }));
     } catch (e) {
-      setBanner({ tone: "error", text: String(e) });
+      if (isLatestView(tabId, seq)) setBanner({ tone: "error", text: String(e) });
     }
   };
 
@@ -254,11 +292,16 @@ export function ExplorerShell() {
     if (!trimmed || !isTauri()) return;
     const tid = targetTabId ?? activeTab().id;
     const prevSessionId = tabs().find((t) => t.id === tid)?.session?.sessionId;
+    const seq = nextViewSeq(tid);
     try {
       setBanner(null);
       const meta = await archiveOpen(trimmed, undefined, password);
+      if (!isLatestView(tid, seq)) {
+        void archiveClose(meta.sessionId);
+        return;
+      }
       if (saveToVault && password) {
-        const label = trimmed.split(/[/\\]/).pop() || "archive";
+        const label = basename(trimmed) || "archive";
         void vaultSaveProfile(label, tr("Auto-saved", "Автосохранение"), password).catch(() => {});
       }
       if (prevSessionId !== undefined && prevSessionId !== meta.sessionId) {
@@ -268,6 +311,10 @@ export function ExplorerShell() {
         vfsGetFolderTree(meta.sessionId),
         vfsGetBreadcrumbs(meta.sessionId, 0),
       ]);
+      if (!isLatestView(tid, seq)) {
+        void archiveClose(meta.sessionId);
+        return;
+      }
       setPwPrompt(null);
       patchTab(tid, (t) => ({
         ...t,
@@ -283,6 +330,7 @@ export function ExplorerShell() {
       pushRecent(trimmed);
       await loadViewport(tid, 0, 120);
     } catch (e) {
+      if (!isLatestView(tid, seq)) return;
       const msg = String(e);
       if (msg.includes("PASSWORD_REQUIRED:")) {
         setPwPrompt({ source: trimmed, tabId: tid, invalid: false });
@@ -296,31 +344,64 @@ export function ExplorerShell() {
     }
   };
 
-  const navigateDir = (dirNode: number, pushHistory = true) => {
+  const openArchivePaths = async (paths: string[]) => {
+    const clean = paths.map((p) => p.trim()).filter(Boolean);
+    if (clean.length === 0 || !isTauri()) return;
+    let firstTab = activeTab();
+    for (let i = 0; i < clean.length; i++) {
+      const p = clean[i]!;
+      let tid: string;
+      if (i === 0 && !firstTab.session) {
+        tid = firstTab.id;
+      } else {
+        const fresh = makeTab();
+        setTabs((prev) => [...prev, fresh]);
+        setActiveTabId(fresh.id);
+        setQuickLookRow(null);
+        tid = fresh.id;
+        firstTab = fresh;
+      }
+      await openArchiveSource(p, tid);
+    }
+  };
+
+  const navigateDir = (
+    dirNode: number,
+    pushHistory = true,
+    selectIds: number[] = [],
+    clearFilter = false,
+  ) => {
     const tab = activeTab();
     if (!tab.session || !isTauri()) return;
+    if (clearFilter && filterTimer !== undefined) {
+      window.clearTimeout(filterTimer);
+      filterTimer = undefined;
+    }
     const tid = tab.id;
     const sid = tab.session.sessionId;
     const sortField = tab.sortField;
     const sortAsc = tab.sortAsc;
-    const filterText = tab.filterText;
+    const filterText = clearFilter ? "" : tab.filterText;
     const nextHist = pushHistory
       ? [...tab.history.slice(0, tab.historyPos + 1), dirNode]
       : tab.history;
     const nextHistPos = pushHistory ? nextHist.length - 1 : tab.historyPos;
+    const seq = nextViewSeq(tid);
 
     void Promise.all([
       vfsGetBreadcrumbs(sid, dirNode),
       vfsGetViewport(sid, dirNode, sortField, sortAsc, filterText, 0, 120),
     ])
       .then(([crumbs, buf]) => {
+        if (!isLatestView(tid, seq)) return;
         const packet = decodeViewportPacket(buf);
         patchTab(tid, (t) => ({
           ...t,
           dirNode,
           history: nextHist,
           historyPos: nextHistPos,
-          selectedIds: [],
+          filterText,
+          selectedIds: selectIds,
           breadcrumbs: crumbs,
           totalRows: packet.totalFilteredRows,
           totalUncompressedBytes: packet.totalUncompressedBytes,
@@ -328,7 +409,9 @@ export function ExplorerShell() {
           rows: packet.rows,
         }));
       })
-      .catch((e) => setBanner({ tone: "error", text: String(e) }));
+      .catch((e) => {
+        if (isLatestView(tid, seq)) setBanner({ tone: "error", text: String(e) });
+      });
   };
 
   const goHistory = (delta: -1 | 1) => {
@@ -338,11 +421,13 @@ export function ExplorerShell() {
     const node = tab.history[nextPos];
     const tid = tab.id;
     const sid = tab.session.sessionId;
+    const seq = nextViewSeq(tid);
     void Promise.all([
       vfsGetBreadcrumbs(sid, node),
       vfsGetViewport(sid, node, tab.sortField, tab.sortAsc, tab.filterText, 0, 120),
     ])
       .then(([crumbs, buf]) => {
+        if (!isLatestView(tid, seq)) return;
         const packet = decodeViewportPacket(buf);
         patchTab(tid, (t) => ({
           ...t,
@@ -356,7 +441,9 @@ export function ExplorerShell() {
           rows: packet.rows,
         }));
       })
-      .catch((e) => setBanner({ tone: "error", text: String(e) }));
+      .catch((e) => {
+        if (isLatestView(tid, seq)) setBanner({ tone: "error", text: String(e) });
+      });
   };
 
   const goUp = () => {
@@ -370,6 +457,7 @@ export function ExplorerShell() {
 
   const newTab = () => {
     const next = makeTab();
+    setQuickLookRow(null);
     setTabs((prev) => [...prev, next]);
     setActiveTabId(next.id);
   };
@@ -379,6 +467,8 @@ export function ExplorerShell() {
     if (target?.session && isTauri()) {
       void archiveClose(target.session.sessionId);
     }
+    viewSeqByTab.delete(id);
+    if (activeTabId() === id) setQuickLookRow(null);
     const remaining = tabs().filter((t) => t.id !== id);
     if (remaining.length === 0) {
       const fresh = makeTab();
@@ -420,22 +510,16 @@ export function ExplorerShell() {
     await loadViewport(tab.id, tab.startRow, 120);
   };
 
-  const handleExtractHere = async () => {
-    const tab = activeTab();
-    if (!tab.session || !isTauri()) return;
-    const cfg = settings();
+  const enqueueQuickExtract = async (
+    sessionId: number,
+    nodeIds: number[],
+    dest: string,
+    smartExtract: string,
+    overwrite: string,
+    preserveMotw: boolean,
+  ) => {
     try {
-      const dest = resolveDefaultExtractDir(tab.session.source, cfg);
-      const ow = cfg.defaultOverwrite === "prompt" ? "always" : cfg.defaultOverwrite;
-      await taskEnqueueExtract(
-        tab.session.sessionId,
-        tab.selectedIds,
-        dest,
-        cfg.defaultSmartExtract,
-        ow,
-        cfg.preserveMotw,
-        false,
-      );
+      await taskEnqueueExtract(sessionId, nodeIds, dest, smartExtract, overwrite, preserveMotw, false);
       setShowQueue(true);
       setBanner({
         tone: "ok",
@@ -444,6 +528,54 @@ export function ExplorerShell() {
     } catch (e) {
       setBanner({ tone: "error", text: String(e) });
     }
+  };
+
+  const handleExtractHere = async () => {
+    const tab = activeTab();
+    if (!tab.session || !isTauri()) return;
+    const cfg = settings();
+    const dest = resolveDefaultExtractDir(tab.session.source, cfg);
+    if (cfg.defaultOverwrite === "prompt") {
+      try {
+        const found = await checkExtractConflicts(
+          tab.session.sessionId,
+          tab.selectedIds,
+          dest,
+          cfg.defaultSmartExtract,
+        );
+        if (found.length > 0) {
+          setQuickExtractConflicts({
+            sessionId: tab.session.sessionId,
+            nodeIds: [...tab.selectedIds],
+            dest,
+            smartExtract: cfg.defaultSmartExtract,
+            preserveMotw: cfg.preserveMotw,
+            conflicts: found,
+          });
+          return;
+        }
+      } catch (e) {
+        setBanner({ tone: "error", text: String(e) });
+        return;
+      }
+      await enqueueQuickExtract(
+        tab.session.sessionId,
+        tab.selectedIds,
+        dest,
+        cfg.defaultSmartExtract,
+        "always",
+        cfg.preserveMotw,
+      );
+      return;
+    }
+    await enqueueQuickExtract(
+      tab.session.sessionId,
+      tab.selectedIds,
+      dest,
+      cfg.defaultSmartExtract,
+      cfg.defaultOverwrite,
+      cfg.preserveMotw,
+    );
   };
 
   const handleTestArchive = async () => {
@@ -509,6 +641,14 @@ export function ExplorerShell() {
   const onKeyDown = (e: KeyboardEvent) => {
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
+    const isZoom = mod && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "0");
+    if (modal() || quickLookRow() || pwPrompt() || quickExtractConflicts()) {
+      if (isZoom) {
+        e.preventDefault();
+        stepUiScale(e.key === "0" ? 0 : e.key === "-" ? -1 : 1);
+      }
+      return;
+    }
     if (mod && key === "o") {
       e.preventDefault();
       void handlePickArchive();
@@ -567,9 +707,13 @@ export function ExplorerShell() {
     } else if (e.key === "F4" && activeTab().session) {
       e.preventDefault();
       void handleLiveEdit();
-    } else if (e.key === "Escape" && !modal() && !quickLookRow() && !pwPrompt() && !editingPath()) {
+    } else if (e.key === "Escape" && !editingPath()) {
       const tab = activeTab();
       if (tab.filterText) {
+        if (filterTimer !== undefined) {
+          window.clearTimeout(filterTimer);
+          filterTimer = undefined;
+        }
         patchTab(tab.id, (t) => ({ ...t, filterText: "" }));
         void loadViewport(tab.id, 0, 120);
       } else if (tab.selectedIds.length > 0) {
@@ -605,10 +749,24 @@ export function ExplorerShell() {
     mq?.addEventListener?.("change", onScheme);
     onCleanup(() => mq?.removeEventListener?.("change", onScheme));
     applyThemeMode(settings().theme);
+    applyUiScale(settings().uiScale);
     window.addEventListener("keydown", onKeyDown);
     if (isTauri()) {
+      let disposed = false;
+      const cleanups: Array<() => void> = [];
+      const trackListen = (promise: Promise<() => void>) => {
+        void promise.then((fn) => {
+          if (disposed) fn();
+          else cleanups.push(fn);
+        });
+      };
+      onCleanup(() => {
+        disposed = true;
+        cleanups.forEach((fn) => fn());
+      });
       void settingsGet()
         .then((loaded) => {
+          if (disposed) return;
           const merged = { ...DEFAULT_APP_SETTINGS, ...loaded };
           setSettings(merged);
           applyVisualSettings(merged);
@@ -617,9 +775,8 @@ export function ExplorerShell() {
           if (merged.autoUpdate) {
             void appCheckUpdate()
               .then((u) => {
-                if (u.status === "available") {
+                if (!disposed && u.status === "available") {
                   setPendingUpdate(u);
-                  setBanner({ tone: "info", text: u.message });
                 }
               })
               .catch(() => {});
@@ -627,63 +784,76 @@ export function ExplorerShell() {
         })
         .catch(() => {});
       void subscribeQueueChannel((list) => setTasks(list));
-      const cleanups: Array<() => void> = [];
-      void listen<{ session_id: number; node_id: number; archive_path: string }>(
-        "rsrar://live-edit-changed",
-        (ev) => {
-          setPendingLiveEdit({ sessionId: ev.payload.session_id, nodeId: ev.payload.node_id });
-          setBanner({
-            tone: "info",
-            text: tr(`File modified: ${ev.payload.archive_path}`, `Файл изменён: ${ev.payload.archive_path}`),
-          });
-        },
-      ).then((fn) => cleanups.push(fn));
-      void listen<string>("rsrar://tray-action", (ev) => {
-        if (ev.payload === "create" || ev.payload === "convert") setModal(ev.payload);
-      }).then((fn) => cleanups.push(fn));
-      void (async () => {
-        cleanups.push(
-          await listen<string>("rsrar://open-path", (ev) => {
-            if (ev.payload) void openArchiveSource(ev.payload);
-          }),
-        );
-        cleanups.push(
-          await listen<string[]>("rsrar://open-args", (ev) => {
-            const candidate = ev.payload.find((a, i) => i > 0 && !a.startsWith("-"));
-            if (candidate) void openArchiveSource(candidate);
-          }),
-        );
-        const pending = await takePendingOpenPaths();
-        const last = pending[pending.length - 1];
-        if (last && activeTab().session?.source !== last) {
-          await openArchiveSource(last);
-        }
-      })();
+      trackListen(
+        listen<{ session_id: number; node_id: number; archive_path: string }>(
+          "rsrar://live-edit-changed",
+          (ev) => {
+            setPendingLiveEdit({
+              sessionId: ev.payload.session_id,
+              nodeId: ev.payload.node_id,
+              archivePath: ev.payload.archive_path,
+            });
+          },
+        ),
+      );
+      trackListen(
+        listen<string>("rsrar://tray-action", (ev) => {
+          if (ev.payload === "create" || ev.payload === "convert") setModal(ev.payload);
+        }),
+      );
+      trackListen(
+        listen<string>("rsrar://open-path", (ev) => {
+          if (ev.payload) void openArchiveSource(ev.payload);
+        }),
+      );
+      trackListen(
+        listen<string[]>("rsrar://open-paths", (ev) => {
+          if (ev.payload?.length) void openArchivePaths(ev.payload);
+        }),
+      );
+      trackListen(
+        listen<string[]>("rsrar://open-args", (ev) => {
+          const candidates = ev.payload.filter((a, i) => i > 0 && !a.startsWith("-"));
+          if (candidates.length > 0) void openArchivePaths(candidates);
+        }),
+      );
+      void takePendingOpenPaths()
+        .then((pending) => {
+          if (disposed || pending.length === 0) return;
+          const curSource = activeTab().session?.source;
+          const fresh = pending.filter((p) => p && p !== curSource);
+          if (fresh.length > 0) void openArchivePaths(fresh);
+        })
+        .catch(() => {});
       const ARCHIVE_DROP_RE =
         /\.(rar|zip|7z|tar|tgz|tzst|txz|tbz2|zst|gz|xz|bz2|lz4|br|rsrar|iso|udf|dmg|wim|cab|msi|deb|rpm|squashfs|appimage|\d{3})$/i;
       const onEnterOver = () => setExternalDragOver(true);
-      void listen(TauriEvent.DRAG_ENTER, onEnterOver).then((fn) => cleanups.push(fn));
-      void listen(TauriEvent.DRAG_OVER, onEnterOver).then((fn) => cleanups.push(fn));
-      void listen(TauriEvent.DRAG_LEAVE, () => setExternalDragOver(false)).then((fn) => cleanups.push(fn));
-      void listen<{ paths: string[] }>(TauriEvent.DRAG_DROP, (ev) => {
-        setExternalDragOver(false);
-        const dropped = ev.payload.paths ?? [];
-        if (dropped.length === 1 && ARCHIVE_DROP_RE.test(dropped[0])) {
-          void openArchiveSource(dropped[0]);
-        } else if (dropped.length > 0) {
-          setCreateSeedPaths(dropped);
-          setModal("create");
-        }
-      }).then((fn) => cleanups.push(fn));
-      onCleanup(() => cleanups.forEach((fn) => fn()));
+      trackListen(listen(TauriEvent.DRAG_ENTER, onEnterOver));
+      trackListen(listen(TauriEvent.DRAG_OVER, onEnterOver));
+      trackListen(listen(TauriEvent.DRAG_LEAVE, () => setExternalDragOver(false)));
+      trackListen(
+        listen<{ paths: string[] }>(TauriEvent.DRAG_DROP, (ev) => {
+          setExternalDragOver(false);
+          const dropped = ev.payload.paths ?? [];
+          if (dropped.length === 1 && ARCHIVE_DROP_RE.test(dropped[0])) {
+            void openArchiveSource(dropped[0]);
+          } else if (dropped.length > 0) {
+            setCreateSeedPaths(dropped);
+            setModal("create");
+          }
+        }),
+      );
     }
-    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+    onCleanup(() => {
+      if (filterTimer !== undefined) window.clearTimeout(filterTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    });
   });
 
   const activeTaskCount = () => tasks().filter((t) => t.status === "running").length;
   const archiveName = () => {
     const src = activeTab().session?.source ?? "";
-    return src.split(/[/\\]/).pop() || src;
+    return src ? basename(src) : "";
   };
 
   return (
@@ -692,7 +862,10 @@ export function ExplorerShell() {
         tabs={tabs()}
         activeTabId={activeTab().id}
         activeTaskCount={activeTaskCount()}
-        onSelectTab={(id) => setActiveTabId(id)}
+        onSelectTab={(id) => {
+          if (id !== activeTabId()) setQuickLookRow(null);
+          setActiveTabId(id);
+        }}
         onCloseTab={closeTab}
         onNewTab={newTab}
         onOpenPalette={() => setModal("palette")}
@@ -742,63 +915,84 @@ export function ExplorerShell() {
         onFilterChange={(text) => {
           const tid = activeTab().id;
           patchTab(tid, (t) => ({ ...t, filterText: text }));
-          void loadViewport(tid, 0, 120);
+          if (filterTimer !== undefined) window.clearTimeout(filterTimer);
+          if (!text) {
+            filterTimer = undefined;
+            void loadViewport(tid, 0, 120);
+          } else {
+            filterTimer = window.setTimeout(() => {
+              filterTimer = undefined;
+              void loadViewport(tid, 0, 120);
+            }, 120);
+          }
         }}
         filterInputRef={(el) => (filterInputEl = el)}
         addressInputRef={(el) => (addressInputEl = el)}
       />
+
+      <Show when={pendingLiveEdit()}>
+        {(le) => (
+          <div class="banner">
+            <span>{tr(`File modified: ${le().archivePath}`, `Файл изменён: ${le().archivePath}`)}</span>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <Button variant="primary" size="sm" onClick={() => void handleLiveEditCommit()}>
+                {tr("Commit to archive", "Обновить в архиве")}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setPendingLiveEdit(null)}>
+                {tr("Dismiss", "Скрыть")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      <Show when={pendingUpdate()}>
+        {(upd) => (
+          <div class="banner">
+            <span>{upd().message}</span>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  if (upd().canInstall) {
+                    void appInstallUpdate()
+                      .then((ver) => {
+                        setPendingUpdate(null);
+                        setBanner({
+                          tone: "ok",
+                          text: tr(
+                            `Update v${ver} installed. Restart rsrar.`,
+                            `Обновление v${ver} установлено. Перезапустите rsrar.`,
+                          ),
+                        });
+                      })
+                      .catch((err) => setBanner({ tone: "error", text: String(err) }));
+                  } else if (upd().downloadUrl) {
+                    void appOpenUrl(upd().downloadUrl!);
+                  } else {
+                    setModal("settings");
+                  }
+                }}
+              >
+                {upd().canInstall
+                  ? tr(`Install v${upd().latestVersion}`, `Установить v${upd().latestVersion}`)
+                  : tr("Open release", "Открыть релиз")}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setPendingUpdate(null)}>
+                {tr("Dismiss", "Скрыть")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Show>
 
       <Show when={banner()}>
         {(b) => (
           <div class={`banner ${b().tone === "error" ? "banner--error" : b().tone === "ok" ? "banner--ok" : ""}`}>
             <span>{b().text}</span>
             <div style={{ display: "flex", gap: "6px" }}>
-              <Show when={pendingLiveEdit()}>
-                <Button variant="primary" size="sm" onClick={() => void handleLiveEditCommit()}>
-                  {tr("Commit to archive", "Обновить в архиве")}
-                </Button>
-              </Show>
-              <Show when={pendingUpdate()}>
-                {(upd) => (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => {
-                      if (upd().canInstall) {
-                        void appInstallUpdate()
-                          .then((ver) => {
-                            setPendingUpdate(null);
-                            setBanner({
-                              tone: "ok",
-                              text: tr(
-                                `Update v${ver} installed. Restart rsrar.`,
-                                `Обновление v${ver} установлено. Перезапустите rsrar.`,
-                              ),
-                            });
-                          })
-                          .catch((err) => setBanner({ tone: "error", text: String(err) }));
-                      } else if (upd().downloadUrl) {
-                        void appOpenUrl(upd().downloadUrl!);
-                      } else {
-                        setModal("settings");
-                      }
-                    }}
-                  >
-                    {upd().canInstall
-                      ? tr(`Install v${upd().latestVersion}`, `Установить v${upd().latestVersion}`)
-                      : tr("Open release", "Открыть релиз")}
-                  </Button>
-                )}
-              </Show>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setBanner(null);
-                  setPendingLiveEdit(null);
-                  setPendingUpdate(null);
-                }}
-              >
+              <Button size="sm" variant="ghost" onClick={() => setBanner(null)}>
                 {tr("Dismiss", "Скрыть")}
               </Button>
             </div>
@@ -917,7 +1111,11 @@ export function ExplorerShell() {
         )}
       </Show>
       <Show when={modal() === "palette"}>
-        <CommandPaletteDialog onClose={() => setModal(null)} onAction={dispatchAction} />
+        <CommandPaletteDialog
+          hasSession={!!activeTab().session}
+          onClose={() => setModal(null)}
+          onAction={dispatchAction}
+        />
       </Show>
       <Show when={modal() === "remote"}>
         <RemoteOpenDialog onClose={() => setModal(null)} onOpenUrl={(u) => void openArchiveSource(u)} />
@@ -932,11 +1130,8 @@ export function ExplorerShell() {
         {(s) => (
           <ContentSearchDialog
             sessionId={s().sessionId}
-            onSelectPath={(path) => {
-              const leaf = path.split("/").pop() || path;
-              const tid = activeTab().id;
-              patchTab(tid, (t) => ({ ...t, filterText: leaf }));
-              void loadViewport(tid, 0, 120);
+            onSelectHit={(hit) => {
+              navigateDir(hit.parent_dir_node, true, [hit.node_id], true);
             }}
             onClose={() => setModal(null)}
           />
@@ -961,11 +1156,44 @@ export function ExplorerShell() {
         />
       </Show>
       <Show when={quickLookRow() && activeTab().session}>
-        {(s) => (
-          <QuickLookModal
-            sessionId={s().sessionId}
-            row={quickLookRow()!}
-            onClose={() => setQuickLookRow(null)}
+        {(s) => {
+          const curIdx = () => fileRows().findIndex((r) => r.nodeId === quickLookRow()!.nodeId);
+          return (
+            <QuickLookModal
+              sessionId={s().sessionId}
+              row={quickLookRow()!}
+              onPrev={
+                curIdx() > 0
+                  ? () => setQuickLookRow(fileRows()[curIdx() - 1]!)
+                  : undefined
+              }
+              onNext={
+                curIdx() >= 0 && curIdx() < fileRows().length - 1
+                  ? () => setQuickLookRow(fileRows()[curIdx() + 1]!)
+                  : undefined
+              }
+              onClose={() => setQuickLookRow(null)}
+            />
+          );
+        }}
+      </Show>
+      <Show when={quickExtractConflicts()}>
+        {(pending) => (
+          <ConflictDialog
+            conflicts={pending().conflicts}
+            onResolve={(policy) => {
+              const p = pending();
+              setQuickExtractConflicts(null);
+              void enqueueQuickExtract(
+                p.sessionId,
+                p.nodeIds,
+                p.dest,
+                p.smartExtract,
+                policy,
+                p.preserveMotw,
+              );
+            }}
+            onCancel={() => setQuickExtractConflicts(null)}
           />
         )}
       </Show>

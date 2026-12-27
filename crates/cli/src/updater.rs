@@ -120,9 +120,33 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
             // Stable release is newer than a pre-release of the same X.Y.Z
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
-            (Some(x), Some(y)) => x.cmp(y),
+            (Some(x), Some(y)) => compare_prerelease(x, y),
         },
         ord => ord,
+    }
+}
+
+/// Compares SemVer 2.0.0 dot-separated prerelease identifiers (`beta.2 < beta.10`).
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let mut ia = a.split('.');
+    let mut ib = b.split('.');
+    loop {
+        match (ia.next(), ib.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(sa), Some(sb)) => {
+                let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => na.cmp(&nb),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => sa.cmp(sb),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
     }
 }
 
@@ -154,7 +178,7 @@ pub fn check_for_updates(
             notes: None,
             pub_date: None,
             message:
-                "Обновления управляются системным пакетным менеджером (RSRAR_PACKAGED_BY_DISTRO=1)"
+                "Updates are managed by your system package manager (RSRAR_PACKAGED_BY_DISTRO=1)"
                     .to_owned(),
         });
     }
@@ -226,7 +250,7 @@ fn fetch_manifest_report(
             signature,
             notes: manifest.notes,
             pub_date: manifest.pub_date,
-            message: format!("Доступно обновление v{latest} (текущая v{current})"),
+            message: format!("Update v{latest} is available (current v{current})"),
         })
     } else {
         Ok(ReleaseUpdateReport {
@@ -238,7 +262,7 @@ fn fetch_manifest_report(
             signature,
             notes: manifest.notes,
             pub_date: manifest.pub_date,
-            message: format!("Установлена последняя версия v{current}"),
+            message: format!("You are running the latest version v{current}"),
         })
     }
 }
@@ -266,7 +290,7 @@ fn fetch_github_releases_report(
             signature: None,
             notes: None,
             pub_date: None,
-            message: format!("Установлена актуальная версия v{current}"),
+            message: format!("You are running the latest version v{current}"),
         });
     }
     if !resp.status().is_success() {
@@ -297,7 +321,7 @@ fn fetch_github_releases_report(
             signature: None,
             notes: None,
             pub_date: None,
-            message: format!("Установлена актуальная версия v{current}"),
+            message: format!("You are running the latest version v{current}"),
         });
     };
 
@@ -312,7 +336,7 @@ fn fetch_github_releases_report(
             signature: None,
             notes: rel.body,
             pub_date: rel.published_at,
-            message: format!("Доступно обновление v{latest} (текущая v{current})"),
+            message: format!("Update v{latest} is available (current v{current})"),
         })
     } else {
         Ok(ReleaseUpdateReport {
@@ -324,7 +348,7 @@ fn fetch_github_releases_report(
             signature: None,
             notes: rel.body,
             pub_date: rel.published_at,
-            message: format!("Установлена последняя версия v{current}"),
+            message: format!("You are running the latest version v{current}"),
         })
     }
 }
@@ -343,6 +367,7 @@ mod tests {
         assert!(is_newer_version("0.1.0", "v0.1.1"));
         assert!(is_newer_version("0.1.0", "0.2.0-beta.1"));
         assert!(is_newer_version("0.2.0-beta.1", "0.2.0"));
+        assert!(is_newer_version("0.2.0-beta.2", "0.2.0-beta.10"));
         assert!(!is_newer_version("0.1.0", "v0.1.0"));
         assert!(!is_newer_version("0.2.0", "0.1.9"));
     }

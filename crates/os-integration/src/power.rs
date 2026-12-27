@@ -164,10 +164,9 @@ impl PowerCountdownHandle {
                     }
                     let now = Instant::now();
                     if now >= deadline {
-                        if !c_flag.load(Ordering::Acquire) {
-                            if !dry_run {
-                                let _ = execute_power_action(action);
-                            }
+                        if !c_flag.load(Ordering::Acquire)
+                            && (dry_run || execute_power_action(action).is_ok())
+                        {
                             e_flag.store(true, Ordering::Release);
                         }
                         return;
@@ -216,16 +215,26 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
         PostQueuePowerAction::None => Ok(()),
         #[cfg(target_os = "macos")]
         PostQueuePowerAction::Sleep | PostQueuePowerAction::Hibernate => {
-            std::process::Command::new("/usr/bin/pmset")
+            let st = std::process::Command::new("/usr/bin/pmset")
                 .arg("sleepnow")
                 .status()?;
+            if !st.success() {
+                return Err(CoreError::Io(std::io::Error::other(format!(
+                    "pmset sleepnow exited with {st}"
+                ))));
+            }
             Ok(())
         }
         #[cfg(target_os = "macos")]
         PostQueuePowerAction::Shutdown => {
-            std::process::Command::new("/usr/bin/osascript")
+            let st = std::process::Command::new("/usr/bin/osascript")
                 .args(["-e", "tell app \"System Events\" to shut down"])
                 .status()?;
+            if !st.success() {
+                return Err(CoreError::Io(std::io::Error::other(format!(
+                    "osascript shutdown exited with {st}"
+                ))));
+            }
             Ok(())
         }
         #[cfg(target_os = "linux")]
@@ -240,13 +249,14 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
             };
             let conn = zbus::blocking::Connection::system()
                 .map_err(|e| CoreError::Io(std::io::Error::other(format!("dbus system: {e}"))))?;
-            let _ = conn.call_method(
+            conn.call_method(
                 Some("org.freedesktop.login1"),
                 "/org/freedesktop/login1",
                 Some("org.freedesktop.login1.Manager"),
                 method,
                 &(false,),
-            );
+            )
+            .map_err(|e| CoreError::Io(std::io::Error::other(format!("logind {method}: {e}"))))?;
             Ok(())
         }
         #[cfg(target_os = "windows")]
@@ -268,10 +278,52 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
         }
         #[cfg(target_os = "windows")]
         PostQueuePowerAction::Shutdown => {
+            #[repr(C)]
+            struct Luid {
+                low_part: u32,
+                high_part: i32,
+            }
+            #[repr(C)]
+            struct LuidAndAttributes {
+                luid: Luid,
+                attributes: u32,
+            }
+            #[repr(C)]
+            struct TokenPrivileges {
+                privilege_count: u32,
+                privileges: [LuidAndAttributes; 1],
+            }
+            const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
+            const TOKEN_QUERY: u32 = 0x0008;
+            const SE_PRIVILEGE_ENABLED: u32 = 0x0000_0002;
             #[allow(unsafe_code)]
-            // SAFETY: Standard Win32 advapi32 InitiateSystemShutdownExW FFI declaration.
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetCurrentProcess() -> *mut std::ffi::c_void;
+                fn CloseHandle(h: *mut std::ffi::c_void) -> i32;
+            }
+            #[allow(unsafe_code)]
+            // SAFETY: Standard Win32 advapi32 shutdown privilege + InitiateSystemShutdownExW FFI.
             #[link(name = "advapi32")]
             unsafe extern "system" {
+                fn OpenProcessToken(
+                    process: *mut std::ffi::c_void,
+                    access: u32,
+                    token: *mut *mut std::ffi::c_void,
+                ) -> i32;
+                fn LookupPrivilegeValueW(
+                    system_name: *const u16,
+                    name: *const u16,
+                    luid: *mut Luid,
+                ) -> i32;
+                fn AdjustTokenPrivileges(
+                    token: *mut std::ffi::c_void,
+                    disable_all: i32,
+                    new_state: *const TokenPrivileges,
+                    buf_len: u32,
+                    prev_state: *mut TokenPrivileges,
+                    ret_len: *mut u32,
+                ) -> i32;
                 fn InitiateSystemShutdownExW(
                     machine: *const u16,
                     msg: *const u16,
@@ -281,13 +333,49 @@ fn execute_power_action(action: PostQueuePowerAction) -> Result<(), CoreError> {
                     reason: u32,
                 ) -> i32;
             }
+            let priv_name: Vec<u16> = "SeShutdownPrivilege"
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
             #[allow(unsafe_code)]
-            // SAFETY: Null pointers indicate local machine with no message.
-            let ok = unsafe {
-                InitiateSystemShutdownExW(std::ptr::null(), std::ptr::null(), 0, 0, 0, 0)
-            };
-            if ok == 0 {
-                return Err(CoreError::Io(std::io::Error::last_os_error()));
+            // SAFETY: Enable `SeShutdownPrivilege` on current process token before shutdown call.
+            unsafe {
+                let mut token: *mut std::ffi::c_void = std::ptr::null_mut();
+                if OpenProcessToken(
+                    GetCurrentProcess(),
+                    TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                    &raw mut token,
+                ) != 0
+                {
+                    let mut luid = Luid {
+                        low_part: 0,
+                        high_part: 0,
+                    };
+                    if LookupPrivilegeValueW(std::ptr::null(), priv_name.as_ptr(), &raw mut luid)
+                        != 0
+                    {
+                        let tp = TokenPrivileges {
+                            privilege_count: 1,
+                            privileges: [LuidAndAttributes {
+                                luid,
+                                attributes: SE_PRIVILEGE_ENABLED,
+                            }],
+                        };
+                        let _ = AdjustTokenPrivileges(
+                            token,
+                            0,
+                            &raw const tp,
+                            0,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                        );
+                    }
+                    let _ = CloseHandle(token);
+                }
+                let ok = InitiateSystemShutdownExW(std::ptr::null(), std::ptr::null(), 0, 0, 0, 0);
+                if ok == 0 {
+                    return Err(CoreError::Io(std::io::Error::last_os_error()));
+                }
             }
             Ok(())
         }

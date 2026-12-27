@@ -60,7 +60,11 @@ pub trait StorageBackend: Send + Sync + 'static {
             let Some(tail) = buf.get_mut(filled..) else {
                 break;
             };
-            let n = self.read_at(off, tail)?;
+            let n = match self.read_at(off, tail) {
+                Ok(n) => n,
+                Err(CoreError::Io(e)) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
             if n == 0 {
                 return Err(CoreError::CorruptData(format!(
                     "unexpected EOF at offset {off} (need {} more bytes)",
@@ -104,19 +108,6 @@ impl LocalFileBackend {
     /// Returns [`CoreError::Io`] if opening or stating the file fails.
     pub fn open(path: &std::path::Path) -> Result<Self, CoreError> {
         let file = File::open(path)?;
-        let len = file.metadata()?.len();
-        Ok(Self {
-            file: Arc::new(file),
-            len,
-            transferred: AtomicU64::new(0),
-        })
-    }
-
-    /// Wraps an already open read-only [`File`].
-    ///
-    /// # Errors
-    /// Returns [`CoreError::Io`] if reading file metadata fails.
-    pub fn from_file(file: File) -> Result<Self, CoreError> {
         let len = file.metadata()?.len();
         Ok(Self {
             file: Arc::new(file),
@@ -319,12 +310,6 @@ pub trait ArchiveWriter: Send {
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
     ) -> Result<(), CoreError>;
-
-    /// Sets an archive-level comment if supported.
-    ///
-    /// # Errors
-    /// Returns [`CoreError::Unsupported`] if the format does not support comments.
-    fn set_comment(&mut self, comment: &str) -> Result<(), CoreError>;
 
     /// Finalizes headers, trailers, and central directories.
     ///

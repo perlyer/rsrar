@@ -81,7 +81,7 @@ fn is_precompressed_magic(b: &[u8]) -> bool {
         || b.starts_with(b"\xFD7zXZ\x00") // XZ
         || b.starts_with(b"BZh") // BZip2
         || b.starts_with(b"wOF2") // WOFF2
-        || b.starts_with(b"RSRAR\x01\x00\x00") // .rsrar encrypted vault
+        || rsrar_crypto::is_rsrar_magic(b) // .rsrar encrypted vault
 }
 
 fn is_executable_magic(b: &[u8]) -> bool {

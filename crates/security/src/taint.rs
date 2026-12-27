@@ -44,8 +44,9 @@ pub fn read_taint_origin(archive_path: &Path) -> Option<TaintOrigin> {
     }
     #[cfg(target_os = "windows")]
     {
-        let ads_path = format!("{}:Zone.Identifier", archive_path.display());
-        let text = std::fs::read_to_string(ads_path).ok()?;
+        let mut ads_path = archive_path.as_os_str().to_os_string();
+        ads_path.push(":Zone.Identifier");
+        let text = std::fs::read_to_string(Path::new(&ads_path)).ok()?;
         let mut zone_id = 0u8;
         let mut host_url = None;
         let mut referrer_url = None;
@@ -91,37 +92,49 @@ pub fn stamp_taint_on_file(
 ) -> std::io::Result<bool> {
     #[cfg(target_os = "macos")]
     {
-        let _ = temp_path_hint;
+        use xattr::FileExt;
         let q = origin
             .macos_quarantine
             .as_deref()
             .unwrap_or("0081;00000000;rsrar;");
-        match xattr::set(temp_path_hint, "com.apple.quarantine", q.as_bytes()) {
+        match file.set_xattr("com.apple.quarantine", q.as_bytes()) {
             Ok(()) => Ok(true),
             Err(e) if is_unsupported_xattr(&e) => Ok(false),
-            Err(e) => {
-                // Fallback to fd-based xattr if path wasn't visible yet
-                let _ = file;
-                Err(e)
-            }
+            Err(e) => match xattr::set(temp_path_hint, "com.apple.quarantine", q.as_bytes()) {
+                Ok(()) => Ok(true),
+                Err(e2) if is_unsupported_xattr(&e2) => Ok(false),
+                Err(_) => Err(e),
+            },
         }
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = file;
+        use xattr::FileExt;
         let mut applied = false;
         if let Some(host) = &origin.host_url {
-            match xattr::set(temp_path_hint, "user.xdg.origin.url", host.as_bytes()) {
+            match file.set_xattr("user.xdg.origin.url", host.as_bytes()) {
                 Ok(()) => applied = true,
                 Err(e) if is_unsupported_xattr(&e) => return Ok(false),
-                Err(e) => return Err(e),
+                Err(e) => {
+                    match xattr::set(temp_path_hint, "user.xdg.origin.url", host.as_bytes()) {
+                        Ok(()) => applied = true,
+                        Err(e2) if is_unsupported_xattr(&e2) => return Ok(false),
+                        Err(_) => return Err(e),
+                    }
+                }
             }
         }
         if let Some(ref_url) = &origin.referrer_url {
-            match xattr::set(temp_path_hint, "user.xdg.referrer.url", ref_url.as_bytes()) {
+            match file.set_xattr("user.xdg.referrer.url", ref_url.as_bytes()) {
                 Ok(()) => applied = true,
                 Err(e) if is_unsupported_xattr(&e) => return Ok(false),
-                Err(e) => return Err(e),
+                Err(e) => {
+                    match xattr::set(temp_path_hint, "user.xdg.referrer.url", ref_url.as_bytes()) {
+                        Ok(()) => applied = true,
+                        Err(e2) if is_unsupported_xattr(&e2) => return Ok(false),
+                        Err(_) => return Err(e),
+                    }
+                }
             }
         }
         Ok(applied)
@@ -137,8 +150,9 @@ pub fn stamp_taint_on_file(
         if let Some(host) = &origin.host_url {
             let _ = write!(body, "HostUrl={host}\r\n");
         }
-        let ads_path = format!("{}:Zone.Identifier", temp_path_hint.display());
-        match std::fs::write(ads_path, body) {
+        let mut ads_path = temp_path_hint.as_os_str().to_os_string();
+        ads_path.push(":Zone.Identifier");
+        match std::fs::write(Path::new(&ads_path), body) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
             Err(e) => Err(e),

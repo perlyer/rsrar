@@ -398,7 +398,6 @@
   opacity: 1;
   transition:
     transform var(--dur-norm) var(--ease-spring),
-    width var(--dur-norm) var(--ease-spring),
     opacity var(--dur-fast) var(--ease-out);
 }
 
@@ -516,8 +515,9 @@
 }
 
 .ui-dialog {
-  width: min(620px, 94vw);
-  max-height: 88vh;
+  width: min(620px, calc(94vw / var(--ui-scale, 1)));
+  max-width: calc(94vw / var(--ui-scale, 1));
+  max-height: calc(88vh / var(--ui-scale, 1));
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
@@ -671,33 +671,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-dialog-backdrop,
-  .ui-dialog,
-  .ui-popover,
-  .ui-seg-thumb.ready,
-  .ui-btn,
-  .ui-icon-btn,
-  .ui-menu-item,
-  .ui-checkbox input[type="checkbox"],
-  .ui-range::-webkit-slider-thumb,
-  .icon-check-pop,
-  .icon-spin,
-  .progress-fill,
-  .queue-drawer,
-  .banner,
-  .settings-pane-content,
-  .insp-preview-reveal,
-  .insp-gauge-fill,
-  .insp-skeleton-bar,
-  .status-dot-live,
-  .tree-chev,
-  .vt-sort-icon,
-  .json-chev,
-  .welcome-icon-wrap,
-  .welcome-surface,
-  .preset-card,
-  .insp-preview-img {
-    animation: none !important;
-    transition: none !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

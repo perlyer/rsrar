@@ -1,6 +1,6 @@
 //! Capability-based extraction sink built on `cap-std` with deferred link commit and rollback.
 
-use std::fs::Permissions;
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -130,27 +130,121 @@ impl CapStdExtractionSink {
         self.quota_counters.total_written()
     }
 
-    /// Returns the extraction root path.
-    #[must_use]
-    pub fn root_path(&self) -> &Path {
-        &self.root_path
+    fn record_created_dir_ancestors(&self, components: &[String]) {
+        let mut cur = PathBuf::new();
+        let mut new_dirs = Vec::new();
+        for seg in components {
+            cur.push(seg);
+            if !self.root_dir.exists(&cur) {
+                new_dirs.push(cur.clone());
+            }
+        }
+        if !new_dirs.is_empty() {
+            let mut tx = self.tx.lock();
+            tx.dirs_created = tx
+                .dirs_created
+                .saturating_add(u32::try_from(new_dirs.len()).unwrap_or(u32::MAX));
+            tx.created_dirs.extend(new_dirs);
+        }
+    }
+
+    fn create_dir_tracked(&self, components: &[String]) -> Result<(), CoreError> {
+        if components.is_empty() {
+            return Ok(());
+        }
+        self.record_created_dir_ancestors(components);
+        let mut pb = PathBuf::new();
+        for seg in components {
+            pb.push(seg);
+        }
+        self.root_dir.create_dir_all(&pb)?;
+        Ok(())
+    }
+
+    fn ensure_no_symlink_ancestors(
+        &self,
+        components: &[String],
+        created_symlinks: &HashSet<PathBuf>,
+        link_display: &str,
+        target_display: &str,
+    ) -> Result<(), CoreError> {
+        let mut prefix = PathBuf::new();
+        for seg in components {
+            prefix.push(seg);
+            if created_symlinks.contains(&prefix) {
+                return Err(SecurityViolation::SymlinkEscape {
+                    link_path: link_display.to_owned(),
+                    target: target_display.to_owned(),
+                }
+                .into());
+            }
+            if let Ok(md) = self.root_dir.symlink_metadata(&prefix)
+                && md.is_symlink()
+            {
+                return Err(SecurityViolation::SymlinkEscape {
+                    link_path: link_display.to_owned(),
+                    target: target_display.to_owned(),
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    fn target_touches_symlink(
+        &self,
+        link_path: &SafeRelativePath,
+        target: &str,
+        created_symlinks: &HashSet<PathBuf>,
+    ) -> bool {
+        let mut stack: Vec<String> = link_path
+            .split_parent_and_name()
+            .map(|(p, _)| p.to_vec())
+            .unwrap_or_default();
+        for raw_seg in target.split(['/', '\\']) {
+            if raw_seg.is_empty() || raw_seg == "." {
+                continue;
+            }
+            if raw_seg == ".." {
+                if stack.pop().is_none() {
+                    return true;
+                }
+                continue;
+            }
+            stack.push(raw_seg.to_owned());
+            let mut prefix = PathBuf::new();
+            for s in &stack {
+                prefix.push(s);
+            }
+            if created_symlinks.contains(&prefix) {
+                return true;
+            }
+            if let Ok(md) = self.root_dir.symlink_metadata(&prefix)
+                && md.is_symlink()
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn normalize_entry_path(
         &self,
         decoded_path: &str,
     ) -> Result<Option<SafeRelativePath>, CoreError> {
-        if self.options.skip_os_junk && is_os_junk_path(decoded_path) {
-            self.tx.lock().warnings.push(ArchiveWarning::new(
+        // Always sanitize BEFORE OS-junk filtering so `__MACOSX/../../etc/passwd` fails loudly.
+        let safe = sanitize_archive_path(decoded_path)?;
+        if safe.is_empty() {
+            return Ok(None);
+        }
+        if self.options.skip_os_junk && is_os_junk_path(&safe.as_posix()) {
+            let mut tx = self.tx.lock();
+            tx.warnings.push(ArchiveWarning::new(
                 "SKIPPED_OS_JUNK",
                 Some(decoded_path.to_owned()),
                 "Skipped OS metadata file",
             ));
-            self.tx.lock().entries_skipped += 1;
-            return Ok(None);
-        }
-        let safe = sanitize_archive_path(decoded_path)?;
-        if safe.is_empty() {
+            tx.entries_skipped += 1;
             return Ok(None);
         }
         let stripped = if self.options.strip_components > 0 {
@@ -223,14 +317,39 @@ impl CapStdExtractionSink {
         }
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode {
+            use std::fs::Permissions;
             use std::os::unix::fs::PermissionsExt;
             let sanitized_mode = mode & 0o0777;
             if sanitized_mode != 0 {
                 let _ = std_file.set_permissions(Permissions::from_mode(sanitized_mode));
             }
         }
-        #[cfg(not(unix))]
-        let _ = (std_file, entry, Permissions::from);
+        #[cfg(windows)]
+        if let Some(attrs) = entry.win_attrs
+            && (attrs & 0x0000_0001) != 0
+            && let Ok(md) = std_file.metadata()
+        {
+            let mut perms = md.permissions();
+            perms.set_readonly(true);
+            let _ = std_file.set_permissions(perms);
+        }
+        #[cfg(not(any(unix, windows)))]
+        let _ = (std_file, entry);
+    }
+
+    fn apply_mtime_on_file(std_file: &std::fs::File, entry: &ArchiveEntry) {
+        if let Some(ns) = entry.mtime_unix_ns {
+            let st = if ns >= 0 {
+                let dur = std::time::Duration::from_nanos(u64::try_from(ns).unwrap_or(u64::MAX));
+                std::time::UNIX_EPOCH.checked_add(dur)
+            } else {
+                let abs = u64::try_from(ns.saturating_abs()).unwrap_or(u64::MAX);
+                std::time::UNIX_EPOCH.checked_sub(std::time::Duration::from_nanos(abs))
+            };
+            if let Some(mtime) = st {
+                let _ = std_file.set_modified(mtime);
+            }
+        }
     }
 }
 
@@ -239,15 +358,7 @@ impl SafeEntrySink for CapStdExtractionSink {
         let Some(safe) = self.normalize_entry_path(decoded_path)? else {
             return Ok(());
         };
-        let rel_buf = safe.to_path_buf();
-        let existed = self.root_dir.exists(&rel_buf);
-        self.root_dir.create_dir_all(&rel_buf)?;
-        if !existed {
-            let mut tx = self.tx.lock();
-            tx.created_dirs.push(rel_buf);
-            tx.dirs_created += 1;
-        }
-        Ok(())
+        self.create_dir_tracked(safe.components())
     }
 
     fn write_file(
@@ -264,18 +375,18 @@ impl SafeEntrySink for CapStdExtractionSink {
         let Some(target_rel) = self.resolve_overwrite_path(&safe, entry.mtime_unix_ns)? else {
             return Ok(0);
         };
-        let (parent_segs, file_name) = target_rel
+        let (parent_segs, _file_name) = target_rel
             .split_parent_and_name()
             .ok_or_else(|| CoreError::InvalidArgument("empty file path".to_owned()))?;
 
         let parent_buf = if parent_segs.is_empty() {
             PathBuf::from(".")
         } else {
+            self.create_dir_tracked(parent_segs)?;
             let mut pb = PathBuf::new();
             for s in parent_segs {
                 pb.push(s);
             }
-            self.root_dir.create_dir_all(&pb)?;
             pb
         };
 
@@ -283,7 +394,8 @@ impl SafeEntrySink for CapStdExtractionSink {
         let seq = self.temp_seq.fetch_add(1, Ordering::Relaxed);
         let short_id = Uuid::new_v4().simple().to_string();
         let short_prefix = short_id.get(..8).unwrap_or("tmp");
-        let temp_name = format!("{file_name}.rsrar-part-{seq}-{short_prefix}");
+        // Keep staging filename independent of `file_name` length to avoid ENAMETOOLONG.
+        let temp_name = format!(".rsrar-part-{seq}-{short_prefix}");
         let temp_rel = if parent_segs.is_empty() {
             PathBuf::from(&temp_name)
         } else {
@@ -332,6 +444,19 @@ impl SafeEntrySink for CapStdExtractionSink {
             drop(guard);
             let _ = self.root_dir.remove_file(&temp_rel);
             self.tx.lock().temp_files.retain(|p| p != &temp_rel);
+            // Preserve CoreError::Security wrapped inside QuotaGuardWriter's io::Error.
+            if let CoreError::Io(io_err) = err {
+                if let Some(inner) = io_err.into_inner() {
+                    if let Ok(core_err) = inner.downcast::<CoreError>() {
+                        return Err(*core_err);
+                    }
+                    return Err(CoreError::Io(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "write failed",
+                    )));
+                }
+                return Err(CoreError::Io(io::Error::other("write failed")));
+            }
             return Err(err);
         }
 
@@ -364,7 +489,6 @@ impl SafeEntrySink for CapStdExtractionSink {
                         });
                     }
                 }
-                EntryChecksum::Crc64(_) | EntryChecksum::Blake2sp(_) => {}
             }
         }
 
@@ -385,6 +509,7 @@ impl SafeEntrySink for CapStdExtractionSink {
             }
         }
 
+        Self::apply_mtime_on_file(&std_file, entry);
         // Invariant (ADR 0003): apply permissions directly on the open temp fd AFTER MOTW/quarantine
         // and BEFORE atomic rename (avoids TOCTOU).
         self.apply_permissions_on_file(&std_file, entry);
@@ -392,8 +517,11 @@ impl SafeEntrySink for CapStdExtractionSink {
         drop(std_file);
 
         // Atomic rename inside the capability-scoped directory handle.
-        self.root_dir
-            .rename(&temp_rel, &self.root_dir, &target_buf)?;
+        if let Err(e) = self.root_dir.rename(&temp_rel, &self.root_dir, &target_buf) {
+            let _ = self.root_dir.remove_file(&temp_rel);
+            self.tx.lock().temp_files.retain(|p| p != &temp_rel);
+            return Err(e.into());
+        }
 
         let mut tx = self.tx.lock();
         tx.temp_files.retain(|p| p != &temp_rel);
@@ -436,32 +564,52 @@ impl SafeEntrySink for CapStdExtractionSink {
             let mut tx = self.tx.lock();
             std::mem::take(&mut tx.pending_links)
         };
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut created_symlinks: HashSet<PathBuf> = HashSet::new();
 
         for link in pending {
             match link {
                 PendingLink::Symlink { link_path, target } => {
-                    if !self.options.allow_unsafe_links && !link_path.resolves_within_root(&target)
-                    {
-                        return Err(SecurityViolation::SymlinkEscape {
-                            link_path: link_path.as_posix(),
-                            target,
+                    if !self.options.allow_unsafe_links {
+                        if !link_path.resolves_within_root(&target) {
+                            return Err(SecurityViolation::SymlinkEscape {
+                                link_path: link_path.as_posix(),
+                                target,
+                            }
+                            .into());
                         }
-                        .into());
+                        if let Some((parent, _)) = link_path.split_parent_and_name() {
+                            self.ensure_no_symlink_ancestors(
+                                parent,
+                                &created_symlinks,
+                                &link_path.as_posix(),
+                                &target,
+                            )?;
+                        }
+                        if self.target_touches_symlink(&link_path, &target, &created_symlinks) {
+                            return Err(SecurityViolation::SymlinkEscape {
+                                link_path: link_path.as_posix(),
+                                target,
+                            }
+                            .into());
+                        }
                     }
-                    if let Some((parent, _)) = link_path.split_parent_and_name()
+                    let Some(resolved_link) = self.resolve_overwrite_path(&link_path, None)? else {
+                        continue;
+                    };
+                    if let Some((parent, _)) = resolved_link.split_parent_and_name()
                         && !parent.is_empty()
                     {
-                        let mut pb = PathBuf::new();
-                        for seg in parent {
-                            pb.push(seg);
-                        }
-                        self.root_dir.create_dir_all(pb)?;
+                        self.create_dir_tracked(parent)?;
                     }
-                    let link_buf = link_path.to_path_buf();
-                    let _ = self.root_dir.remove_file(&link_buf);
+                    let link_buf = resolved_link.to_path_buf();
+                    if self.options.overwrite == OverwritePolicy::Always {
+                        let _ = self.root_dir.remove_file(&link_buf);
+                    }
                     #[cfg(unix)]
                     {
                         self.root_dir.symlink(&target, &link_buf)?;
+                        created_symlinks.insert(link_buf.clone());
                         let mut tx = self.tx.lock();
                         tx.created_files.push(link_buf);
                         tx.links_created += 1;
@@ -470,7 +618,7 @@ impl SafeEntrySink for CapStdExtractionSink {
                     {
                         self.tx.lock().warnings.push(ArchiveWarning::new(
                             "SYMLINK_SKIPPED_PLATFORM",
-                            Some(link_path.as_posix()),
+                            Some(resolved_link.as_posix()),
                             "Skipped creating symlink on non-Unix platform",
                         ));
                     }
@@ -479,16 +627,51 @@ impl SafeEntrySink for CapStdExtractionSink {
                     link_path,
                     target_path,
                 } => {
+                    if !self.options.allow_unsafe_links {
+                        if let Some((parent, _)) = link_path.split_parent_and_name() {
+                            self.ensure_no_symlink_ancestors(
+                                parent,
+                                &created_symlinks,
+                                &link_path.as_posix(),
+                                &target_path.as_posix(),
+                            )?;
+                        }
+                        if let Some((tparent, _)) = target_path.split_parent_and_name() {
+                            self.ensure_no_symlink_ancestors(
+                                tparent,
+                                &created_symlinks,
+                                &link_path.as_posix(),
+                                &target_path.as_posix(),
+                            )?;
+                        }
+                    }
                     let target_buf = target_path.to_path_buf();
-                    let link_buf = link_path.to_path_buf();
-                    if !self.root_dir.exists(&target_buf) {
+                    let Ok(target_md) = self.root_dir.symlink_metadata(&target_buf) else {
+                        return Err(SecurityViolation::SymlinkEscape {
+                            link_path: link_path.as_posix(),
+                            target: target_path.as_posix(),
+                        }
+                        .into());
+                    };
+                    if !self.options.allow_unsafe_links && target_md.is_symlink() {
                         return Err(SecurityViolation::SymlinkEscape {
                             link_path: link_path.as_posix(),
                             target: target_path.as_posix(),
                         }
                         .into());
                     }
-                    let _ = self.root_dir.remove_file(&link_buf);
+                    let Some(resolved_link) = self.resolve_overwrite_path(&link_path, None)? else {
+                        continue;
+                    };
+                    if let Some((parent, _)) = resolved_link.split_parent_and_name()
+                        && !parent.is_empty()
+                    {
+                        self.create_dir_tracked(parent)?;
+                    }
+                    let link_buf = resolved_link.to_path_buf();
+                    if self.options.overwrite == OverwritePolicy::Always {
+                        let _ = self.root_dir.remove_file(&link_buf);
+                    }
                     match self
                         .root_dir
                         .hard_link(&target_buf, &self.root_dir, &link_buf)
@@ -501,7 +684,7 @@ impl SafeEntrySink for CapStdExtractionSink {
                         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
                             self.tx.lock().warnings.push(ArchiveWarning::new(
                                 "HARDLINK_UNSUPPORTED",
-                                Some(link_path.as_posix()),
+                                Some(resolved_link.as_posix()),
                                 e.to_string(),
                             ));
                         }
@@ -659,5 +842,73 @@ mod tests {
             .unwrap();
         assert_eq!(written_new, 5);
         assert_eq!(std::fs::read(&target).unwrap(), b"newer");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocks_chained_symlink_escape_vectors() {
+        // Vector 1: `a/b -> ..` then `a/b/escape -> ../..`
+        let td1 = tempfile::tempdir().unwrap();
+        let sink1 = CapStdExtractionSink::new(td1.path(), ExtractionOptions::default()).unwrap();
+        sink1.queue_symlink("a/b", "..").unwrap();
+        sink1.queue_symlink("a/b/escape", "../..").unwrap();
+        let err1 = sink1.finalize_links().unwrap_err();
+        assert!(matches!(
+            err1,
+            CoreError::Security(SecurityViolation::SymlinkEscape { .. })
+        ));
+
+        // Vector 2: `a/b -> ..` then `a/escape -> b/..`
+        let td2 = tempfile::tempdir().unwrap();
+        let sink2 = CapStdExtractionSink::new(td2.path(), ExtractionOptions::default()).unwrap();
+        sink2.queue_symlink("a/b", "..").unwrap();
+        sink2.queue_symlink("a/escape", "b/..").unwrap();
+        let err2 = sink2.finalize_links().unwrap_err();
+        assert!(matches!(
+            err2,
+            CoreError::Security(SecurityViolation::SymlinkEscape { .. })
+        ));
+    }
+
+    #[test]
+    fn junk_path_traversal_is_rejected() {
+        let td = tempfile::tempdir().unwrap();
+        let sink = CapStdExtractionSink::new(td.path(), ExtractionOptions::default()).unwrap();
+        let payload = b"evil";
+        let entry = make_entry("__MACOSX/../../etc/passwd", payload);
+        let err = sink
+            .write_file(
+                &entry,
+                "__MACOSX/../../etc/passwd",
+                &mut &payload[..],
+                &CancelToken::new(),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Security(SecurityViolation::PathTraversal { .. })
+        ));
+    }
+
+    #[test]
+    fn quota_guard_preserves_security_error() {
+        let td = tempfile::tempdir().unwrap();
+        let opts = ExtractionOptions {
+            quota: QuotaConfig {
+                max_total_bytes: Some(4),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let sink = CapStdExtractionSink::new(td.path(), opts).unwrap();
+        let payload = b"0123456789";
+        let entry = make_entry("big.bin", payload);
+        let err = sink
+            .write_file(&entry, "big.bin", &mut &payload[..], &CancelToken::new())
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CoreError::Security(SecurityViolation::WriteQuotaExceeded { .. })
+        ));
     }
 }

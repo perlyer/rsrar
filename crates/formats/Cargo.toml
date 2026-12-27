@@ -17,10 +17,7 @@ bytes.workspace = true
 rayon.workspace = true
 parking_lot.workspace = true
 winnow.workspace = true
-crc32fast.workspace = true
-blake3.workspace = true
 uuid.workspace = true
-zeroize.workspace = true
 
 # Pure-Rust archive codecs
 zip.workspace = true
@@ -38,10 +35,10 @@ cab.workspace = true
 cfb.workspace = true
 isomage.workspace = true
 udif.workspace = true
-lzfse_rust.workspace = true
 rpm.workspace = true
 backhand.workspace = true
 
 [dev-dependencies]
+blake3.workspace = true
+crc32fast.workspace = true
 tempfile.workspace = true
-criterion.workspace = true

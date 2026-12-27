@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { SessionMeta } from "../../ipc/client";
-import { formatBytes } from "../../ipc/formatters";
+import { ENCODINGS, formatBytes } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { LockIcon, ShieldAlertIcon } from "../../ui/icons";
 import { Badge } from "../../ui/primitives";
@@ -53,13 +53,7 @@ export function StatusBar(props: StatusBarProps) {
                 value={s().activeEncoding}
                 onChange={(e) => props.onEncodingChange(e.currentTarget.value)}
               >
-                <option value="utf-8">UTF-8</option>
-                <option value="cp866">CP866</option>
-                <option value="windows-1251">Win-1251</option>
-                <option value="windows-1252">Win-1252</option>
-                <option value="cp437">CP437</option>
-                <option value="shift-jis">Shift-JIS</option>
-                <option value="gbk">GBK</option>
+                {ENCODINGS.map(([v, l]) => <option value={v}>{l}</option>)}
               </select>
             </>
           )}

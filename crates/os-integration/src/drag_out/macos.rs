@@ -146,13 +146,52 @@ mod macos_drag {
                 url: &NSURL,
                 completion_handler: &DynBlock<dyn Fn(*mut NSError)>,
             ) {
-                let dest_dir = url
-                    .path()
-                    .map(|p| PathBuf::from(p.to_string()))
-                    .and_then(|p| p.parent().map(PathBuf::from));
-                let result = match dest_dir {
-                    Some(dir) => (self.ivars().item.fulfill_to_dir)(&dir),
-                    None => Err(CoreError::InvalidArgument(
+                let target_path = url.path().map(|p| PathBuf::from(p.to_string()));
+                let dest_dir = target_path
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .map(PathBuf::from);
+                let result = match (target_path, dest_dir) {
+                    (Some(exact_url), Some(dir)) => {
+                        let base = self
+                            .ivars()
+                            .item
+                            .file_name
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or(&self.ivars().item.file_name);
+                        let expected = dir.join(base);
+                        if exact_url == expected {
+                            (self.ivars().item.fulfill_to_dir)(&dir)
+                        } else {
+                            // Finder renamed the promised URL (e.g. "report 2.pdf"); fulfill into
+                            // an isolated temp dir on the destination volume and move to exact URL.
+                            let tmp_stage = dir
+                                .join(format!(".rsrar-promise-{}", uuid::Uuid::new_v4().simple()));
+                            let res = std::fs::create_dir_all(&tmp_stage)
+                                .map_err(CoreError::Io)
+                                .and_then(|()| {
+                                    (self.ivars().item.fulfill_to_dir)(&tmp_stage)?;
+                                    let produced = tmp_stage.join(base);
+                                    if produced.exists() {
+                                        std::fs::rename(&produced, &exact_url)
+                                            .map_err(CoreError::Io)?;
+                                    } else {
+                                        // Fallback: rename first item emitted into temp dir.
+                                        if let Some(first) =
+                                            std::fs::read_dir(&tmp_stage)?.flatten().next()
+                                        {
+                                            std::fs::rename(first.path(), &exact_url)
+                                                .map_err(CoreError::Io)?;
+                                        }
+                                    }
+                                    Ok(())
+                                });
+                            let _ = std::fs::remove_dir_all(&tmp_stage);
+                            res
+                        }
+                    }
+                    _ => Err(CoreError::InvalidArgument(
                         "Finder returned empty promise URL".to_owned(),
                     )),
                 };
@@ -274,20 +313,25 @@ mod macos_drag {
             }
             DragOutMode::LazyStream => {
                 for promise in promises {
-                    let ext = if promise.is_dir {
+                    let is_dir = promise.is_dir;
+                    let ext = if is_dir {
                         String::new()
                     } else {
-                        promise
-                            .file_name
-                            .rsplit('.')
-                            .next()
+                        std::path::Path::new(&promise.file_name)
+                            .extension()
+                            .and_then(|e| e.to_str())
                             .unwrap_or("")
                             .to_owned()
                     };
                     let delegate = RsrarPromiseDelegate::new(promise);
+                    let uti = if is_dir {
+                        ns_string!("public.folder")
+                    } else {
+                        ns_string!("public.data")
+                    };
                     let provider = NSFilePromiseProvider::initWithFileType_delegate(
                         NSFilePromiseProvider::alloc(),
-                        ns_string!("public.data"),
+                        uti,
                         ProtocolObject::from_ref(&*delegate),
                     );
                     let item = NSDraggingItem::initWithPasteboardWriter(
@@ -317,13 +361,18 @@ mod macos_drag {
         let saved_types = view.registeredDraggedTypes();
         view.unregisterDraggedTypes();
 
-        // Prune previously fulfilled lazy-promise delegates on the main thread.
+        // Prune previously fulfilled lazy-promise delegates and cap retained count.
         IN_FLIGHT_DELEGATES.with(|slot| {
-            slot.borrow_mut().retain(|d| {
+            let mut list = slot.borrow_mut();
+            list.retain(|d| {
                 !d.ivars()
                     .fulfilled
                     .load(std::sync::atomic::Ordering::Acquire)
             });
+            if list.len() > 64 {
+                let drop_n = list.len() - 64;
+                list.drain(0..drop_n);
+            }
         });
 
         let source = RsrarDraggingSource::new(mtm, view.clone(), saved_types, delegates);

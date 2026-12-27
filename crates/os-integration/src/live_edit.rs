@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use notify::{Event, RecursiveMode, Watcher};
 use parking_lot::Mutex;
@@ -77,12 +77,10 @@ where
     std::fs::write(&temp_file, content)?;
 
     let last_hash = Arc::new(Mutex::new(*blake3::hash(content).as_bytes()));
-    let last_emit = Arc::new(Mutex::new(Option::<Instant>::None));
     let stop = Arc::new(AtomicBool::new(false));
 
     let watch_target = temp_file.clone();
     let hash_ref = Arc::clone(&last_hash);
-    let emit_ref = Arc::clone(&last_emit);
     let stop_ref = Arc::clone(&stop);
 
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
@@ -109,15 +107,6 @@ where
         if !changed {
             return;
         }
-        // Debounce rapid duplicate change emissions (250 ms) only after a real hash change,
-        // so atomic-save `.tmp` creation events never swallow the subsequent rename event.
-        {
-            let mut last = emit_ref.lock();
-            if last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
-                return;
-            }
-            *last = Some(Instant::now());
-        }
         on_change(LiveEditChangeEvent {
             session_id,
             node_id,
@@ -138,6 +127,29 @@ where
         stop,
         watcher: Some(watcher),
     })
+}
+
+/// Removes orphaned Live Edit sandbox folders (`$TMPDIR/rsrar-edit/*`) older than `max_age`.
+pub fn sweep_stale_live_edit_dirs(max_age: Duration) -> usize {
+    let root = std::env::temp_dir().join("rsrar-edit");
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return 0;
+    };
+    let now = SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let older = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= max_age);
+        if older && std::fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Opens a local file or directory in the user's default OS application / file manager

@@ -15,7 +15,7 @@ pub use desktop_actions::{
     ASSOCIATED_EXTENSIONS, DesktopActionFile, desktop_entry, install_desktop_actions,
     install_os_context_menus, kde_dolphin_service_menu, nautilus_python_extension, nemo_action,
     plan_linux_desktop_actions, plan_macos_quick_actions, register_default_file_associations,
-    rsrar_mime_xml, thunar_uca_snippet,
+    rsrar_mime_xml,
 };
 #[cfg(target_os = "linux")]
 pub use drag_out::prepare_linux_drag_uri_list;
@@ -29,11 +29,12 @@ pub use drag_out::{
     create_drag_session_dir, drag_staging_root, select_drag_mode, sweep_stale_drag_sessions,
 };
 pub use env_hygiene::{
-    app_config_dir, consume_secret_env, expand_user_path, is_distro_packaged,
-    resolve_secret_from_source, user_home_dir,
+    app_config_dir, consume_secret_env, expand_user_path, install_sigint_cancel_hook,
+    is_distro_packaged, resolve_secret_from_source, user_home_dir,
 };
 pub use live_edit::{
     LiveEditChangeEvent, LiveEditWatchHandle, open_path_in_default_app, start_live_edit_watch,
+    sweep_stale_live_edit_dirs,
 };
 #[cfg(target_os = "macos")]
 pub use power::current_thread_io_policy_macos;

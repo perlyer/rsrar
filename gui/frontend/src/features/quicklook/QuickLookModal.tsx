@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { ViewportRow } from "../../ipc/binaryViewport";
 import {
   type BinaryHeaderInfo,
@@ -9,8 +9,17 @@ import {
   previewInspectHeader,
   previewProtocolUrl,
 } from "../../ipc/client";
+import {
+  AUDIO_EXT_RE,
+  CODE_EXT_RE,
+  CSV_EXT_RE,
+  IMAGE_EXT_RE,
+  MARKDOWN_EXT_RE,
+  VIDEO_EXT_RE,
+} from "../../ipc/previewHelper";
 import { tr } from "../../stores/i18n";
-import { Badge, Button, Dialog, SegmentedControl, type SegmentedOption } from "../../ui/primitives";
+import { ArrowLeftIcon, ArrowRightIcon } from "../../ui/icons";
+import { Badge, Button, Dialog, IconButton, SegmentedControl, type SegmentedOption } from "../../ui/primitives";
 import { CsvTableView, formatHexDump, parseCsv } from "./HexAndCsvView";
 import { JsonTreeView } from "./JsonTreeView";
 import { SafeMarkdown } from "./SafeMarkdown";
@@ -18,12 +27,12 @@ import { SafeMarkdown } from "./SafeMarkdown";
 export interface QuickLookModalProps {
   sessionId: number;
   row: ViewportRow;
+  onPrev?: () => void;
+  onNext?: () => void;
   onClose: () => void;
 }
 
-type PreviewMode = "code" | "markdown" | "json" | "csv" | "text" | "hex" | "image";
-export const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp|ico|avif)$/i;
-export const CODE_EXT_RE = /\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml|yaml|yml|xml|css|html|sql|ini)$/i;
+type PreviewMode = "code" | "markdown" | "json" | "csv" | "text" | "hex" | "image" | "audio" | "video";
 
 export function QuickLookModal(props: QuickLookModalProps) {
   const [mode, setMode] = createSignal<PreviewMode>("text");
@@ -36,6 +45,23 @@ export function QuickLookModal(props: QuickLookModalProps) {
   const [exifTags, setExifTags] = createSignal<ExifTagDto[]>([]);
   const [zoom, setZoom] = createSignal(1);
   const [headerInfo, setHeaderInfo] = createSignal<BinaryHeaderInfo | null>(null);
+  let reqSeq = 0;
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft" && props.onPrev) {
+        e.preventDefault();
+        props.onPrev();
+      } else if (e.key === "ArrowRight" && props.onNext) {
+        e.preventDefault();
+        props.onNext();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
 
   const hexDump = createMemo(() => {
     const buf = rawBytes();
@@ -45,10 +71,18 @@ export function QuickLookModal(props: QuickLookModalProps) {
   const previewUrl = () => previewProtocolUrl(`/${props.sessionId}/${props.row.nodeId}`);
 
   createEffect(() => {
+    const seq = ++reqSeq;
+    const ac = new AbortController();
+    onCleanup(() => ac.abort());
+
+    const sid = props.sessionId;
+    const nodeId = props.row.nodeId;
     const name = props.row.name.toLowerCase();
+    const url = previewProtocolUrl(`/${sid}/${nodeId}`);
     setZoom(1);
     setRawBytes(null);
     setCodeHtml(null);
+    setCodeLang("");
     setJsonData(undefined);
     setCsvRows([]);
     setExifTags([]);
@@ -57,23 +91,45 @@ export function QuickLookModal(props: QuickLookModalProps) {
     if (IMAGE_EXT_RE.test(name)) {
       setMode("image");
       if (isTauri()) {
-        void previewInspectExif(props.sessionId, props.row.nodeId).then(setExifTags).catch(() => setExifTags([]));
+        void previewInspectExif(sid, nodeId)
+          .then((tags) => {
+            if (reqSeq === seq) setExifTags(tags);
+          })
+          .catch(() => {
+            if (reqSeq === seq) setExifTags([]);
+          });
       }
+      return;
+    }
+    if (AUDIO_EXT_RE.test(name)) {
+      setMode("audio");
+      return;
+    }
+    if (VIDEO_EXT_RE.test(name)) {
+      setMode("video");
       return;
     }
     if (!isTauri()) {
       setContent(tr("Preview is available inside the desktop app.", "Предпросмотр доступен внутри приложения."));
+      setMode("text");
       return;
     }
-    void previewInspectHeader(props.sessionId, props.row.nodeId).then(setHeaderInfo).catch(() => setHeaderInfo(null));
+    void previewInspectHeader(sid, nodeId)
+      .then((info) => {
+        if (reqSeq === seq) setHeaderInfo(info);
+      })
+      .catch(() => {
+        if (reqSeq === seq) setHeaderInfo(null);
+      });
 
     const dark = document.documentElement.getAttribute("data-theme") !== "light";
-    void fetch(previewUrl(), { headers: { Range: "bytes=0-65535" } })
+    void fetch(url, { headers: { Range: "bytes=0-65535" }, signal: ac.signal })
       .then(async (res) => {
         if (!res.ok) {
           throw new Error((await res.text()) || `HTTP ${res.status}`);
         }
         const buf = new Uint8Array(await res.arrayBuffer());
+        if (reqSeq !== seq) return;
         setRawBytes(buf);
         const text = new TextDecoder("utf-8").decode(buf);
         setContent(text);
@@ -81,7 +137,7 @@ export function QuickLookModal(props: QuickLookModalProps) {
           setMode("hex");
           return;
         }
-        if (name.endsWith(".md") || name.endsWith(".markdown")) {
+        if (MARKDOWN_EXT_RE.test(name)) {
           setMode("markdown");
         } else if (name.endsWith(".json")) {
           try {
@@ -90,30 +146,35 @@ export function QuickLookModal(props: QuickLookModalProps) {
           } catch {
             setMode("text");
           }
-        } else if (name.endsWith(".csv") || name.endsWith(".tsv")) {
+        } else if (CSV_EXT_RE.test(name)) {
           setCsvRows(parseCsv(text, name.endsWith(".tsv") ? "\t" : ","));
           setMode("csv");
         } else if (CODE_EXT_RE.test(name)) {
           try {
-            const hl = await previewHighlightCode(props.sessionId, props.row.nodeId, dark);
+            const hl = await previewHighlightCode(sid, nodeId, dark);
+            if (reqSeq !== seq) return;
             setCodeHtml(hl.html);
             setCodeLang(hl.language);
             setMode("code");
           } catch {
-            setMode("text");
+            if (reqSeq === seq) setMode("text");
           }
         } else {
           setMode("text");
         }
       })
-      .catch((e) => setContent(`${tr("Preview error", "Ошибка предпросмотра")}: ${String(e)}`));
+      .catch((e) => {
+        if (reqSeq !== seq || (e instanceof DOMException && e.name === "AbortError")) return;
+        setContent(`${tr("Preview error", "Ошибка предпросмотра")}: ${String(e)}`);
+      });
   });
 
   const modeOptions = createMemo<SegmentedOption<PreviewMode>[]>(() => {
-    if (mode() === "image") return [];
+    const m = mode();
+    if (m === "image" || m === "audio" || m === "video") return [];
     const list: SegmentedOption<PreviewMode>[] = [];
     if (codeHtml()) list.push({ value: "code", label: tr("Code", "Код") });
-    if (props.row.name.toLowerCase().endsWith(".md") || props.row.name.toLowerCase().endsWith(".markdown")) {
+    if (MARKDOWN_EXT_RE.test(props.row.name)) {
       list.push({ value: "markdown", label: "Markdown" });
     }
     if (jsonData() !== undefined) list.push({ value: "json", label: "JSON" });
@@ -135,6 +196,26 @@ export function QuickLookModal(props: QuickLookModalProps) {
       onClose={() => props.onClose()}
       headerExtra={
         <>
+          <Show when={props.onPrev || props.onNext}>
+            <div style={{ display: "inline-flex", "align-items": "center", gap: "2px" }}>
+              <IconButton
+                label={tr("Previous file (←)", "Предыдущий файл (←)")}
+                size="sm"
+                disabled={!props.onPrev}
+                onClick={() => props.onPrev?.()}
+              >
+                <ArrowLeftIcon size={13} />
+              </IconButton>
+              <IconButton
+                label={tr("Next file (→)", "Следующий файл (→)")}
+                size="sm"
+                disabled={!props.onNext}
+                onClick={() => props.onNext?.()}
+              >
+                <ArrowRightIcon size={13} />
+              </IconButton>
+            </div>
+          </Show>
           <Show when={codeLang() && mode() === "code"}><Badge>{codeLang()}</Badge></Show>
           <Show when={showBinaryBadge()}>
             <Badge>{headerInfo()!.kind} · {headerInfo()!.arch}</Badge>
@@ -198,6 +279,18 @@ export function QuickLookModal(props: QuickLookModalProps) {
                 </table>
               </div>
             </Show>
+          </div>
+        </Show>
+
+        <Show when={mode() === "audio"}>
+          <div class="ql-stage">
+            <audio controls src={previewUrl()} style={{ width: "min(520px, 90%)" }} />
+          </div>
+        </Show>
+
+        <Show when={mode() === "video"}>
+          <div class="ql-stage">
+            <video controls src={previewUrl()} style={{ "max-width": "100%", "max-height": "100%" }} />
           </div>
         </Show>
 

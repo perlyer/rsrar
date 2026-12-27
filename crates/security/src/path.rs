@@ -120,12 +120,20 @@ fn is_bidi_char(c: char) -> bool {
 }
 
 fn has_control_or_bidi(s: &str) -> bool {
-    s.chars()
-        .any(|c| c == '\0' || (c as u32) < 0x20 || is_bidi_char(c))
+    s.chars().any(is_control_char) || s.chars().any(is_bidi_char)
+}
+
+fn is_control_char(c: char) -> bool {
+    let code = c as u32;
+    code < 0x20 || (0x7F..=0x9F).contains(&code)
 }
 
 fn has_windows_drive_or_unc(s: &str) -> bool {
-    if s.starts_with(r"\\?\") || s.starts_with(r"\\.\") || s.starts_with("//") {
+    if s.starts_with(r"\\?\")
+        || s.starts_with(r"\\.\")
+        || s.starts_with(r"\\")
+        || s.starts_with("//")
+    {
         return true;
     }
     let bytes = s.as_bytes();
@@ -178,7 +186,7 @@ fn is_reserved_dos_device(segment: &str) -> bool {
 /// # Errors
 /// Returns [`CoreError::Security`] on any traversal, spoofing, device, or ADS violation.
 pub fn sanitize_archive_path(raw_decoded: &str) -> Result<SafeRelativePath, CoreError> {
-    if raw_decoded.chars().any(|c| c == '\0' || (c as u32) < 0x20) {
+    if raw_decoded.chars().any(is_control_char) {
         return Err(SecurityViolation::ControlCharInPath {
             path: raw_decoded.escape_debug().to_string(),
         }
@@ -194,19 +202,7 @@ pub fn sanitize_archive_path(raw_decoded: &str) -> Result<SafeRelativePath, Core
 
     let normalized: String = raw_decoded.nfc().collect();
 
-    if normalized.starts_with(r"\\?\")
-        || normalized.starts_with(r"\\.\")
-        || normalized.starts_with(r"\\")
-        || normalized.starts_with("//")
-    {
-        return Err(SecurityViolation::ForbiddenPrefix { path: normalized }.into());
-    }
-
-    let bytes = normalized.as_bytes();
-    if matches!(
-        (bytes.first(), bytes.get(1)),
-        (Some(letter), Some(b':')) if letter.is_ascii_alphabetic()
-    ) {
+    if has_windows_drive_or_unc(&normalized) {
         return Err(SecurityViolation::ForbiddenPrefix { path: normalized }.into());
     }
 
@@ -353,6 +349,19 @@ mod tests {
         assert!(!link.resolves_within_root("../../../escape.txt"));
         assert!(!link.resolves_within_root("/etc/passwd"));
         assert!(!link.resolves_within_root(r"C:\secret"));
+        assert!(!link.resolves_within_root(r"\\server\share\evil"));
+    }
+
+    #[test]
+    fn blocks_del_and_c1_control_chars() {
+        for bad in ["foo\x7fbar.txt", "foo\u{0085}bar.txt", "foo\u{009B}bar.txt"] {
+            assert!(matches!(
+                sanitize_archive_path(bad),
+                Err(CoreError::Security(
+                    SecurityViolation::ControlCharInPath { .. }
+                ))
+            ));
+        }
     }
 
     proptest! {

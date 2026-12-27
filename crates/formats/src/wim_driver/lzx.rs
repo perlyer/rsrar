@@ -12,12 +12,22 @@ pub fn decompress_lzx_chunk(
     out: &mut Vec<u8>,
 ) -> Result<(), CoreError> {
     let mut br = BitReader16::new(src);
-    let target = out.len().saturating_add(expected_len);
+    let chunk_start = out.len();
+    let target = chunk_start.saturating_add(expected_len);
     let (mut r0, mut r1, mut r2) = (1usize, 1usize, 1usize);
+    // WIM LZX delta-encodes Huffman code lengths across blocks within a chunk.
+    let mut main_lengths = vec![0u8; 496];
+    let mut len_lengths = vec![0u8; 249];
 
     while out.len() < target {
         let block_type = br.read_bits(3);
-        let block_size = br.read_bits(24) as usize;
+        // WIM LZX block size header: 1-bit flag (1 = default 32768, 0 = 16-bit custom size).
+        let is_default_size = br.read_bits(1) != 0;
+        let block_size = if is_default_size {
+            32_768
+        } else {
+            br.read_bits(16) as usize
+        };
         if block_size == 0 {
             break;
         }
@@ -57,10 +67,8 @@ pub fn decompress_lzx_chunk(
                 };
 
                 // 32 KiB window uses 30 position slots => 256 + 30*8 = 496 main symbols.
-                let mut main_lengths = vec![0u8; 496];
                 read_lzx_huffman_lengths(&mut br, &mut main_lengths, 0, 256)?;
                 read_lzx_huffman_lengths(&mut br, &mut main_lengths, 256, 496)?;
-                let mut len_lengths = vec![0u8; 249];
                 read_lzx_huffman_lengths(&mut br, &mut len_lengths, 0, 249)?;
 
                 let main_table = build_canonical_table(&main_lengths, 16)?;
@@ -89,7 +97,13 @@ pub fn decompress_lzx_chunk(
                                 .get(br.peek_bits(16) as usize)
                                 .copied()
                                 .unwrap_or(0);
-                            br.skip_bits(usize::from(le & 0x1F));
+                            let lbits = usize::from(le & 0x1F);
+                            if lbits == 0 {
+                                return Err(CoreError::CorruptData(
+                                    "invalid LZX length symbol".to_owned(),
+                                ));
+                            }
+                            br.skip_bits(lbits);
                             usize::from(le >> 5) + 9
                         } else {
                             len_hdr + 2
@@ -111,7 +125,13 @@ pub fn decompress_lzx_chunk(
                             {
                                 let hi = br.read_bits(extra_bits - 3) as usize;
                                 let ae = at.get(br.peek_bits(7) as usize).copied().unwrap_or(0);
-                                br.skip_bits(usize::from(ae & 0x1F));
+                                let abits = usize::from(ae & 0x1F);
+                                if abits == 0 {
+                                    return Err(CoreError::CorruptData(
+                                        "invalid LZX aligned symbol".to_owned(),
+                                    ));
+                                }
+                                br.skip_bits(abits);
                                 (hi << 3) | usize::from(ae >> 5)
                             } else {
                                 br.read_bits(extra_bits) as usize
@@ -122,7 +142,8 @@ pub fn decompress_lzx_chunk(
                             r0 = off;
                             off
                         };
-                        if offset == 0 || offset > out.len() {
+                        let produced = out.len().saturating_sub(chunk_start);
+                        if offset == 0 || offset > produced {
                             return Err(CoreError::CorruptData("LZX offset OOB".to_owned()));
                         }
                         let rem = block_end.saturating_sub(out.len());
@@ -153,11 +174,11 @@ fn read_lzx_huffman_lengths(
     for p in &mut pre {
         *p = u8::try_from(br.read_bits(4)).unwrap_or(0);
     }
-    let pre_table = build_canonical_table(&pre, 16)?;
+    let pre_table = build_canonical_table(&pre, 15)?;
     let mut i = start;
     while i < end {
         let e = pre_table
-            .get(br.peek_bits(16) as usize)
+            .get(br.peek_bits(15) as usize)
             .copied()
             .unwrap_or(0);
         let sym = e >> 5;
@@ -190,11 +211,22 @@ fn read_lzx_huffman_lengths(
             19 => {
                 let run = (br.read_bits(1) as usize) + 4;
                 let e2 = pre_table
-                    .get(br.peek_bits(16) as usize)
+                    .get(br.peek_bits(15) as usize)
                     .copied()
                     .unwrap_or(0);
-                br.skip_bits(usize::from(e2 & 0x1F));
+                let b2 = usize::from(e2 & 0x1F);
+                if b2 == 0 {
+                    return Err(CoreError::CorruptData(
+                        "invalid LZX pretree delta code".to_owned(),
+                    ));
+                }
+                br.skip_bits(b2);
                 let delta = u8::try_from(e2 >> 5).unwrap_or(0);
+                if delta > 16 {
+                    return Err(CoreError::CorruptData(
+                        "LZX pretree delta out of range".to_owned(),
+                    ));
+                }
                 let prev = lengths.get(i).copied().unwrap_or(0);
                 let val = (17 + prev).saturating_sub(delta) % 17;
                 for _ in 0..run {

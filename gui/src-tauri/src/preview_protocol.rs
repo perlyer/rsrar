@@ -73,9 +73,10 @@ pub fn try_handle_icon_request(
     state: &AppState,
     request: &Request<Vec<u8>>,
 ) -> Option<Response<Vec<u8>>> {
+    let origin = allowed_origin(request);
     if request.method() == tauri::http::Method::OPTIONS {
         return Some(
-            with_cors(Response::builder().status(StatusCode::NO_CONTENT))
+            with_cors(Response::builder().status(StatusCode::NO_CONTENT), origin)
                 .body(Vec::new())
                 .unwrap_or_default(),
         );
@@ -87,49 +88,95 @@ pub fn try_handle_icon_request(
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, "image/png")
                 .header(header::CACHE_CONTROL, "public, max-age=86400"),
+            origin,
         )
         .body(png)
         .unwrap_or_default(),
-        None => error_response(StatusCode::NOT_FOUND, "icon unavailable"),
+        None => error_response(StatusCode::NOT_FOUND, "icon unavailable", origin),
     };
     Some(resp)
 }
 
-/// Handles `rsrar-preview://localhost/{session_id}/{node_id}` requests with `Range` slicing.
+#[derive(Debug, Clone, Copy)]
+enum ByteRange {
+    /// `bytes=start-end` or `bytes=start-`
+    From { start: usize, end: Option<usize> },
+    /// `bytes=-suffix_len`
+    Suffix(usize),
+}
+
+fn parse_range_header(hdr: &str) -> Result<ByteRange, ()> {
+    let spec = hdr.trim().strip_prefix("bytes=").ok_or(())?;
+    if spec.contains(',') {
+        return Err(());
+    }
+    let (a, b) = spec.split_once('-').ok_or(())?;
+    let a = a.trim();
+    let b = b.trim();
+    if a.is_empty() {
+        let suffix = b.parse::<usize>().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        Ok(ByteRange::Suffix(suffix))
+    } else {
+        let start = a.parse::<usize>().map_err(|_| ())?;
+        let end = if b.is_empty() {
+            None
+        } else {
+            let e = b.parse::<usize>().map_err(|_| ())?;
+            if e < start {
+                return Err(());
+            }
+            Some(e)
+        };
+        Ok(ByteRange::From { start, end })
+    }
+}
+
+/// Handles `rsrar-preview://localhost/{session_id}/{node_id}` requests with RFC 9110 `Range` slicing.
 pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     if let Some(resp) = try_handle_icon_request(state, request) {
         return resp;
     }
+    let origin = allowed_origin(request);
     let path = request.uri().path();
     let mut parts = path.trim_start_matches('/').split('/');
     let (Some(sid_s), Some(nid_s)) = (parts.next(), parts.next()) else {
-        return error_response(StatusCode::BAD_REQUEST, "invalid preview URI");
+        return error_response(StatusCode::BAD_REQUEST, "invalid preview URI", origin);
     };
     let (Ok(session_id), Ok(node_id)) = (sid_s.parse::<u32>(), nid_s.parse::<u32>()) else {
-        return error_response(StatusCode::BAD_REQUEST, "invalid session or node id");
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid session or node id",
+            origin,
+        );
     };
 
-    let range_hdr = request
+    let parsed_range: Option<ByteRange> = match request
         .headers()
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
+    {
+        Some(raw) => match parse_range_header(raw) {
+            Ok(r) => Some(r),
+            Err(()) => {
+                return error_response(
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    "malformed Range header",
+                    origin,
+                );
+            }
+        },
+        None => None,
+    };
 
-    let parsed_range: Option<(usize, Option<usize>)> = range_hdr
-        .as_deref()
-        .and_then(|r| r.strip_prefix("bytes="))
-        .and_then(|spec| spec.split_once('-'))
-        .map(|(a, b)| {
-            let start = a.trim().parse::<usize>().unwrap_or(0);
-            let end = b.trim().parse::<usize>().ok();
-            (start, end)
-        });
-
-    let read_cap: u64 = parsed_range
-        .and_then(|(_, end)| end)
-        .map_or(64 * 1024 * 1024, |end| {
+    let read_cap: u64 = match parsed_range {
+        Some(ByteRange::From { end: Some(end), .. }) => {
             (end as u64).saturating_add(1).min(64 * 1024 * 1024)
-        });
+        }
+        _ => 64 * 1024 * 1024,
+    };
 
     let lookup_res: Result<
         (
@@ -169,7 +216,7 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
 
     let (reader, entry_idx, uncompressed_size, mime) = match lookup_res {
         Ok(v) => v,
-        Err(msg) => return error_response(StatusCode::NOT_FOUND, &msg),
+        Err(msg) => return error_response(StatusCode::NOT_FOUND, &msg, origin),
     };
 
     // Mutex guard is already dropped here so decompression never blocks navigation IPC.
@@ -177,30 +224,57 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
     if let Err(err) =
         reader.read_entry_stream(entry_idx, &mut bytes, Some(read_cap), &CancelToken::new())
     {
-        return error_response(StatusCode::NOT_FOUND, &err.to_string());
+        return error_response(StatusCode::NOT_FOUND, &err.to_string(), origin);
     }
     let total = uncompressed_size.max(bytes.len() as u64);
 
-    if let Some((raw_start, raw_end)) = parsed_range {
-        let start = raw_start.min(bytes.len());
-        let end_inc = raw_end
-            .unwrap_or_else(|| bytes.len().saturating_sub(1))
-            .min(bytes.len().saturating_sub(1));
-        if start <= end_inc && !bytes.is_empty() {
-            let slice = bytes.get(start..=end_inc).unwrap_or(&[]).to_vec();
+    if let Some(range) = parsed_range {
+        let resolved = match range {
+            ByteRange::From { start, end } => {
+                if start >= bytes.len() {
+                    None
+                } else {
+                    let end_inc = end
+                        .unwrap_or_else(|| bytes.len().saturating_sub(1))
+                        .min(bytes.len().saturating_sub(1));
+                    Some((start, end_inc))
+                }
+            }
+            ByteRange::Suffix(suffix) => {
+                if bytes.is_empty() {
+                    None
+                } else {
+                    let start = bytes.len().saturating_sub(suffix);
+                    Some((start, bytes.len() - 1))
+                }
+            }
+        };
+        let Some((start, end_inc)) = resolved else {
             return with_cors(
                 Response::builder()
-                    .status(StatusCode::PARTIAL_CONTENT)
-                    .header(header::CONTENT_TYPE, mime)
-                    .header(header::ACCEPT_RANGES, "bytes")
-                    .header(
-                        header::CONTENT_RANGE,
-                        format!("bytes {start}-{end_inc}/{total}"),
-                    ),
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{total}")),
+                origin,
             )
-            .body(slice)
-            .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error"));
-        }
+            .body(Vec::new())
+            .unwrap_or_default();
+        };
+        let slice = bytes.get(start..=end_inc).unwrap_or(&[]).to_vec();
+        return with_cors(
+            Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {start}-{end_inc}/{total}"),
+                ),
+            origin,
+        )
+        .body(slice)
+        .unwrap_or_else(|_| {
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error", origin)
+        });
     }
 
     with_cors(
@@ -208,14 +282,32 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, mime)
             .header(header::ACCEPT_RANGES, "bytes"),
+        origin,
     )
     .body(bytes)
-    .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error"))
+    .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error", origin))
 }
 
-fn with_cors(builder: tauri::http::response::Builder) -> tauri::http::response::Builder {
+fn allowed_origin(request: &Request<Vec<u8>>) -> &'static str {
+    let raw = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    match raw {
+        "http://tauri.localhost" => "http://tauri.localhost",
+        "http://localhost:1420" => "http://localhost:1420",
+        "https://tauri.localhost" => "https://tauri.localhost",
+        _ => "tauri://localhost",
+    }
+}
+
+fn with_cors(
+    builder: tauri::http::response::Builder,
+    origin: &'static str,
+) -> tauri::http::response::Builder {
     builder
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
         .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
         .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type")
         .header(
@@ -234,11 +326,19 @@ fn mime_for_name(name: &str) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("ico") => "image/x-icon",
+        Some("avif") => "image/avif",
         Some("svg") => "image/svg+xml",
         Some("mp4") => "video/mp4",
         Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
         Some("mp3") => "audio/mpeg",
         Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
+        Some("ogg") => "audio/ogg",
+        Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
         _ => "application/octet-stream",
     }
 }
@@ -264,11 +364,12 @@ fn parse_icon_route(path: &str) -> Option<String> {
     }
 }
 
-fn error_response(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
+fn error_response(status: StatusCode, msg: &str, origin: &'static str) -> Response<Vec<u8>> {
     with_cors(
         Response::builder()
             .status(status)
             .header(header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+        origin,
     )
     .body(msg.as_bytes().to_vec())
     .unwrap_or_default()

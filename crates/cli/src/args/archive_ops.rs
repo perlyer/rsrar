@@ -6,7 +6,7 @@ use clap::Args;
 use rsrar_core::{CompressOpts, ExtractOpts, OverwritePolicy, SecretSource, SmartExtractMode};
 
 use super::{CliIoPriority, CliOverwrite, CliSandbox};
-use crate::serializer::{parse_format_flag, parse_size_flag};
+use crate::serializer::{parse_format_flag, parse_method_flag, parse_size_flag};
 
 #[derive(Debug, Args)]
 pub struct ExtractArgs {
@@ -37,11 +37,17 @@ pub struct ExtractArgs {
     pub strip_components: u32,
 
     /// Conflict policy
-    #[arg(short = 'o', long = "overwrite", value_enum, env = "RSRAR_OVERWRITE")]
+    #[arg(
+        short = 'o',
+        long = "overwrite",
+        value_enum,
+        env = "RSRAR_OVERWRITE",
+        conflicts_with_all = ["yes", "no_clobber"]
+    )]
     pub overwrite: Option<CliOverwrite>,
 
     /// Always overwrite existing files
-    #[arg(short = 'y', long = "yes")]
+    #[arg(short = 'y', long = "yes", conflicts_with = "no_clobber")]
     pub yes: bool,
 
     /// Skip existing files
@@ -69,6 +75,10 @@ pub struct ExtractArgs {
     /// Memory quota (e.g., 512MiB, 2GiB)
     #[arg(long = "limit-mem", env = "RSRAR_LIMIT_MEM")]
     pub limit_mem: Option<String>,
+
+    /// I/O bandwidth limit (e.g., 50MiB, 100M)
+    #[arg(long = "limit-io", env = "RSRAR_LIMIT_IO")]
+    pub limit_io: Option<String>,
 
     /// Legacy filename encoding (`utf-8`, `cp866`, `windows-1251`, `shift-jis`, `gbk`)
     #[arg(short = 'E', long = "encoding", env = "RSRAR_ENCODING")]
@@ -101,6 +111,10 @@ pub struct ExtractArgs {
     /// Move source archive to OS Trash after successful extraction
     #[arg(long = "trash-source")]
     pub trash_source: bool,
+
+    /// Do not skip OS junk files (`.DS_Store`, `Thumbs.db`, `__MACOSX/`)
+    #[arg(long = "include-os-junk")]
+    pub include_os_junk: bool,
 
     /// Allow symlinks pointing outside extraction root
     #[arg(long = "allow-unsafe-links")]
@@ -153,14 +167,14 @@ impl ExtractArgs {
             exclude_globs: self.exclude.clone(),
             threads: self.threads,
             limit_mem_bytes: self.limit_mem.as_deref().and_then(parse_size_flag),
-            limit_io_bps: None,
+            limit_io_bps: self.limit_io.as_deref().and_then(parse_size_flag),
             encoding: self.encoding.clone(),
             secret_source,
             keyfile: self.keyfile.clone(),
             sandbox: self.sandbox.into(),
             preserve_motw: !self.no_preserve_motw,
             trash_source: self.trash_source,
-            skip_os_junk: true,
+            skip_os_junk: !self.include_os_junk,
             allow_unsafe_links: self.allow_unsafe_links,
             io_priority: self.io_priority.into(),
         }
@@ -176,6 +190,10 @@ pub struct CompressArgs {
     /// Compression level (0 = Store, 1..22)
     #[arg(short = 'l', long = "level", env = "RSRAR_LEVEL")]
     pub level: Option<u8>,
+
+    /// Explicit compression method (`store`, `deflate`, `bzip2`, `lzma`, `lzma2`, `zstd`, `lz4`, `brotli`, `ppmd`)
+    #[arg(short = 'm', long = "method")]
+    pub method: Option<String>,
 
     /// Dictionary size (`64MiB`)
     #[arg(long = "dict")]
@@ -213,9 +231,21 @@ pub struct CompressArgs {
     #[arg(short = 'T', short_alias = 'j', long = "threads", default_value_t = 0)]
     pub threads: u32,
 
+    /// Memory quota (e.g., 512MiB, 2GiB)
+    #[arg(long = "limit-mem", env = "RSRAR_LIMIT_MEM")]
+    pub limit_mem: Option<String>,
+
+    /// I/O bandwidth limit (e.g., 50MiB, 100M)
+    #[arg(long = "limit-io", env = "RSRAR_LIMIT_IO")]
+    pub limit_io: Option<String>,
+
     /// Enable archive encryption
     #[arg(short = 'e', long = "encrypt")]
     pub encrypt: bool,
+
+    /// Explicitly enable header encryption (default)
+    #[arg(long = "encrypt-headers", conflicts_with = "no_encrypt_headers")]
+    pub encrypt_headers: bool,
 
     /// Disable header encryption (where optional)
     #[arg(long = "no-encrypt-headers")]
@@ -236,6 +266,18 @@ pub struct CompressArgs {
     /// Optional 2FA keyfile for `.rsrar` containers
     #[arg(short = 'k', long = "keyfile", env = "RSRAR_KEYFILE")]
     pub keyfile: Option<PathBuf>,
+
+    /// Store symlinks as symlink entries instead of dereferencing
+    #[arg(long = "preserve-symlinks")]
+    pub preserve_symlinks: bool,
+
+    /// Do not preserve Unix file permissions inside the archive
+    #[arg(long = "no-preserve-permissions")]
+    pub no_preserve_permissions: bool,
+
+    /// Optional archive comment
+    #[arg(long = "comment")]
+    pub comment: Option<String>,
 
     /// Move input files to OS Trash after successful creation
     #[arg(long = "trash-source")]
@@ -267,7 +309,7 @@ impl CompressArgs {
         CompressOpts {
             format: self.format.as_deref().and_then(parse_format_flag),
             level: self.level,
-            method: None,
+            method: self.method.as_deref().and_then(parse_method_flag),
             dict_bytes: self.dict.as_deref().and_then(parse_size_flag),
             solid_bytes: self.solid.as_deref().and_then(parse_size_flag),
             split_bytes: self.split.as_deref().and_then(parse_size_flag),
@@ -277,16 +319,16 @@ impl CompressArgs {
             include_globs: self.include.clone(),
             exclude_globs: self.exclude.clone(),
             threads: self.threads,
-            limit_mem_bytes: None,
-            limit_io_bps: None,
+            limit_mem_bytes: self.limit_mem.as_deref().and_then(parse_size_flag),
+            limit_io_bps: self.limit_io.as_deref().and_then(parse_size_flag),
             encrypt: self.encrypt,
-            encrypt_headers: !self.no_encrypt_headers,
+            encrypt_headers: !self.no_encrypt_headers || self.encrypt_headers,
             secret_source,
             keyfile: self.keyfile.clone(),
-            preserve_symlinks: false,
-            preserve_permissions: true,
+            preserve_symlinks: self.preserve_symlinks,
+            preserve_permissions: !self.no_preserve_permissions,
             trash_source: self.trash_source,
-            comment: None,
+            comment: self.comment.clone(),
             io_priority: self.io_priority.into(),
         }
     }

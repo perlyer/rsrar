@@ -138,16 +138,30 @@ pub fn inspect_image_metadata(bytes: &[u8]) -> Vec<ExifTagDto> {
         tags.push(tag("Dimensions", format!("{w} × {h} px")));
     } else if bytes.len() >= 30 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         tags.push(tag("Format", "WebP"));
-        if bytes.get(12..16) == Some(b"VP8X") {
-            let w = (u32::from(bytes.get(24).copied().unwrap_or(0))
-                | (u32::from(bytes.get(25).copied().unwrap_or(0)) << 8)
-                | (u32::from(bytes.get(26).copied().unwrap_or(0)) << 16))
-                + 1;
-            let h = (u32::from(bytes.get(27).copied().unwrap_or(0))
-                | (u32::from(bytes.get(28).copied().unwrap_or(0)) << 8)
-                | (u32::from(bytes.get(29).copied().unwrap_or(0)) << 16))
-                + 1;
-            tags.push(tag("Dimensions", format!("{w} × {h} px")));
+        match bytes.get(12..16) {
+            Some(b"VP8X") => {
+                let w = (u32::from(bytes.get(24).copied().unwrap_or(0))
+                    | (u32::from(bytes.get(25).copied().unwrap_or(0)) << 8)
+                    | (u32::from(bytes.get(26).copied().unwrap_or(0)) << 16))
+                    + 1;
+                let h = (u32::from(bytes.get(27).copied().unwrap_or(0))
+                    | (u32::from(bytes.get(28).copied().unwrap_or(0)) << 8)
+                    | (u32::from(bytes.get(29).copied().unwrap_or(0)) << 16))
+                    + 1;
+                tags.push(tag("Dimensions", format!("{w} × {h} px")));
+            }
+            Some(b"VP8 ") if bytes.get(23..26) == Some(&[0x9D, 0x01, 0x2A]) => {
+                let w = read_le_u16(bytes, 26) & 0x3FFF;
+                let h = read_le_u16(bytes, 28) & 0x3FFF;
+                tags.push(tag("Dimensions", format!("{w} × {h} px")));
+            }
+            Some(b"VP8L") if bytes.get(20) == Some(&0x2F) => {
+                let bits = read_u32(bytes, 21, true);
+                let w = (bits & 0x3FFF) + 1;
+                let h = ((bits >> 14) & 0x3FFF) + 1;
+                tags.push(tag("Dimensions", format!("{w} × {h} px")));
+            }
+            _ => {}
         }
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
         tags.push(tag("Format", "JPEG"));
@@ -165,10 +179,21 @@ fn tag(k: &str, v: impl Into<String>) -> ExifTagDto {
 
 fn parse_jpeg_exif(bytes: &[u8], out: &mut Vec<ExifTagDto>) {
     let mut pos = 2usize;
-    while let (Some(&0xFF), Some(&marker)) = (bytes.get(pos), bytes.get(pos + 1)) {
-        pos += 2;
+    while bytes.get(pos) == Some(&0xFF) {
+        // Skip JPEG 0xFF fill bytes before marker.
+        while bytes.get(pos) == Some(&0xFF) {
+            pos += 1;
+        }
+        let Some(&marker) = bytes.get(pos) else {
+            break;
+        };
+        pos += 1;
         if marker == 0xD9 || marker == 0xDA {
             break;
+        }
+        // Standalone restart markers (0xD0..=0xD7) and TEM (0x01) carry no length field.
+        if (0xD0..=0xD7).contains(&marker) || marker == 0x01 || marker == 0x00 {
+            continue;
         }
         let seg_len = usize::from(read_be_u16(bytes, pos));
         if seg_len < 2 || pos + seg_len > bytes.len() {

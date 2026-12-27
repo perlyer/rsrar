@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use rsrar_core::IoPriority;
-use rsrar_scheduler::{TaskSnapshot, TaskStatus, encode_queue_binary_frame};
+use rsrar_scheduler::{TaskStatus, encode_queue_binary_frame};
 use tauri::Manager;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
@@ -26,11 +26,6 @@ pub fn task_control(state: tauri::State<'_, AppState>, task_id: String, action: 
         "clear_finished" => state.queue.clear_finished(),
         _ => {}
     }
-}
-
-#[tauri::command]
-pub fn queue_snapshot(state: tauri::State<'_, AppState>) -> Vec<TaskSnapshot> {
-    state.queue.snapshots()
 }
 
 /// Creates or focuses the compact floating `quick-progress` mini window (`quick-progress.html`).
@@ -64,10 +59,18 @@ pub fn open_quick_progress_window(app: tauri::AppHandle) -> Result<(), String> {
 /// updating native Dock/Taskbar progress bars and tray tooltip.
 #[tauri::command]
 pub fn subscribe_queue_channel(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     channel: Channel,
 ) {
+    let win_label = window.label().to_owned();
+    let my_gen = {
+        let mut gens = state.queue_sub_gens.lock();
+        let entry = gens.entry(win_label.clone()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
+    };
     let queue = Arc::clone(&state.queue);
     let is_russian = Arc::clone(&state.is_russian);
     tauri::async_runtime::spawn(async move {
@@ -76,6 +79,16 @@ pub fn subscribe_queue_channel(
         let mut last_frame: Option<Vec<u8>> = None;
 
         loop {
+            let current_gen = app
+                .state::<AppState>()
+                .queue_sub_gens
+                .lock()
+                .get(&win_label)
+                .copied()
+                .unwrap_or(0);
+            if current_gen != my_gen {
+                break;
+            }
             let snapshots = queue.snapshots();
             let active = snapshots.iter().find(|t| t.status == TaskStatus::Running);
             let paused = snapshots.iter().find(|t| t.status == TaskStatus::Paused);

@@ -75,13 +75,28 @@ impl ContainerHeader {
     /// Creates a new header populated with CSPRNG salt and nonce prefix.
     ///
     /// # Errors
-    /// Returns [`CoreError::Internal`] if the OS CSPRNG fails.
+    /// Returns [`CoreError::InvalidArgument`] if parameters are out of bounds,
+    /// or [`CoreError::Internal`] if the OS CSPRNG fails.
     pub fn new_random(
         cipher: CipherId,
         flags: u8,
         argon2: Argon2Params,
         chunk_size: u32,
     ) -> Result<Self, CoreError> {
+        let clamped_chunk = chunk_size.max(4096);
+        if clamped_chunk > 64 * 1024 * 1024 {
+            return Err(CoreError::InvalidArgument(format!(
+                "invalid .rsrar chunk size: {clamped_chunk}"
+            )));
+        }
+        if !(8..=2_097_152).contains(&argon2.m_cost_kib)
+            || !(1..=32).contains(&argon2.t_cost)
+            || !(1..=64).contains(&argon2.p_cost)
+        {
+            return Err(CoreError::InvalidArgument(
+                "invalid .rsrar Argon2id parameters".to_owned(),
+            ));
+        }
         let mut salt = [0u8; 32];
         let mut nonce_prefix = [0u8; 8];
         getrandom::fill(&mut salt)
@@ -92,7 +107,7 @@ impl ContainerHeader {
             cipher,
             flags,
             argon2,
-            chunk_size: chunk_size.max(4096),
+            chunk_size: clamped_chunk,
             salt,
             nonce_prefix,
         })
@@ -364,14 +379,15 @@ mod tests {
         let mut hdr = ContainerHeader::new_random(
             CipherId::ChaCha20Poly1305,
             0,
-            Argon2Params {
-                m_cost_kib: u32::MAX,
-                t_cost: 3,
-                p_cost: 4,
-            },
+            Argon2Params::fast_test(),
             4096,
         )
         .unwrap();
+        hdr.argon2 = Argon2Params {
+            m_cost_kib: u32::MAX,
+            t_cost: 3,
+            p_cost: 4,
+        };
         assert!(ContainerHeader::decode(&hdr.encode()).is_err());
         hdr.argon2 = Argon2Params {
             m_cost_kib: 1024,
@@ -385,5 +401,34 @@ mod tests {
             p_cost: 128,
         };
         assert!(ContainerHeader::decode(&hdr.encode()).is_err());
+        assert!(
+            ContainerHeader::new_random(
+                CipherId::ChaCha20Poly1305,
+                0,
+                Argon2Params {
+                    m_cost_kib: u32::MAX,
+                    t_cost: 3,
+                    p_cost: 4,
+                },
+                4096,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_unauthenticated_trailing_garbage_and_truncated_meta() {
+        let mut sealed = roundtrip_bytes(CipherId::ChaCha20Poly1305, b"hello", 4096, false);
+        sealed.push(0xAA);
+        let pw = SecretPassword::from_bytes(b"correct horse battery staple".to_vec());
+        let mut dec = RsrarDecryptReader::open(&sealed[..], &pw, None).unwrap();
+        let mut out = Vec::new();
+        assert!(dec.read_to_end(&mut out).is_err());
+
+        let trunc_meta = &sealed[..HEADER_SIZE + 2];
+        assert!(matches!(
+            RsrarDecryptReader::open(trunc_meta, &pw, None),
+            Err(CoreError::CorruptData(_))
+        ));
     }
 }

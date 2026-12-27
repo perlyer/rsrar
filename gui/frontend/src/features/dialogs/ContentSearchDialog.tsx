@@ -5,7 +5,7 @@ import { Badge, Button, Dialog } from "../../ui/primitives";
 
 export function ContentSearchDialog(props: {
   sessionId: number;
-  onSelectPath?: (path: string) => void;
+  onSelectHit?: (hit: ContentSearchHit) => void;
   onClose: () => void;
 }) {
   const [pattern, setPattern] = createSignal("");
@@ -61,10 +61,10 @@ export function ContentSearchDialog(props: {
             {(h) => (
               <div
                 class="search-hit"
-                style={{ cursor: props.onSelectPath ? "pointer" : "default" }}
+                style={{ cursor: props.onSelectHit ? "pointer" : "default" }}
                 onClick={() => {
-                  if (props.onSelectPath) {
-                    props.onSelectPath(h.path);
+                  if (props.onSelectHit) {
+                    props.onSelectHit(h);
                     props.onClose();
                   }
                 }}

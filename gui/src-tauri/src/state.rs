@@ -3,14 +3,32 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use rsrar_core::{ArchiveReader, StorageBackend, TaintOrigin};
 use rsrar_crypto::{PasswordProfile, SecretPassword};
 use rsrar_os_integration::{LiveEditWatchHandle, PowerCountdownHandle, app_config_dir};
 use rsrar_scheduler::TaskQueue;
-use rsrar_vfs::ArchiveIndex;
+use rsrar_vfs::{ArchiveIndex, EncodingId, SortField};
+
+/// Cache key identifying a sorted/filtered directory view inside an [`ArchiveSession`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewportCacheKey {
+    pub dir_node: u32,
+    pub filter: String,
+    pub sort_field: SortField,
+    pub ascending: bool,
+    pub encoding: EncodingId,
+}
+
+/// Cached sorted node IDs and precomputed byte totals for O(limit) viewport scrolling.
+pub struct ViewportCache {
+    pub key: ViewportCacheKey,
+    pub view_ids: Vec<u32>,
+    pub total_uncompressed: u64,
+    pub total_compressed: u64,
+}
 
 /// Open archive session held exclusively in Rust memory.
 pub struct ArchiveSession {
@@ -21,6 +39,7 @@ pub struct ArchiveSession {
     pub reader: Arc<dyn ArchiveReader>,
     pub password: Option<SecretPassword>,
     pub index: ArchiveIndex,
+    pub viewport_cache: Option<ViewportCache>,
     pub taint: Option<TaintOrigin>,
     pub is_solid: bool,
     pub is_encrypted: bool,
@@ -42,9 +61,11 @@ pub struct AppState {
     pub is_russian: Arc<AtomicBool>,
     pub sessions: Mutex<HashMap<u32, ArchiveSession>>,
     pub queue: Arc<TaskQueue>,
+    pub queue_sub_gens: Mutex<HashMap<String, u64>>,
+    pub power_waiter_gen: Arc<AtomicU64>,
     pub live_watchers: Mutex<Vec<LiveEditEntry>>,
     pub vault_profiles: Mutex<Vec<PasswordProfile>>,
-    pub power_countdown: Mutex<Option<PowerCountdownHandle>>,
+    pub power_countdown: Arc<Mutex<Option<PowerCountdownHandle>>>,
     pub pending_open_paths: Mutex<Vec<String>>,
     pub icon_cache: Mutex<HashMap<String, Vec<u8>>>,
     #[cfg(target_os = "linux")]
@@ -61,9 +82,11 @@ impl Default for AppState {
             is_russian: Arc::new(AtomicBool::new(ru)),
             sessions: Mutex::new(HashMap::new()),
             queue: Arc::new(TaskQueue::new()),
+            queue_sub_gens: Mutex::new(HashMap::new()),
+            power_waiter_gen: Arc::new(AtomicU64::new(0)),
             live_watchers: Mutex::new(Vec::new()),
             vault_profiles: Mutex::new(load_saved_vault_profiles()),
-            power_countdown: Mutex::new(None),
+            power_countdown: Arc::new(Mutex::new(None)),
             pending_open_paths: Mutex::new(Vec::new()),
             icon_cache: Mutex::new(HashMap::new()),
             #[cfg(target_os = "linux")]

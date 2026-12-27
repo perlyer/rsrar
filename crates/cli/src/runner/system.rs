@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use clap::CommandFactory;
 use clap_complete::Shell;
 use rsrar_core::{CancelToken, CoreError, ExitCode};
+use rsrar_crypto::SecretPassword;
 use rsrar_os_integration::{
     app_config_dir, install_os_context_menus, is_distro_packaged,
     register_default_file_associations, user_home_dir,
@@ -22,6 +23,7 @@ use crate::updater::{DEFAULT_GITHUB_URL, check_for_updates};
 pub(super) fn cmd_remote(
     cli: &Cli,
     args: &RemoteArgs,
+    env_pw: Option<SecretPassword>,
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
     match args.action.as_str() {
@@ -35,7 +37,7 @@ pub(super) fn cmd_remote(
                 keyfile: None,
                 archive: args.url.clone(),
             };
-            cmd_list(cli, &la, None, cancel)
+            cmd_list(cli, &la, env_pw, cancel)
         }
         "i" | "info" => {
             let ia = InfoArgs {
@@ -44,7 +46,7 @@ pub(super) fn cmd_remote(
                 keyfile: None,
                 archive: args.url.clone(),
             };
-            cmd_info(cli, &ia, None, cancel)
+            cmd_info(cli, &ia, env_pw, cancel)
         }
         "x" | "extract" => {
             let ea = ExtractArgs {
@@ -60,6 +62,7 @@ pub(super) fn cmd_remote(
                 exclude: Vec::new(),
                 threads: 0,
                 limit_mem: None,
+                limit_io: None,
                 encoding: None,
                 password_stdin: false,
                 password_fd: None,
@@ -68,12 +71,13 @@ pub(super) fn cmd_remote(
                 sandbox: crate::args::CliSandbox::Auto,
                 no_preserve_motw: false,
                 trash_source: false,
+                include_os_junk: false,
                 allow_unsafe_links: false,
                 io_priority: crate::args::CliIoPriority::Normal,
                 archives: vec![PathBuf::from(&args.url)],
                 inner_paths: args.inner_paths.clone(),
             };
-            cmd_extract(cli, &ea, None, cancel)
+            cmd_extract(cli, &ea, env_pw, cancel)
         }
         "cat" => {
             let ca = CatArgs {
@@ -84,7 +88,7 @@ pub(super) fn cmd_remote(
                 archive: args.url.clone(),
                 paths: args.inner_paths.clone(),
             };
-            cmd_cat(&ca, None, cancel)
+            cmd_cat(&ca, env_pw, cancel)
         }
         other => Err(CoreError::InvalidArgument(format!(
             "unknown remote action: {other}"
@@ -161,7 +165,8 @@ pub(super) fn cmd_config(cli: &Cli, args: &ConfigArgs) -> Result<ExitCode, CoreE
         "install-desktop-actions" => {
             let home = user_home_dir()
                 .ok_or_else(|| CoreError::Io(io::Error::other("HOME / USERPROFILE unset")))?;
-            let files = install_os_context_menus(&home, "rsrar-gui")?;
+            let gui_bin = resolve_sibling_gui_binary();
+            let files = install_os_context_menus(&home, &gui_bin)?;
             for f in files {
                 println!("installed {}", f.display());
             }
@@ -169,11 +174,9 @@ pub(super) fn cmd_config(cli: &Cli, args: &ConfigArgs) -> Result<ExitCode, CoreE
         }
         "register-associations" => {
             let home = user_home_dir();
-            let count = register_default_file_associations(
-                "dev.rsrar.desktop",
-                "rsrar-gui",
-                home.as_deref(),
-            )?;
+            let gui_bin = resolve_sibling_gui_binary();
+            let count =
+                register_default_file_associations("dev.rsrar.desktop", &gui_bin, home.as_deref())?;
             println!("registered default handler for {count} archive types");
             Ok(ExitCode::Ok)
         }
@@ -181,6 +184,23 @@ pub(super) fn cmd_config(cli: &Cli, args: &ConfigArgs) -> Result<ExitCode, CoreE
             "unknown config action: {other}"
         ))),
     }
+}
+
+fn resolve_sibling_gui_binary() -> String {
+    let exe_name = if cfg!(windows) {
+        "rsrar-gui.exe"
+    } else {
+        "rsrar-gui"
+    };
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(exe_name);
+        if sibling.is_file() {
+            return sibling.to_string_lossy().into_owned();
+        }
+    }
+    exe_name.to_owned()
 }
 
 pub(super) fn cmd_update(cli: &Cli, args: &UpdateArgs) -> Result<ExitCode, CoreError> {

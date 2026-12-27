@@ -42,9 +42,12 @@ pub fn scan_tar_stream<R: Read>(
             EntryKind::Symlink { raw_target: target }
         } else if entry_type.is_hard_link() {
             EntryKind::Hardlink { target_index: 0 }
-        } else {
+        } else if entry_type.is_file() {
             summary.file_count = summary.file_count.saturating_add(1);
             EntryKind::File
+        } else {
+            idx = idx.saturating_add(1);
+            continue;
         };
         let mtime = header.mtime().ok().map(|t| i128::from(t) * 1_000_000_000);
         let mode = header.mode().ok();
@@ -114,7 +117,7 @@ pub fn extract_tar_stream<R: Read>(
                     let target = String::from_utf8_lossy(&link).into_owned();
                     extractor.queue_hardlink(&decoded, &target)?;
                 }
-            } else {
+            } else if entry_type.is_file() {
                 progress.on_entry_start(idx, &decoded, size);
                 let meta_entry = ArchiveEntry {
                     index: idx,
@@ -293,12 +296,6 @@ impl<W: Write + Send + 'static> ArchiveWriter for TarStreamWriter<W> {
             self.summary.bytes_input = self.summary.bytes_input.saturating_add(size);
         }
         Ok(())
-    }
-
-    fn set_comment(&mut self, _comment: &str) -> Result<(), CoreError> {
-        Err(CoreError::Unsupported(
-            "TAR format does not support archive comments".to_owned(),
-        ))
     }
 
     fn finish(self: Box<Self>, cancel: &CancelToken) -> Result<WriteSummary, CoreError> {

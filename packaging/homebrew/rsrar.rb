@@ -1,7 +1,7 @@
 class Rsrar < Formula
   desc "Fast, pure-Rust, zero-trust cross-platform archive manager"
   homepage "https://github.com/perlyer/rsrar"
-  version "0.1.1"
+  version "0.1.2"
   license any_of: ["MIT", "Apache-2.0"]
 
   def install

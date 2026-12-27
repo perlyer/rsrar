@@ -11,6 +11,7 @@ import {
   describeFileType,
   formatBytes,
   formatDateTime,
+  getUiScale,
   methodLabel,
 } from "../../ipc/formatters";
 import { modKey } from "../../ipc/client";
@@ -62,9 +63,26 @@ export function VirtualTable(props: VirtualTableProps) {
     const closeMenu = () => setCtxMenu(null);
     window.addEventListener("mousedown", closeMenu);
     window.addEventListener("blur", closeMenu);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && ctxMenu()) {
+        e.stopPropagation();
+        closeMenu();
+      }
+    };
+    window.addEventListener("keydown", onEsc, true);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && scroller) {
+      ro = new ResizeObserver(() => {
+        if (scroller) setViewportH(scroller.clientHeight || 520);
+      });
+      ro.observe(scroller);
+      setViewportH(scroller.clientHeight || 520);
+    }
     onCleanup(() => {
       window.removeEventListener("mousedown", closeMenu);
       window.removeEventListener("blur", closeMenu);
+      window.removeEventListener("keydown", onEsc, true);
+      ro?.disconnect();
     });
   });
 
@@ -87,7 +105,7 @@ export function VirtualTable(props: VirtualTableProps) {
 
   createEffect(
     on(
-      () => [props.totalRows, props.sortField, props.sortAsc, props.filterText],
+      () => [props.totalRows, props.sortField, props.sortAsc, props.filterText, rh()],
       () => {
         lastRangeOffset = -1;
         lastRangeLimit = -1;
@@ -98,15 +116,38 @@ export function VirtualTable(props: VirtualTableProps) {
 
   const handleScroll = () => {
     if (!scroller) return;
+    if (ctxMenu()) setCtxMenu(null);
     const h = scroller.clientHeight || 520;
     setViewportH(h);
     const first = scrollTopToRow(scroller.scrollTop, rh(), metrics(), props.totalRows);
-    const offset = Math.max(0, first - 10);
-    const limit = Math.min(256, Math.ceil(h / rh()) + 40);
+    const visibleCount = Math.max(1, Math.ceil(h / rh()));
+    const maxOffset = Math.max(0, props.totalRows - visibleCount);
+    const maxScrollTop = Math.max(1, metrics().scrollHeight - h);
+    // At the bottom of scaled spacers (>16M px), snap offset precisely so the final row is reachable.
+    const isNearBottom = scroller.scrollTop >= maxScrollTop - 2;
+    const offset = isNearBottom
+      ? Math.max(0, props.totalRows - Math.min(256, visibleCount + 40))
+      : Math.min(maxOffset, Math.max(0, first - 10));
+    const limit = Math.min(256, visibleCount + 40);
     if (offset === lastRangeOffset && limit === lastRangeLimit) return;
     lastRangeOffset = offset;
     lastRangeLimit = limit;
     props.onRangeChange(offset, limit);
+  };
+
+  const scrollRowIntoView = (rowIdxInSlice: number) => {
+    if (!scroller) return;
+    const h = scroller.clientHeight || viewportH();
+    const headerH = 28;
+    const visibleH = Math.max(rh(), h - headerH);
+    const absRow = props.startRow + rowIdxInSlice;
+    const rowTopPx = (absRow * rh()) / Math.max(0.0001, metrics().scale) + (props.showParentRow ? rh() : 0);
+    const rowBottomPx = rowTopPx + rh();
+    if (rowTopPx < scroller.scrollTop) {
+      scroller.scrollTop = Math.max(0, rowTopPx);
+    } else if (rowBottomPx > scroller.scrollTop + visibleH) {
+      scroller.scrollTop = Math.max(0, rowBottomPx - visibleH);
+    }
   };
 
   const handleRowPointerDown = (e: PointerEvent, row: ViewportRow) => {
@@ -144,9 +185,10 @@ export function VirtualTable(props: VirtualTableProps) {
     if (e.button !== 0 || !scroller) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest(".vt-header")) return;
+    const s = getUiScale();
     const rect = scroller.getBoundingClientRect();
-    const x = e.clientX - rect.left + scroller.scrollLeft;
-    const y = e.clientY - rect.top + scroller.scrollTop - 28;
+    const x = (e.clientX - rect.left) / s + scroller.scrollLeft;
+    const y = (e.clientY - rect.top) / s + scroller.scrollTop - 28;
     const additive = e.metaKey || e.ctrlKey || e.shiftKey;
     marqueeStart = { x, y, additive, baseIds: additive ? new Set(props.selectedIds) : new Set() };
     if (!additive) props.onSelect([]);
@@ -162,16 +204,17 @@ export function VirtualTable(props: VirtualTableProps) {
       return;
     }
     if (marqueeStart && scroller) {
+      const s = getUiScale();
       const rect = scroller.getBoundingClientRect();
-      const cx = e.clientX - rect.left + scroller.scrollLeft;
-      const cy = e.clientY - rect.top + scroller.scrollTop - 28;
+      const cx = (e.clientX - rect.left) / s + scroller.scrollLeft;
+      const cy = (e.clientY - rect.top) / s + scroller.scrollTop - 28;
       const x = Math.min(marqueeStart.x, cx);
       const y = Math.min(marqueeStart.y, cy);
       const w = Math.abs(cx - marqueeStart.x);
       const h = Math.abs(cy - marqueeStart.y);
       setMarquee({ x, y, w, h });
 
-      const layerTop = (props.startRow * rh()) / Math.max(0.0001, metrics().scale);
+      const layerTop = layerOffsetY();
       const parentShift = props.showParentRow && props.startRow === 0 ? rh() : 0;
       const next = new Set(marqueeStart.baseIds);
       for (let i = 0; i < props.rows.length; i++) {
@@ -189,6 +232,11 @@ export function VirtualTable(props: VirtualTableProps) {
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Backspace" && props.showParentRow) {
+      e.preventDefault();
+      props.onGoUp();
+      return;
+    }
     const list = props.rows;
     if (list.length === 0) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
@@ -198,29 +246,48 @@ export function VirtualTable(props: VirtualTableProps) {
     }
     const activeId = Array.from(props.selectedIds)[0];
     const idx = list.findIndex((r) => r.nodeId === activeId);
-    if (e.key === "ArrowDown") {
+    const pageStep = Math.max(1, Math.floor((viewportH() - 28) / rh()));
+    if (e.key === "ArrowDown" || e.key === "PageDown") {
       e.preventDefault();
-      const next = list[Math.min(list.length - 1, idx < 0 ? 0 : idx + 1)];
+      const step = e.key === "PageDown" ? pageStep : 1;
+      const nextIdx = Math.min(list.length - 1, idx < 0 ? 0 : idx + step);
+      const next = list[nextIdx];
       if (next) {
         props.onSelect([next.nodeId]);
         setAnchorNodeId(next.nodeId);
+        scrollRowIntoView(nextIdx);
       }
-    } else if (e.key === "ArrowUp") {
+    } else if (e.key === "ArrowUp" || e.key === "PageUp") {
       e.preventDefault();
-      const prev = list[Math.max(0, idx < 0 ? 0 : idx - 1)];
+      const step = e.key === "PageUp" ? pageStep : 1;
+      const prevIdx = Math.max(0, idx < 0 ? 0 : idx - step);
+      const prev = list[prevIdx];
       if (prev) {
         props.onSelect([prev.nodeId]);
         setAnchorNodeId(prev.nodeId);
+        scrollRowIntoView(prevIdx);
       }
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      if (scroller) scroller.scrollTop = 0;
+      props.onRangeChange(0, Math.min(256, Math.ceil(viewportH() / rh()) + 40));
+      if (props.startRow === 0 && list[0]) {
+        props.onSelect([list[0].nodeId]);
+        setAnchorNodeId(list[0].nodeId);
+      }
+    } else if (e.key === "End") {
+      e.preventDefault();
+      if (scroller) scroller.scrollTop = metrics().scrollHeight;
+      const visible = Math.max(1, Math.ceil(viewportH() / rh()));
+      props.onRangeChange(Math.max(0, props.totalRows - visible), visible);
     } else if (e.key === "Enter" && idx >= 0) {
       e.preventDefault();
       props.onOpenRow(list[idx]);
-    } else if (e.key === "Backspace" && props.showParentRow) {
-      e.preventDefault();
-      props.onGoUp();
     } else if (e.key === " " && idx >= 0) {
       e.preventDefault();
-      props.onQuickLook(list[idx]);
+      const target = list[idx];
+      if ((target.flags & FLAG_DIR) !== 0) props.onOpenRow(target);
+      else props.onQuickLook(target);
     }
   };
 
@@ -231,7 +298,18 @@ export function VirtualTable(props: VirtualTableProps) {
   );
   const sortCls = (field: string, extra = "") =>
     `${extra} ${props.sortField === field ? "sorted" : ""}`.trim();
-  const layerOffsetY = () => (props.startRow * rh()) / Math.max(0.0001, metrics().scale);
+  const layerOffsetY = () => {
+    const m = metrics();
+    if (m.scale <= 1) return props.startRow * rh();
+    const visiblePx = props.rows.length * rh();
+    const totalScrollable = m.scrollHeight;
+    const rawOffset = props.startRow * rh();
+    // Anchor the final slice cleanly at the very bottom of the scaled spacer so the last row is always visible.
+    if (props.startRow + props.rows.length >= props.totalRows) {
+      return Math.max(0, totalScrollable - visiblePx);
+    }
+    return Math.max(0, Math.min(totalScrollable - visiblePx, rawOffset / m.scale));
+  };
   const ratioNum = (row: ViewportRow) => {
     if (row.uncompressedSize === 0n) return null;
     return Math.min(100, (Number(row.compressedSize) / Number(row.uncompressedSize)) * 100);
@@ -326,8 +404,11 @@ export function VirtualTable(props: VirtualTableProps) {
                           props.onSelect([row.nodeId]);
                           setAnchorNodeId(row.nodeId);
                         }
-                        const x = Math.min(window.innerWidth - 236, Math.max(8, e.clientX));
-                        const y = Math.min(window.innerHeight - 196, Math.max(8, e.clientY));
+                        const s = getUiScale();
+                        const vw = window.innerWidth / s;
+                        const vh = window.innerHeight / s;
+                        const x = Math.min(vw - 236, Math.max(8, e.clientX / s));
+                        const y = Math.min(vh - 196, Math.max(8, e.clientY / s));
                         setCtxMenu({ x, y, row });
                       }}
                     >

@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 
-use rsrar_core::{ArchiveWarning, CoreError};
+use rsrar_core::CoreError;
 use serde::{Deserialize, Serialize};
 
 /// Maximum single RPC frame size (`64 MiB`).
@@ -15,6 +15,9 @@ pub struct WorkerEntryMeta {
     pub path: String,
     pub raw_path: Vec<u8>,
     pub is_dir: bool,
+    pub is_symlink: bool,
+    pub is_hardlink: bool,
+    pub link_target: Option<String>,
     pub is_encrypted: bool,
     pub uncompressed_size: u64,
     pub compressed_size: u64,
@@ -26,18 +29,14 @@ pub struct WorkerEntryMeta {
 }
 
 /// Request sent from host process to `rsrar-worker`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum WorkerRequest {
     /// Health check and sandbox status probe.
     Ping,
-    /// Inspect RAR entries from an inline byte buffer (or inherited RO stdin/file).
-    InspectRarBytes {
-        archive_bytes: Vec<u8>,
-        password: Option<String>,
-    },
-    /// Extract selected entry indices from inline RAR bytes, streaming data chunks back.
+    /// Inspect RAR entries from the `--archive` read-only file.
+    InspectRarBytes { password: Option<String> },
+    /// Extract selected entry indices from the `--archive` read-only file, streaming chunks back.
     ExtractRarBytes {
-        archive_bytes: Vec<u8>,
         indices: Vec<u32>,
         password: Option<String>,
     },
@@ -45,6 +44,30 @@ pub enum WorkerRequest {
     TestSandboxViolation { forbidden_write_path: String },
     /// Cleanly terminate the worker loop.
     Shutdown,
+}
+
+impl std::fmt::Debug for WorkerRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ping => f.write_str("Ping"),
+            Self::InspectRarBytes { password } => f
+                .debug_struct("InspectRarBytes")
+                .field("has_password", &password.is_some())
+                .finish(),
+            Self::ExtractRarBytes { indices, password } => f
+                .debug_struct("ExtractRarBytes")
+                .field("indices_len", &indices.len())
+                .field("has_password", &password.is_some())
+                .finish(),
+            Self::TestSandboxViolation {
+                forbidden_write_path,
+            } => f
+                .debug_struct("TestSandboxViolation")
+                .field("forbidden_write_path", forbidden_write_path)
+                .finish(),
+            Self::Shutdown => f.write_str("Shutdown"),
+        }
+    }
 }
 
 /// Structured error category returned by `rsrar-worker` over `postcard` IPC.
@@ -77,7 +100,6 @@ pub enum WorkerResponse {
     FileEnd {
         index: u32,
     },
-    Warning(ArchiveWarning),
     SandboxTestResult {
         write_blocked: bool,
         write_error: Option<String>,
@@ -123,10 +145,24 @@ pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
     reader: &mut R,
 ) -> Result<Option<T>, CoreError> {
     let mut len_buf = [0u8; 4];
-    match reader.read_exact(&mut len_buf) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(CoreError::Io(e)),
+    let mut read_so_far = 0usize;
+    while read_so_far < 4 {
+        let Some(tail) = len_buf.get_mut(read_so_far..) else {
+            break;
+        };
+        match reader.read(tail) {
+            Ok(0) => {
+                if read_so_far == 0 {
+                    return Ok(None);
+                }
+                return Err(CoreError::Worker(
+                    "truncated RPC frame length prefix".to_owned(),
+                ));
+            }
+            Ok(n) => read_so_far += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(CoreError::Io(e)),
+        }
     }
     let len = u32::from_le_bytes(len_buf) as usize;
     if len > MAX_FRAME_BYTES {

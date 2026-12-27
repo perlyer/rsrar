@@ -36,12 +36,6 @@ impl SecretPassword {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
-
-    /// Returns `true` if empty.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 /// 256-bit BLAKE3 digest of a second-factor keyfile.

@@ -1,5 +1,6 @@
 /* Minimal standalone stylesheet for quick-progress.html (< 2 KiB gzip budget) */
-:root {
+:root,
+[data-theme="dark"] {
   --bg: #1b1917;
   --track: rgba(255, 242, 228, 0.11);
   --text: #f4efe9;
@@ -10,8 +11,19 @@
   --hover: rgba(255, 244, 232, 0.06);
 }
 
+[data-theme="light"] {
+  --bg: #fdfcfa;
+  --track: rgba(45, 34, 24, 0.09);
+  --text: #1f1b18;
+  --muted: rgba(31, 27, 24, 0.54);
+  --accent: #c95624;
+  --danger: #b91c1c;
+  --border: rgba(45, 34, 24, 0.12);
+  --hover: rgba(45, 34, 24, 0.045);
+}
+
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme="dark"]) {
     --bg: #fdfcfa;
     --track: rgba(45, 34, 24, 0.09);
     --text: #1f1b18;

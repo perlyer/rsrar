@@ -1,6 +1,7 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js";
 import { modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
+import { getUiScale } from "../../ipc/formatters";
 import {
   CheckShieldIcon,
   ChevronDownIcon,
@@ -77,9 +78,11 @@ export function ActionToolbar(props: ActionToolbarProps) {
       return;
     }
     if (btnRef) {
+      const s = getUiScale();
       const r = btnRef.getBoundingClientRect();
-      const left = Math.min(window.innerWidth - 252, Math.max(8, r.left));
-      setMenuPos({ top: r.bottom + 5, left });
+      const vw = window.innerWidth / s;
+      const left = Math.min(vw - 252, Math.max(8, r.left / s));
+      setMenuPos({ top: r.bottom / s + 5, left });
     }
     setToolsOpen(true);
   };

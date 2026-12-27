@@ -2,6 +2,7 @@ import { For, Show, createSignal, onMount } from "solid-js";
 import {
   type AppSettingsDto,
   DEFAULT_APP_SETTINGS,
+  type SystemDiagnosticsDto,
   appOpenUrl,
   isTauri,
   previewProtocolUrl,
@@ -55,18 +56,19 @@ const NAV_ITEMS: ReadonlyArray<{
 
 export function SettingsDialog(props: SettingsDialogProps) {
   const [activeTab, setActiveTab] = createSignal<SettingsTabId>("interface");
-  const [appVer, setAppVer] = createSignal("0.1.1");
+  const [diag, setDiag] = createSignal<SystemDiagnosticsDto | null>(null);
   const [iconErr, setIconErr] = createSignal(false);
 
-  onMount(() => {
-    if (isTauri()) {
-      void settingsGetDiagnostics()
-        .then((d) => {
-          if (d.version) setAppVer(d.version);
-        })
-        .catch(() => {});
-    }
-  });
+  const appVer = () => diag()?.version || "0.1.2";
+
+  const refreshDiag = () => {
+    if (!isTauri()) return;
+    void settingsGetDiagnostics()
+      .then((d) => setDiag(d))
+      .catch(() => {});
+  };
+
+  onMount(refreshDiag);
 
   const repoSlug = () =>
     props.settings.githubUrl.replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "") ||
@@ -180,6 +182,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <div class="settings-pane-content">
               <SystemSettingsSection
                 settings={props.settings}
+                diag={diag()}
+                onRefreshDiag={refreshDiag}
                 onPatch={patch}
                 onClearRecent={props.onClearRecent}
               />
@@ -187,7 +191,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
           </Show>
           <Show when={activeTab() === "updates"}>
             <div class="settings-pane-content">
-              <UpdatesSettingsSection settings={props.settings} onPatch={patch} />
+              <UpdatesSettingsSection settings={props.settings} appVer={appVer()} onPatch={patch} />
             </div>
           </Show>
         </div>

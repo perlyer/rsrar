@@ -186,6 +186,7 @@ pub async fn archive_open(
             reader: Arc::from(reader),
             password: active_secret,
             index,
+            viewport_cache: None,
             taint,
             is_solid: info.is_solid,
             is_encrypted: info.has_encrypted_entries || info.is_encrypted_headers,
@@ -227,15 +228,8 @@ pub fn archive_close(state: tauri::State<'_, AppState>, session_id: u32) {
 }
 
 #[tauri::command]
-pub fn archive_info(
-    state: tauri::State<'_, AppState>,
-    session_id: u32,
-) -> Result<SessionMetaDto, String> {
-    let guard = state.sessions.lock();
-    let sess = guard
-        .get(&session_id)
-        .ok_or_else(|| "session not found".to_owned())?;
-    Ok(session_to_dto(session_id, sess))
+pub fn app_set_window_title(window: tauri::WebviewWindow, title: String) {
+    let _ = window.set_title(&title);
 }
 
 /// Drains archive paths passed at startup or via macOS Finder "Open With".

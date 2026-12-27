@@ -5,6 +5,24 @@ All notable changes to `rsrar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-27
+
+### Added & Changed
+
+- **Shared `rsrar-scheduler::ops` Layer:** Unified `extract`, `compress`, `verify`, `diff`, and `convert` pipelines across `rsrar-cli` and `rsrar-gui` with `extract_with_reader_policy` preserving GUI extraction permissions and quota settings (`zipBombMaxRatio`, `freeSpaceReserveMb`).
+- **Quick Look Media & Navigation:** Added native `<audio controls>` / `<video controls>` preview modes, `AbortController` + monotonic `reqSeq` cancellation, `ArrowLeft`/`ArrowRight` file cycling, grouped Markdown `<ul>` lists with `appOpenUrl`, and RFC 4180 doubled-quote CSV parsing.
+- **Queue & Settings Controls:** Added per-task I/O priority selector and post-queue power action controls (`schedule_post_queue_power` / `cancel_post_queue_power`) in `QueueDrawer`; synced theme/language, error display, and `Close` action in `QuickProgressMini`; deduplicated `settings_get_diagnostics` fetches in `SettingsDialog`.
+- **Bundle & Dependency Cleanup:** Removed unused workspace crates (`bumpalo`, `memmap2`, `grep-matcher`, `lzfse_rust`, `tauri-plugin-notification`), `crates/crypto/src/compat.rs`, and `crates/scheduler/src/device.rs`; kept `quick-progress` at `~10.65 KiB gzip` and total JS+CSS at `~72.28 KiB gzip`.
+- **Docs Sync:** Updated `AGENTS.md`, `README.md`, `README.ru.md`, `docs/index.html`, and `docs/adr/0003-cap-std-and-motw-security.md` to match the codebase.
+
+### Fixed
+
+- **Security & Sandbox:** Fixed lost-wakeup deadlock in `CancelToken`, DEL/C1 & UNC path sanitization, FD-based quarantine/MOTW stamping on `.rsrar-part-{seq}-{short}` staging files, chained symlink escape vectors, actual-written quota accounting, ref-counted `mlock` (`memlock.rs`), redacted `WorkerRequest` `Debug`, expanded Linux seccomp denylist (keeping `clone3` allowed so glibc 2.34+ parallel threads keep working), and checked Windows JobObject return values.
+- **Formats & VFS:** Magic-first format detection, single-worker RAR extraction preserving metadata & links, Rayon ZIP extraction and warning-free `civil_from_days`, ordinal 7z matching, SquashFS compressor ID offset 20, WIM header/XPRESS/LZX fixes, non-UTF-8 `decoded_name()` & Shift-JIS/GBK-safe splitting, double-count-free `compute_view_totals`, single-mutex FUSE grace tracker with 64 MiB LRU cache, and S3 SigV4 / weak-ETag / atomic L2 bitmap fixes.
+- **CLI, OS Integration & Windows Shell:** Full `ExtractOpts`/`CompressOpts` parity in `CommandSerializer` with expanded `proptest!` roundtrip tests; `OverwritePolicy::Prompt` only prompts on real conflicts; `SIGINT` cancel hook and RAII echo-disable guard; symlink-safe Trash with atomic Linux `.trashinfo` and Windows `\\?\UNC\`; checked power actions with Windows `SeShutdownPrivilege`; fixed `IID_IENUM_EXPLORER_COMMAND`, `CF_HDROP` extraction, and aligned CLSID in `AppxManifest.xml`.
+- **Tauri Host & SolidJS UI:** Added `ViewportCache` + async `vfs_get_viewport`, `queue_sub_gens` per-window subscription guards, `app_set_window_title`, RFC 9110 `Range` + `Origin`-checked CORS in `rsrar-preview://`, removed `'unsafe-inline'` from `script-src`, fixed `ConflictDialog` `Escape` isolation & modal shortcut blocking, `Ctrl/⌘+L` address prefill, `SettingsDialog` layout at 140% scale, `VirtualTable` `Space`/2M `End` anchor, `ContentSearchDialog` jumping to `parent_dir_node`/`node_id`, `CreateArchiveDialog` format/encryption sync, and disabled archive-only commands in `CommandPaletteDialog` without an open session.
+- **Cross-OS Build Hygiene:** Fixed Linux/Windows `unused_imports`, `unused_mut`, `items_after_statements`, and `cast_sign_loss` lints across `crates/crypto`, `crates/security`, `crates/vfs`, `crates/os-integration`, and `platform/windows-shell`.
+
 ## [0.1.1] - 2026-12-26
 
 ### Added & Changed

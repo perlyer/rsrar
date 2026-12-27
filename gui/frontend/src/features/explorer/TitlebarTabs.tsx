@@ -1,5 +1,6 @@
 import { For, Show, createMemo } from "solid-js";
 import { type SessionMeta, modKey } from "../../ipc/client";
+import { basename } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CloudIcon, PlusIcon, SearchIcon, XIcon } from "../../ui/icons";
@@ -18,11 +19,6 @@ export interface TitlebarTabsProps {
   onCloseTab: (id: string) => void;
   onNewTab: () => void;
   onOpenPalette: () => void;
-}
-
-function fileNameOf(source: string): string {
-  const parts = source.split(/[/\\]/);
-  return parts[parts.length - 1] || source;
 }
 
 export function TitlebarTabs(props: TitlebarTabsProps) {
@@ -47,7 +43,7 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
             return (
               <Show when={tab()}>
                 {(t) => {
-                  const name = () => (t().session ? fileNameOf(t().session!.source) : tr("New Tab", "Новая вкладка"));
+                  const name = () => (t().session ? basename(t().session!.source) : tr("New Tab", "Новая вкладка"));
                   return (
                     <div
                       role="tab"

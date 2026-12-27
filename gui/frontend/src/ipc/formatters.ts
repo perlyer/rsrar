@@ -17,8 +17,28 @@ export function formatDateTime(sec: bigint): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function formatDateShort(sec: bigint): string {
-  return formatDateTime(sec);
+/** Shared encoding table for Inspector, StatusBar, and Settings selects. */
+export const ENCODINGS: ReadonlyArray<readonly [string, string]> = [
+  ["utf-8", "UTF-8"],
+  ["cp866", "CP866 (DOS)"],
+  ["windows-1251", "Windows-1251"],
+  ["windows-1252", "Windows-1252"],
+  ["cp437", "CP437 (DOS)"],
+  ["shift-jis", "Shift-JIS"],
+  ["gbk", "GBK"],
+];
+
+export function basename(path: string): string {
+  const clean = path.replace(/[/\\]+$/, "");
+  return clean.split(/[/\\]/).pop() || path;
+}
+
+export function getUiScale(): number {
+  if (typeof document === "undefined") return 1;
+  const raw = Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"),
+  );
+  return Number.isFinite(raw) && raw > 0.25 ? raw : 1;
 }
 
 const FILE_TYPE_LABELS: Record<string, [string, string]> = {
@@ -104,22 +124,6 @@ export function methodLabel(code: number): string {
     15: "LZMS",
   };
   return map[code] ?? "—";
-}
-
-export type FileKind = "archive" | "code" | "image" | "file";
-
-export function classifyFileKind(name: string): FileKind {
-  const lower = name.toLowerCase();
-  if (/\.(zip|7z|rar|tar|gz|tgz|zst|xz|bz2|lz4|br|rsrar|iso|dmg|wim|cab|deb|rpm)$/.test(lower)) {
-    return "archive";
-  }
-  if (/\.(rs|ts|tsx|js|jsx|py|go|c|h|cpp|hpp|java|kt|swift|sh|toml|yaml|yml|json|xml|css|html|sql|md)$/.test(lower)) {
-    return "code";
-  }
-  if (/\.(png|jpe?g|webp|gif|svg|bmp|ico|avif)$/.test(lower)) {
-    return "image";
-  }
-  return "file";
 }
 
 export function defaultExtractDirFor(source: string): string {

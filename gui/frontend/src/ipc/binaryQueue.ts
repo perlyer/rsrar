@@ -70,10 +70,13 @@ export function decodeQueuePacket(buffer: ArrayBuffer): DecodedTaskSnapshot[] {
     pos += RSRQ_TASK_FIXED_LEN;
 
     const takeStr = (len: number) => {
-      const s = textDecoder.decode(bytes.subarray(pos, pos + len));
-      pos += len;
+      const end = Math.min(buffer.byteLength, pos + len);
+      const s = textDecoder.decode(bytes.subarray(pos, end));
+      pos = end;
       return s;
     };
+    const needMeta = idLen + labelLen + phaseLen + entryLen + errLen;
+    if (pos + needMeta > buffer.byteLength) break;
     const id = takeStr(idLen);
     const label = takeStr(labelLen);
     const phase = takeStr(phaseLen);

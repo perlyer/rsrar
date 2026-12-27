@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import { isTauri, modKey, previewProtocolUrl } from "../../ipc/client";
+import { basename } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CloudIcon, FolderOpenIcon, PlusIcon, RsrarBrandMark } from "../../ui/icons";
@@ -73,7 +74,7 @@ export function WelcomeDropzone(props: WelcomeDropzoneProps) {
             <div class="recent-label">{tr("Recent", "Недавние")}</div>
             <For each={props.recentPaths.slice(0, 5)}>
               {(p) => {
-                const name = () => p.split(/[/\\]/).pop() || p;
+                const name = () => basename(p);
                 return (
                   <button type="button" class="recent-item" onClick={() => props.onOpenPath(p)}>
                     <span style={{ display: "inline-flex", "align-items": "center", gap: "7px", "font-weight": 500, "flex-shrink": 0 }}>

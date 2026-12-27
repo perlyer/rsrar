@@ -9,8 +9,10 @@ use std::path::Path;
 use rsrar_core::CoreError;
 
 /// Moves `path` to the OS Trash / Recycle Bin safely without permanent unlink.
+///
+/// Uses `symlink_metadata` so symlinks themselves are trashed without dereferencing targets.
 pub fn move_to_trash(path: &Path) -> Result<(), CoreError> {
-    if !path.exists() {
+    if path.symlink_metadata().is_err() {
         return Err(CoreError::NotFound(path.display().to_string()));
     }
     #[cfg(target_os = "macos")]
@@ -42,11 +44,27 @@ pub fn encode_double_nul_utf16(path: &str) -> Vec<u16> {
     out
 }
 
+/// Canonicalizes only the parent directory so symlinks retain their own path.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn absolute_without_following_leaf(path: &Path) -> std::path::PathBuf {
+    let Some(name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    match parent {
+        Some(p) => p
+            .canonicalize()
+            .unwrap_or_else(|_| p.to_path_buf())
+            .join(name),
+        None => std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(name)),
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn move_to_trash_macos(path: &Path) -> Result<(), CoreError> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
 
-    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let abs = absolute_without_following_leaf(path);
     let path_str = abs
         .to_str()
         .ok_or_else(|| CoreError::InvalidArgument("non-UTF8 path for Trash".to_owned()))?;
@@ -170,10 +188,16 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
         fn SHFileOperationW(op: *mut SHFILEOPSTRUCTW) -> i32;
     }
 
-    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let abs = absolute_without_following_leaf(path);
     let abs_str = abs.to_string_lossy();
-    let stripped = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
-    let wide = encode_double_nul_utf16(stripped);
+    let stripped = if let Some(unc) = abs_str.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = abs_str.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        abs_str.into_owned()
+    };
+    let wide = encode_double_nul_utf16(&stripped);
 
     // SAFETY: Standard COM IFileOperation deletion with FOF_ALLOWUNDO (Recycle Bin).
     unsafe {
@@ -236,11 +260,12 @@ fn move_to_trash_windows(path: &Path) -> Result<(), CoreError> {
             lpsz_progress_title: ptr::null(),
         };
         let rc = SHFileOperationW(&raw mut op);
-        if rc == 0 {
+        if rc == 0 && op.f_any_ops_aborted == 0 {
             Ok(())
         } else {
             Err(CoreError::Io(std::io::Error::other(format!(
-                "SHFileOperationW failed with code {rc}"
+                "SHFileOperationW failed with code {rc} (aborted={})",
+                op.f_any_ops_aborted
             ))))
         }
     }
@@ -267,6 +292,7 @@ fn percent_encode_path(input: &str) -> String {
 
 #[cfg(target_os = "linux")]
 fn move_to_trash_linux(path: &Path) -> Result<(), CoreError> {
+    use std::io::Write;
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| {
@@ -279,17 +305,8 @@ fn move_to_trash_linux(path: &Path) -> Result<(), CoreError> {
     std::fs::create_dir_all(&files_dir)?;
     std::fs::create_dir_all(&info_dir)?;
 
-    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let abs = absolute_without_following_leaf(path);
     let base_name = abs.file_name().and_then(|s| s.to_str()).unwrap_or("item");
-    let mut dest_name = base_name.to_owned();
-    let mut counter = 2u32;
-    while files_dir.join(&dest_name).exists()
-        || info_dir.join(format!("{dest_name}.trashinfo")).exists()
-    {
-        dest_name = format!("{base_name}.{counter}");
-        counter = counter.saturating_add(1);
-    }
-
     let now = time::OffsetDateTime::now_utc();
     let dt = format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
@@ -301,12 +318,46 @@ fn move_to_trash_linux(path: &Path) -> Result<(), CoreError> {
         now.second()
     );
     let trashinfo = format_freedesktop_trashinfo(&abs, &dt);
-    let info_path = info_dir.join(format!("{dest_name}.trashinfo"));
+
+    // Atomically reserve a unique `.trashinfo` file with `create_new(true)` to prevent TOCTOU races.
+    let mut dest_name = base_name.to_owned();
+    let mut counter = 2u32;
+    let info_path = loop {
+        let candidate_info = info_dir.join(format!("{dest_name}.trashinfo"));
+        let candidate_dst = files_dir.join(&dest_name);
+        if candidate_dst.symlink_metadata().is_ok() {
+            dest_name = format!("{base_name}.{counter}");
+            counter = counter.saturating_add(1);
+            continue;
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate_info)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(trashinfo.as_bytes()) {
+                    let _ = std::fs::remove_file(&candidate_info);
+                    return Err(e.into());
+                }
+                break candidate_info;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                dest_name = format!("{base_name}.{counter}");
+                counter = counter.saturating_add(1);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
     let dst_path = files_dir.join(&dest_name);
-    std::fs::write(&info_path, trashinfo)?;
     if let Err(err) = std::fs::rename(&abs, &dst_path) {
         if err.raw_os_error() == Some(libc::EXDEV) {
-            let copy_res = if abs.is_dir() {
+            let lmd = abs.symlink_metadata()?;
+            let copy_res = if lmd.file_type().is_symlink() {
+                let target = std::fs::read_link(&abs)?;
+                std::os::unix::fs::symlink(&target, &dst_path)
+                    .and_then(|()| std::fs::remove_file(&abs))
+            } else if lmd.is_dir() {
                 copy_dir_recursive(&abs, &dst_path).and_then(|()| std::fs::remove_dir_all(&abs))
             } else {
                 std::fs::copy(&abs, &dst_path)
@@ -333,7 +384,11 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let target = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            let link_target = std::fs::read_link(entry.path())?;
+            std::os::unix::fs::symlink(link_target, target)?;
+        } else if ft.is_dir() {
             copy_dir_recursive(&entry.path(), &target)?;
         } else {
             std::fs::copy(entry.path(), target)?;

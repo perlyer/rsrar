@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use rsrar_core::CoreError;
+use zeroize::Zeroizing;
 
 use super::{
     CipherId, ContainerHeader, ContainerMetadata, FLAG_HAS_KEYFILE_2FA, HEADER_SIZE, aead_encrypt,
@@ -16,9 +17,8 @@ pub struct RsrarEncryptWriter<W: Write> {
     header: ContainerHeader,
     header_bytes: [u8; HEADER_SIZE],
     keys: DerivedKeys,
-    buf: Vec<u8>,
+    buf: Zeroizing<Vec<u8>>,
     chunk_index: u64,
-    finished: bool,
 }
 
 impl<W: Write> std::fmt::Debug for RsrarEncryptWriter<W> {
@@ -48,13 +48,17 @@ impl<W: Write> RsrarEncryptWriter<W> {
         let mut effective_flags = flags;
         if keyfile.is_some() {
             effective_flags |= FLAG_HAS_KEYFILE_2FA;
+        } else {
+            effective_flags &= !FLAG_HAS_KEYFILE_2FA;
         }
         let header = ContainerHeader::new_random(cipher, effective_flags, argon2, chunk_size)?;
         let header_bytes = header.encode();
         let keys = derive_master_and_subkeys(password, keyfile, &header.salt, header.argon2)?;
 
-        let meta_plain = serde_json::to_vec(metadata)
-            .map_err(|e| CoreError::Internal(format!("metadata serialize error: {e}")))?;
+        let meta_plain = Zeroizing::new(
+            serde_json::to_vec(metadata)
+                .map_err(|e| CoreError::Internal(format!("metadata serialize error: {e}")))?,
+        );
         let meta_nonce = stream_nonce(&header.nonce_prefix, u64::MAX, true);
         let meta_ct = aead_encrypt(
             header.cipher,
@@ -72,12 +76,11 @@ impl<W: Write> RsrarEncryptWriter<W> {
 
         Ok(Self {
             inner,
-            header,
             header_bytes,
             keys,
-            buf: Vec::with_capacity(chunk_size as usize),
+            buf: Zeroizing::new(Vec::with_capacity(header.chunk_size as usize)),
             chunk_index: 0,
-            finished: false,
+            header,
         })
     }
 
@@ -102,7 +105,10 @@ impl<W: Write> RsrarEncryptWriter<W> {
         self.inner.write_all(&[flag])?;
         self.inner.write_all(&ct)?;
         self.buf.clear();
-        self.chunk_index = self.chunk_index.saturating_add(1);
+        self.chunk_index = self
+            .chunk_index
+            .checked_add(1)
+            .ok_or_else(|| CoreError::Internal("chunk index overflow".to_owned()))?;
         Ok(())
     }
 
@@ -111,10 +117,7 @@ impl<W: Write> RsrarEncryptWriter<W> {
     /// # Errors
     /// Returns [`CoreError`] on encryption or I/O failure.
     pub fn finish(mut self) -> Result<W, CoreError> {
-        if !self.finished {
-            self.flush_chunk(true)?;
-            self.finished = true;
-        }
+        self.flush_chunk(true)?;
         self.inner.flush()?;
         Ok(self.inner)
     }

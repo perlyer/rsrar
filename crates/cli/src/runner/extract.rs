@@ -3,15 +3,14 @@
 use std::io;
 use std::time::Instant;
 
-use rsrar_core::{CancelToken, CoreError, ExitCode, SafeEntrySink};
+use rsrar_core::{CancelToken, CoreError, ExitCode, OverwritePolicy};
 use rsrar_crypto::SecretPassword;
 use rsrar_formats::open_archive;
-use rsrar_os_integration::move_to_trash;
-use rsrar_scheduler::plan_smart_extract;
-use rsrar_security::{CapStdExtractionSink, ExtractionOptions};
+use rsrar_os_integration::{expand_user_path, move_to_trash};
+use rsrar_scheduler::{build_globset, extract_with_reader};
 
 use super::progress::{CliProgress, NdjsonCompleted, NdjsonStarted};
-use super::{build_globset, load_keyfile, load_password, open_source_backend};
+use super::{load_keyfile, load_password, open_source_backend};
 use crate::args::{Cli, ExtractArgs};
 
 pub(super) fn cmd_extract(
@@ -21,7 +20,8 @@ pub(super) fn cmd_extract(
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
     let t0 = Instant::now();
-    let opts = args.into_opts();
+    let mut opts = args.into_opts();
+    opts.output_dir = expand_user_path(&opts.output_dir.to_string_lossy());
     let pw = load_password(
         args.password_stdin,
         args.password_fd,
@@ -40,6 +40,7 @@ pub(super) fn cmd_extract(
     for archive_path in &args.archives {
         let spec = archive_path.to_string_lossy();
         let (backend, hint, taint) = open_source_backend(&spec)?;
+        let compressed_len = backend.len();
         let reader = open_archive(backend, hint.as_deref(), pw.clone(), kf.clone())?;
         let info = reader.format_info();
 
@@ -68,12 +69,6 @@ pub(super) fn cmd_extract(
             .map(|e| String::from_utf8_lossy(&e.raw_path).into_owned())
             .collect();
         let path_refs: Vec<&str> = path_strs.iter().map(String::as_str).collect();
-        let smart_plan = plan_smart_extract(
-            &opts.output_dir,
-            archive_path,
-            &path_refs,
-            opts.smart_extract,
-        );
 
         let has_filter = inner_filter.is_some() || inc.is_some() || exc.is_some();
         let selected: Vec<u32> = entries
@@ -103,39 +98,49 @@ pub(super) fn cmd_extract(
             continue;
         }
 
-        let sink_opts = ExtractionOptions {
-            overwrite: match opts.overwrite {
-                rsrar_core::OverwritePolicy::Prompt => {
-                    if std::io::IsTerminal::is_terminal(&io::stdin()) {
-                        rsrar_core::OverwritePolicy::Always
-                    } else {
-                        rsrar_core::OverwritePolicy::Fail
-                    }
+        let mut archive_opts = opts.clone();
+        if archive_opts.overwrite == OverwritePolicy::Prompt {
+            let smart_plan = rsrar_scheduler::plan_smart_extract(
+                &archive_opts.output_dir,
+                archive_path,
+                &path_refs,
+                archive_opts.smart_extract,
+            );
+            let has_conflict = entries.iter().zip(path_strs.iter()).any(|(e, p)| {
+                if has_filter && !selected.contains(&e.index) {
+                    return false;
                 }
-                other => other,
-            },
-            strip_components: opts.strip_components,
-            skip_os_junk: opts.skip_os_junk,
-            preserve_motw: opts.preserve_motw,
-            allow_unsafe_links: opts.allow_unsafe_links,
-            preserve_permissions: true,
-            taint_origin: taint,
-            quota: rsrar_security::QuotaConfig {
-                max_total_bytes: opts.limit_mem_bytes.map(|m| m.saturating_mul(16)),
-                ..Default::default()
-            },
-        };
+                if matches!(e.kind, rsrar_core::EntryKind::Directory) {
+                    return false;
+                }
+                let Ok(safe) = rsrar_security::sanitize_archive_path(p) else {
+                    return false;
+                };
+                if safe.is_empty() {
+                    return false;
+                }
+                safe.join_under(&smart_plan.destination).exists()
+            });
+            archive_opts.overwrite = if !has_conflict {
+                OverwritePolicy::Fail
+            } else if std::io::IsTerminal::is_terminal(&io::stdin()) {
+                prompt_overwrite_policy()?
+            } else {
+                OverwritePolicy::Fail
+            };
+        }
 
-        let sink = CapStdExtractionSink::new(&smart_plan.destination, sink_opts)?;
-        let compressed_len = std::fs::metadata(archive_path).map_or(0, |m| m.len());
-        sink.set_compressed_hint(compressed_len);
-        let report = match reader.extract_entries(&selected, &sink, &progress, cancel) {
-            Ok(r) => r,
-            Err(e) => {
-                sink.rollback();
-                return Err(e);
-            }
-        };
+        let (report, _plan) = extract_with_reader(
+            &*reader,
+            archive_path,
+            compressed_len,
+            &selected,
+            &path_refs,
+            &archive_opts,
+            taint,
+            &progress,
+            cancel,
+        )?;
         total_files = total_files.saturating_add(report.files_extracted);
         total_bytes = total_bytes.saturating_add(report.bytes_written);
 
@@ -175,4 +180,18 @@ pub(super) fn cmd_extract(
         eprintln!("Extracted {total_files} file(s) ({total_bytes} bytes)");
     }
     Ok(ExitCode::Ok)
+}
+
+fn prompt_overwrite_policy() -> Result<OverwritePolicy, CoreError> {
+    use std::io::Write;
+    eprint!("Existing files conflict policy — [r]ename (default), [a]lways, [s]kip, [f]ail: ");
+    let _ = io::stderr().flush();
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(match answer.trim().to_ascii_lowercase().as_str() {
+        "a" | "always" | "y" | "yes" => OverwritePolicy::Always,
+        "s" | "skip" | "n" | "no" => OverwritePolicy::Skip,
+        "f" | "fail" => OverwritePolicy::Fail,
+        _ => OverwritePolicy::Rename,
+    })
 }

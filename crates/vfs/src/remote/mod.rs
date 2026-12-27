@@ -220,7 +220,7 @@ impl CachedRangeBackend {
 
         let data = self.fetch_range_raw(start, end_inclusive)?;
         if let Some(l2) = &self.disk_cache {
-            l2.write_page(page_idx, &data);
+            l2.write_page(page_idx, expected_len, &data);
         }
         self.cache.lock().put(page_idx, data.clone());
         Ok(data)
@@ -229,7 +229,9 @@ impl CachedRangeBackend {
     fn fetch_range_raw(&self, start: u64, end_inclusive: u64) -> Result<Bytes, CoreError> {
         let range_val = format!("bytes={start}-{end_inclusive}");
         let mut req = self.client.get(&self.url).header(RANGE, &range_val);
-        if let Some(etag) = &self.etag {
+        // RFC 9110 §13.1.1 forbids weak ETags (`W/"..."`) in `If-Match`.
+        let strong_etag = self.etag.as_deref().filter(|e| !e.starts_with("W/"));
+        if let Some(etag) = strong_etag {
             req = req.header(IF_MATCH, etag);
         }
         if let Some(auth) = &self.s3_auth {
@@ -237,8 +239,8 @@ impl CachedRangeBackend {
                 ("host".to_owned(), auth.host.clone()),
                 ("range".to_owned(), range_val),
             ];
-            if let Some(etag) = &self.etag {
-                to_sign.push(("if-match".to_owned(), etag.clone()));
+            if let Some(etag) = strong_etag {
+                to_sign.push(("if-match".to_owned(), etag.to_owned()));
             }
             let sig_headers = sign_s3_v4_request(
                 "GET",
@@ -352,8 +354,11 @@ impl StorageBackend for CachedRangeBackend {
 
     fn prefetch_ranges(&self, ranges: &[(u64, u64)]) -> Result<(), CoreError> {
         for (start, end) in coalesce_ranges(ranges, COALESCE_GAP_BYTES) {
+            if end <= start {
+                continue;
+            }
             let first = start / REMOTE_PAGE_SIZE;
-            let last = end.saturating_sub(1) / REMOTE_PAGE_SIZE;
+            let last = (end - 1) / REMOTE_PAGE_SIZE;
             for page in first..=last.min(first + 32) {
                 let _ = self.fetch_page(page)?;
             }

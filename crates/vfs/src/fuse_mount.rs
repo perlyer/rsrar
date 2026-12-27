@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -37,12 +36,17 @@ impl Default for FuseMountConfig {
     }
 }
 
+#[derive(Debug)]
+struct GraceState {
+    open_handles: usize,
+    ever_opened: bool,
+    last_close: Option<Instant>,
+}
+
 /// Tracks active open handles and a post-close grace period before unmounting FUSE.
 #[derive(Debug)]
 pub struct FuseGraceTracker {
-    open_handles: AtomicUsize,
-    ever_opened: AtomicBool,
-    last_close: Mutex<Option<Instant>>,
+    state: Mutex<GraceState>,
     grace_period: Duration,
 }
 
@@ -50,28 +54,32 @@ impl FuseGraceTracker {
     /// Creates a new tracker with the given grace duration after the last close.
     pub fn new(grace_period: Duration) -> Self {
         Self {
-            open_handles: AtomicUsize::new(0),
-            ever_opened: AtomicBool::new(false),
-            last_close: Mutex::new(None),
+            state: Mutex::new(GraceState {
+                open_handles: 0,
+                ever_opened: false,
+                last_close: None,
+            }),
             grace_period,
         }
     }
 
     /// Marks an open file handle as active.
     pub fn on_open(&self) {
-        self.ever_opened.store(true, Ordering::Release);
-        self.open_handles.fetch_add(1, Ordering::AcqRel);
-        *self.last_close.lock() = None;
+        let mut st = self.state.lock();
+        st.ever_opened = true;
+        st.open_handles = st.open_handles.saturating_add(1);
+        st.last_close = None;
     }
 
     /// Marks a file handle as released at `now`.
     pub fn on_release_at(&self, now: Instant) {
-        let prev = self.open_handles.load(Ordering::Acquire);
-        if prev == 0 {
+        let mut st = self.state.lock();
+        if st.open_handles == 0 {
             return;
         }
-        if self.open_handles.fetch_sub(1, Ordering::AcqRel) == 1 {
-            *self.last_close.lock() = Some(now);
+        st.open_handles -= 1;
+        if st.open_handles == 0 {
+            st.last_close = Some(now);
         }
     }
 
@@ -82,19 +90,16 @@ impl FuseGraceTracker {
 
     /// Returns the number of currently open file handles.
     pub fn open_count(&self) -> usize {
-        self.open_handles.load(Ordering::Acquire)
+        self.state.lock().open_handles
     }
 
     /// Returns `true` if no handles are open and the grace period has elapsed.
     pub fn should_unmount(&self, now: Instant) -> bool {
-        if self.open_handles.load(Ordering::Acquire) > 0 {
+        let st = self.state.lock();
+        if st.open_handles > 0 || !st.ever_opened {
             return false;
         }
-        if !self.ever_opened.load(Ordering::Acquire) {
-            return false;
-        }
-        self.last_close
-            .lock()
+        st.last_close
             .is_some_and(|closed| now.duration_since(closed) >= self.grace_period)
     }
 }
@@ -126,7 +131,7 @@ pub fn build_uri_list(mount_point: &Path, entries: &[VirtualDragEntry]) -> Strin
     out
 }
 
-fn percent_encode_uri_path(input: &str, out: &mut String) {
+pub(crate) fn percent_encode_uri_path(input: &str, out: &mut String) {
     for b in input.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
             out.push(b as char);
@@ -140,7 +145,6 @@ fn percent_encode_uri_path(input: &str, out: &mut String) {
 pub mod linux_mount {
     use std::collections::HashMap;
     use std::ffi::OsStr;
-    use std::num::NonZeroUsize;
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -157,6 +161,42 @@ pub mod linux_mount {
     use super::{FuseGraceTracker, FuseMountConfig, VirtualDragEntry};
 
     const TTL: Duration = Duration::from_secs(1);
+    const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+    struct ByteBoundedCache {
+        lru: LruCache<u64, Bytes>,
+        bytes_used: usize,
+    }
+
+    impl ByteBoundedCache {
+        fn new() -> Self {
+            Self {
+                lru: LruCache::unbounded(),
+                bytes_used: 0,
+            }
+        }
+
+        fn get(&mut self, key: &u64) -> Option<Bytes> {
+            self.lru.get(key).cloned()
+        }
+
+        fn put(&mut self, key: u64, val: Bytes) {
+            let new_len = val.len();
+            if new_len > MAX_CACHE_BYTES {
+                return;
+            }
+            if let Some(prev) = self.lru.put(key, val) {
+                self.bytes_used = self.bytes_used.saturating_sub(prev.len());
+            }
+            self.bytes_used = self.bytes_used.saturating_add(new_len);
+            while self.bytes_used > MAX_CACHE_BYTES {
+                let Some((_, evicted)) = self.lru.pop_lru() else {
+                    break;
+                };
+                self.bytes_used = self.bytes_used.saturating_sub(evicted.len());
+            }
+        }
+    }
 
     /// Lazy reader closure decoding an archive entry into memory on first `read()`.
     pub type LazyEntryReader = Arc<dyn Fn(u32) -> Result<Bytes, CoreError> + Send + Sync>;
@@ -167,7 +207,7 @@ pub mod linux_mount {
         by_name: HashMap<String, u64>,
         ordered: Vec<VirtualDragEntry>,
         reader: LazyEntryReader,
-        cache: Mutex<LruCache<u64, Bytes>>,
+        cache: Mutex<ByteBoundedCache>,
         tracker: Arc<FuseGraceTracker>,
         uid: u32,
         gid: u32,
@@ -332,7 +372,7 @@ pub mod linux_mount {
                 reply.error(Errno::ENOENT);
                 return;
             };
-            let cached = self.cache.lock().get(&ino_num).cloned();
+            let cached = self.cache.lock().get(&ino_num);
             let data = if let Some(hit) = cached {
                 hit
             } else if let Ok(bytes) = (self.reader)(entry.entry_index) {
@@ -393,12 +433,20 @@ pub mod linux_mount {
         std::fs::create_dir_all(&config.mount_point)?;
         let mut by_inode = HashMap::with_capacity(entries.len());
         let mut by_name = HashMap::with_capacity(entries.len());
-        for (i, mut e) in entries.iter().cloned().enumerate() {
+        let mut ordered = Vec::with_capacity(entries.len());
+        for (i, mut e) in entries.into_iter().enumerate() {
             if e.inode < 2 {
                 e.inode = (i as u64) + 2;
             }
+            e.name = e
+                .name
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(&e.name)
+                .to_owned();
             by_name.insert(e.name.clone(), e.inode);
-            by_inode.insert(e.inode, e);
+            by_inode.insert(e.inode, e.clone());
+            ordered.push(e);
         }
         let tracker = Arc::new(FuseGraceTracker::new(Duration::from_secs(
             config.grace_period_secs,
@@ -406,13 +454,12 @@ pub mod linux_mount {
         #[allow(unsafe_code)]
         // SAFETY: `getuid` and `getgid` are trivial POSIX getters with no preconditions.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        let cap = NonZeroUsize::new(16).unwrap_or(NonZeroUsize::MIN);
         let fs = EphemeralArchiveFuse {
             by_inode,
             by_name,
-            ordered: entries,
+            ordered,
             reader,
-            cache: Mutex::new(LruCache::new(cap)),
+            cache: Mutex::new(ByteBoundedCache::new()),
             tracker: Arc::clone(&tracker),
             uid,
             gid,

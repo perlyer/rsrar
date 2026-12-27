@@ -1,6 +1,8 @@
 //! Binary `"RSRV"` (`0x52535256`) viewport serializer matching the Tauri v2 IPC spec (ADR 0002).
 
-use crate::arena::ArchiveIndex;
+use std::collections::HashSet;
+
+use crate::arena::{ArchiveIndex, FLAG_DIR, NONE_NODE};
 
 /// Wire magic bytes (`"RSRV"` Little-Endian).
 pub const RSRV_MAGIC: u32 = 0x5253_5256;
@@ -10,6 +12,55 @@ pub const RSRV_HEADER_LEN: usize = 24;
 
 /// Fixed per-row descriptor length before variable UTF-8 name bytes.
 pub const RSRV_ROW_FIXED_LEN: usize = 52;
+
+/// Computes `(total_uncompressed, total_compressed)` for `view_ids` without double-counting
+/// a directory whose descendants also appear in `view_ids` (e.g. archive-wide search hits).
+pub fn compute_view_totals(index: &ArchiveIndex, view_ids: &[u32]) -> (u64, u64) {
+    let dir_ids: HashSet<u32> = view_ids
+        .iter()
+        .copied()
+        .filter(|&id| {
+            index
+                .nodes
+                .get(id as usize)
+                .is_some_and(|n| (n.flags & FLAG_DIR) != 0)
+        })
+        .collect();
+
+    let mut excluded_dirs: HashSet<u32> = HashSet::new();
+    if !dir_ids.is_empty() {
+        for &id in view_ids {
+            let mut cur = index
+                .nodes
+                .get(id as usize)
+                .map_or(NONE_NODE, |n| n.parent_idx);
+            let mut guard = 0usize;
+            while cur != 0 && cur != NONE_NODE && guard < 256 {
+                if dir_ids.contains(&cur) {
+                    excluded_dirs.insert(cur);
+                }
+                cur = index
+                    .nodes
+                    .get(cur as usize)
+                    .map_or(NONE_NODE, |n| n.parent_idx);
+                guard += 1;
+            }
+        }
+    }
+
+    let mut total_uncompressed = 0u64;
+    let mut total_compressed = 0u64;
+    for &id in view_ids {
+        if excluded_dirs.contains(&id) {
+            continue;
+        }
+        if let Some(node) = index.nodes.get(id as usize) {
+            total_uncompressed = total_uncompressed.saturating_add(node.uncompressed_size);
+            total_compressed = total_compressed.saturating_add(node.compressed_size);
+        }
+    }
+    (total_uncompressed, total_compressed)
+}
 
 /// Encodes a slice of `view_ids[offset .. offset + limit]` into a compact Little-Endian `"RSRV"` packet.
 ///
@@ -28,15 +79,26 @@ pub fn encode_viewport_packet(
     offset: usize,
     limit: usize,
 ) -> Vec<u8> {
-    let mut total_uncompressed = 0u64;
-    let mut total_compressed = 0u64;
-    for &id in view_ids {
-        if let Some(node) = index.nodes.get(id as usize) {
-            total_uncompressed = total_uncompressed.saturating_add(node.uncompressed_size);
-            total_compressed = total_compressed.saturating_add(node.compressed_size);
-        }
-    }
+    let (total_uncompressed, total_compressed) = compute_view_totals(index, view_ids);
+    encode_viewport_packet_with_totals(
+        index,
+        view_ids,
+        offset,
+        limit,
+        total_uncompressed,
+        total_compressed,
+    )
+}
 
+/// Encodes a slice of `view_ids[offset .. offset + limit]` using precomputed totals (`O(limit)`).
+pub fn encode_viewport_packet_with_totals(
+    index: &ArchiveIndex,
+    view_ids: &[u32],
+    offset: usize,
+    limit: usize,
+    total_uncompressed: u64,
+    total_compressed: u64,
+) -> Vec<u8> {
     let end = offset.saturating_add(limit).min(view_ids.len());
     let slice = view_ids.get(offset..end).unwrap_or(&[]);
 

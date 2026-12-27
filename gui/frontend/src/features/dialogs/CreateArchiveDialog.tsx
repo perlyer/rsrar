@@ -6,6 +6,7 @@ import {
   pickInputPathsDialog,
   taskEnqueueCompress,
 } from "../../ipc/client";
+import { basename } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { CheckIcon, CopyIcon, FolderInputIcon, TerminalIcon } from "../../ui/icons";
 import { Badge, Button, Dialog, Field, SegmentedControl } from "../../ui/primitives";
@@ -42,12 +43,17 @@ function estimateEntropyPct(pw: string): number {
   return Math.min(100, Math.round((bits / 110) * 100));
 }
 
+function replaceArchiveExt(path: string, fmt: string): string {
+  const re = /(\.tar\.zst\.rsrar|\.tar\.zst|\.tar\.xz|\.tar\.gz|\.7z|\.zip)$/i;
+  return re.test(path) ? path.replace(re, `.${fmt}`) : `${path}.${fmt}`;
+}
+
 export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
   const seed = props.initialInputs ?? [];
   const defaultOut = () => {
     if (seed.length > 0) {
       const first = seed[0];
-      const base = first.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || "archive";
+      const base = basename(first) || "archive";
       const sep = Math.max(first.lastIndexOf("/"), first.lastIndexOf("\\"));
       const dir = sep > 0 ? first.slice(0, sep) : "~/Downloads";
       return `${dir}/${base}.${props.settings.defaultCreateFormat}`;
@@ -103,7 +109,15 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
   const applyPreset = (p: (typeof PRESETS)[number]) => {
     setFormat(p.format);
     setLevel(p.level);
-    setOutput(output().replace(/(\.tar\.zst|\.tar\.xz|\.tar\.gz|\.tar\.zst\.rsrar|\.7z|\.zip)$/i, `.${p.format}`));
+    setOutput(replaceArchiveExt(output(), p.format));
+  };
+
+  const handleFormatChange = (nextFmt: string) => {
+    setFormat(nextFmt);
+    setOutput(replaceArchiveExt(output(), nextFmt));
+    if (nextFmt === "tar.zst.rsrar") {
+      setEncrypt(true);
+    }
   };
 
   const pickInputs = async () => {
@@ -113,7 +127,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
       if (picked.length > 0) {
         setInputs(picked.join(", "));
         const first = picked[0];
-        const base = first.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || "archive";
+        const base = basename(first) || "archive";
         const sep = Math.max(first.lastIndexOf("/"), first.lastIndexOf("\\"));
         const dir = sep > 0 ? first.slice(0, sep) : ".";
         setOutput(`${dir}/${base}.${format()}`);
@@ -126,6 +140,16 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
   const start = async () => {
     const list = inputs().split(",").map((s) => s.trim()).filter(Boolean);
     if (list.length === 0) return;
+    if ((encrypt() || format() === "tar.zst.rsrar") && !password()) {
+      setTab("security");
+      setErrMsg(
+        tr(
+          "Password is required for encrypted archives",
+          "Для зашифрованного архива требуется пароль",
+        ),
+      );
+      return;
+    }
     setErrMsg(null);
     if (isTauri()) {
       try {
@@ -215,7 +239,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
             <input id="create-output" class="ui-input" value={output()} onInput={(e) => setOutput(e.currentTarget.value)} />
           </Field>
           <Field label={tr("Format", "Формат")} forId="create-format">
-            <select id="create-format" class="ui-select" value={format()} onChange={(e) => setFormat(e.currentTarget.value)}>
+            <select id="create-format" class="ui-select" value={format()} onChange={(e) => handleFormatChange(e.currentTarget.value)}>
               <option value="tar.zst">{tr("TAR.ZST (fast)", "TAR.ZST (быстрый)")}</option>
               <option value="7z">7z (LZMA2)</option>
               <option value="zip">{tr("ZIP (compatible)", "ZIP (совместимый)")}</option>
@@ -287,10 +311,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
 
       <Show when={tab() === "cli"}>
         <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", gap: "8px" }}>
-          <Show when={errMsg()}>
-        {(m) => <Badge tone="danger">{m()}</Badge>}
-      </Show>
-      <SegmentedControl
+          <SegmentedControl
             value={shell()}
             onChange={setShell}
             options={[

@@ -4,7 +4,6 @@ use rsrar_core::CoreError;
 
 const XPRESS_SYMS: usize = 512;
 const XPRESS_MAX_BITS: usize = 15;
-const XPRESS_TABLE_SIZE: usize = 1 << XPRESS_MAX_BITS;
 
 /// Decompresses a single WIM XPRESS Huffman chunk into `out`.
 pub fn decompress_xpress_chunk(
@@ -29,7 +28,8 @@ pub fn decompress_xpress_chunk(
 
     let table = build_canonical_table(&lengths, XPRESS_MAX_BITS)?;
     let mut br = BitReader16::new(src.get(256..).unwrap_or(&[]));
-    let target = out.len().saturating_add(expected_len);
+    let chunk_start = out.len();
+    let target = chunk_start.saturating_add(expected_len);
 
     while out.len() < target {
         let peek = br.peek_bits(XPRESS_MAX_BITS);
@@ -43,38 +43,39 @@ pub fn decompress_xpress_chunk(
         }
         br.skip_bits(bits);
 
-        if sym < 256 {
-            out.push(u8::try_from(sym).unwrap_or(0));
-        } else if sym == 256 && out.len() == target {
-            break;
-        } else {
-            let match_sym = sym - 256;
-            let mut len = match_sym & 0x0F;
-            let off_bits = match_sym >> 4;
-            if len == 15 {
-                let extra = br.read_byte()?;
-                if extra == 255 {
-                    len = usize::from(br.read_le_u16()?);
-                    if len == 0 {
-                        len = br.read_le_u32()? as usize;
+        match sym.cmp(&256) {
+            std::cmp::Ordering::Less => out.push(u8::try_from(sym).unwrap_or(0)),
+            // Early EOF symbol inside XPRESS chunk.
+            std::cmp::Ordering::Equal => break,
+            std::cmp::Ordering::Greater => {
+                let match_sym = sym - 256;
+                let mut len = match_sym & 0x0F;
+                let off_bits = match_sym >> 4;
+                if len == 15 {
+                    let extra = br.read_byte()?;
+                    if extra == 255 {
+                        len = usize::from(br.read_le_u16()?);
+                        if len == 0 {
+                            len = br.read_le_u32()? as usize;
+                        }
+                    } else {
+                        len = usize::from(extra) + 15;
                     }
-                } else {
-                    len = usize::from(extra) + 15;
                 }
-            }
-            len = len.saturating_add(3);
-            let offset = (1usize << off_bits).saturating_add(br.read_bits(off_bits) as usize);
-            if offset == 0 || offset > out.len() {
-                return Err(CoreError::CorruptData(format!(
-                    "XPRESS match offset {offset} out of range ({})",
-                    out.len()
-                )));
-            }
-            let remaining = target.saturating_sub(out.len());
-            for _ in 0..len.min(remaining) {
-                let idx = out.len() - offset;
-                let byte = out.get(idx).copied().unwrap_or(0);
-                out.push(byte);
+                len = len.saturating_add(3);
+                let offset = (1usize << off_bits).saturating_add(br.read_bits(off_bits) as usize);
+                let produced = out.len().saturating_sub(chunk_start);
+                if offset == 0 || offset > produced {
+                    return Err(CoreError::CorruptData(format!(
+                        "XPRESS match offset {offset} out of range ({produced})"
+                    )));
+                }
+                let remaining = target.saturating_sub(out.len());
+                for _ in 0..len.min(remaining) {
+                    let idx = out.len() - offset;
+                    let byte = out.get(idx).copied().unwrap_or(0);
+                    out.push(byte);
+                }
             }
         }
     }
@@ -105,15 +106,15 @@ pub(super) fn build_canonical_table(
             }
         }
     }
-    let _ = XPRESS_TABLE_SIZE;
     Ok(table)
 }
 
 /// MSB-first 16-bit-word bitstream reader matching MS-XCA / MS-WIM LZX layout.
+/// Uses a 64-bit accumulator so `peek_bits(24)` never overwrites buffered bits.
 pub(super) struct BitReader16<'a> {
     pub(super) src: &'a [u8],
     pub(super) pos: usize,
-    pub(super) bitbuf: u32,
+    pub(super) bitbuf: u64,
     pub(super) bitcount: usize,
 }
 
@@ -130,12 +131,15 @@ impl<'a> BitReader16<'a> {
     }
 
     fn ensure(&mut self, n: usize) {
-        while self.bitcount < n && self.pos + 1 < self.src.len() {
+        while self.bitcount < n && self.pos < self.src.len() && self.bitcount <= 48 {
             let lo = self.src.get(self.pos).copied().unwrap_or(0);
             let hi = self.src.get(self.pos + 1).copied().unwrap_or(0);
-            let word = u32::from(u16::from_le_bytes([lo, hi]));
-            self.bitbuf |= word << (16usize.saturating_sub(self.bitcount));
-            self.pos += 2;
+            let word = u64::from(u16::from_le_bytes([lo, hi]));
+            let shift = 48usize.saturating_sub(self.bitcount);
+            self.bitbuf |= word << shift;
+            self.pos = self
+                .pos
+                .saturating_add(if self.pos + 1 < self.src.len() { 2 } else { 1 });
             self.bitcount += 16;
         }
     }
@@ -145,7 +149,7 @@ impl<'a> BitReader16<'a> {
             return 0;
         }
         self.ensure(n);
-        self.bitbuf >> (32 - n)
+        u32::try_from(self.bitbuf >> (64 - n)).unwrap_or(0)
     }
 
     pub(super) fn skip_bits(&mut self, n: usize) {
@@ -201,9 +205,13 @@ impl<'a> BitReader16<'a> {
         if skip > 0 {
             self.skip_bits(skip);
         } else {
-            // Uncompressed LZX block aligns even when already on a 16-bit boundary.
             self.skip_bits(16);
         }
+        // Rewind unconsumed full 16-bit words back into `pos` so raw byte reads stay aligned.
+        let buffered_bytes = (self.bitcount / 16) * 2;
+        self.pos = self.pos.saturating_sub(buffered_bytes);
+        self.bitbuf = 0;
+        self.bitcount = 0;
     }
 }
 

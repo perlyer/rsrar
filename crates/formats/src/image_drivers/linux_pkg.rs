@@ -4,13 +4,13 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 
 use crate::registry::detect_from_magic;
-use crate::stream_drivers::BackendReadSeek;
+use crate::stream_drivers::{BackendReadSeek, open_stream_decoder};
 use crate::tar_driver::{copy_limited, extract_tar_stream, read_tar_entry_stream, scan_tar_stream};
 use bytes::Bytes;
 use rsrar_core::{
     ArchiveEntry, ArchiveFormatId, ArchiveFormatInfo, ArchiveReader, ArchiveSummary, CancelToken,
-    CompressionMethod, CoreError, EntryKind, ExtractionReport, OperationPhase, ProgressSink,
-    SafeEntrySink, StorageBackend,
+    CompressionMethod, CoreError, EntryKind, ExtractionReport, MemoryBackend, OperationPhase,
+    ProgressSink, SafeEntrySink, StorageBackend,
 };
 
 pub struct DebArchiveReader {
@@ -39,32 +39,19 @@ impl DebArchiveReader {
             if trimmed.starts_with("data.tar") {
                 let mut payload = Vec::new();
                 entry.read_to_end(&mut payload)?;
-                let cursor = io::Cursor::new(payload);
-                return if std::path::Path::new(trimmed)
+                let mem = Arc::new(MemoryBackend::new(Bytes::from(payload)));
+                let ext = std::path::Path::new(trimmed)
                     .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
-                {
-                    Ok(Box::new(flate2::read::MultiGzDecoder::new(cursor)))
-                } else if std::path::Path::new(trimmed)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("xz"))
-                {
-                    Ok(Box::new(lzma_rust2::XzReader::new(cursor, true)))
-                } else if std::path::Path::new(trimmed)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("bz2"))
-                {
-                    Ok(Box::new(bzip2::read::MultiBzDecoder::new(cursor)))
-                } else if std::path::Path::new(trimmed)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("zst"))
-                {
-                    let dec = ruzstd::decoding::StreamingDecoder::new(cursor)
-                        .map_err(|e| CoreError::CorruptData(format!("deb zstd: {e}")))?;
-                    Ok(Box::new(dec))
-                } else {
-                    Ok(Box::new(cursor))
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                let fmt = match ext.as_deref() {
+                    Some("gz") => ArchiveFormatId::Gzip,
+                    Some("xz") => ArchiveFormatId::Xz,
+                    Some("bz2") => ArchiveFormatId::Bzip2,
+                    Some("zst") => ArchiveFormatId::Zstd,
+                    _ => ArchiveFormatId::Tar,
                 };
+                return open_stream_decoder(fmt, mem, None, None);
             }
         }
         Err(CoreError::CorruptData(
@@ -161,7 +148,7 @@ pub fn parse_cpio_newc(data: &[u8]) -> Result<Vec<CpioEntry>, CoreError> {
             .ok_or_else(|| CoreError::CorruptData("truncated cpio name".to_owned()))?;
         let name = String::from_utf8_lossy(name_bytes.strip_suffix(&[0]).unwrap_or(name_bytes))
             .into_owned();
-        pos = align4(name_end);
+        pos = align4(name_end)?;
 
         if name == "TRAILER!!!" {
             break;
@@ -170,7 +157,7 @@ pub fn parse_cpio_newc(data: &[u8]) -> Result<Vec<CpioEntry>, CoreError> {
         let payload = data
             .get(pos..file_end)
             .ok_or_else(|| CoreError::CorruptData("truncated cpio payload".to_owned()))?;
-        pos = align4(file_end);
+        pos = align4(file_end)?;
 
         entries.push(CpioEntry {
             path: name,
@@ -188,8 +175,10 @@ fn parse_hex_u32(slice: &[u8]) -> Result<u32, CoreError> {
         .map_err(|_| CoreError::CorruptData(format!("invalid cpio hex field: {s}")))
 }
 
-const fn align4(n: usize) -> usize {
-    (n + 3) & !3
+fn align4(n: usize) -> Result<usize, CoreError> {
+    n.checked_add(3)
+        .map(|v| v & !3)
+        .ok_or_else(|| CoreError::CorruptData("cpio alignment overflow".to_owned()))
 }
 
 pub struct RpmArchiveReader {
@@ -215,24 +204,27 @@ impl RpmArchiveReader {
             .map_err(|e| CoreError::CorruptData(format!("RPM parse error: {e}")))?;
         let raw_payload = pkg.payload;
         let fmt = detect_from_magic(&raw_payload);
-        let mut cpio_bytes = Vec::new();
-        match fmt {
-            Some(ArchiveFormatId::Gzip) => {
-                flate2::read::MultiGzDecoder::new(&raw_payload[..]).read_to_end(&mut cpio_bytes)?;
+        let max_cpio = 512u64 * 1024 * 1024;
+        let cpio_bytes = match fmt {
+            Some(
+                fmt @ (ArchiveFormatId::Gzip
+                | ArchiveFormatId::Xz
+                | ArchiveFormatId::Bzip2
+                | ArchiveFormatId::Zstd),
+            ) => {
+                let mem = Arc::new(MemoryBackend::new(Bytes::from(raw_payload)));
+                let mut dec = open_stream_decoder(fmt, mem, None, None)?;
+                let mut out = Vec::new();
+                copy_limited(&mut dec, &mut out, Some(max_cpio), &CancelToken::new())?;
+                if (out.len() as u64) >= max_cpio {
+                    return Err(CoreError::Unsupported(
+                        "RPM CPIO payload exceeds 512 MiB limit".to_owned(),
+                    ));
+                }
+                out
             }
-            Some(ArchiveFormatId::Xz) => {
-                lzma_rust2::XzReader::new(&raw_payload[..], true).read_to_end(&mut cpio_bytes)?;
-            }
-            Some(ArchiveFormatId::Bzip2) => {
-                bzip2::read::MultiBzDecoder::new(&raw_payload[..]).read_to_end(&mut cpio_bytes)?;
-            }
-            Some(ArchiveFormatId::Zstd) => {
-                let mut dec = ruzstd::decoding::StreamingDecoder::new(&raw_payload[..])
-                    .map_err(|e| CoreError::CorruptData(format!("RPM zstd: {e}")))?;
-                dec.read_to_end(&mut cpio_bytes)?;
-            }
-            _ => cpio_bytes = raw_payload,
-        }
+            _ => raw_payload,
+        };
         parse_cpio_newc(&cpio_bytes)
     }
 }
@@ -261,13 +253,19 @@ impl ArchiveReader for RpmArchiveReader {
         let mut summary = ArchiveSummary::default();
         for (i, e) in entries.iter().enumerate() {
             cancel.check_or_wait()?;
-            let is_dir = (e.mode & 0o170_000) == 0o040_000;
-            let kind = if is_dir {
+            let file_type = e.mode & 0o170_000;
+            let kind = if file_type == 0o040_000 {
                 summary.dir_count = summary.dir_count.saturating_add(1);
                 EntryKind::Directory
-            } else {
+            } else if file_type == 0o120_000 {
+                EntryKind::Symlink {
+                    raw_target: Bytes::copy_from_slice(&e.data),
+                }
+            } else if file_type == 0o100_000 || file_type == 0 {
                 summary.file_count = summary.file_count.saturating_add(1);
                 EntryKind::File
+            } else {
+                continue;
             };
             let size = e.data.len() as u64;
             summary.total_uncompressed = summary.total_uncompressed.saturating_add(size);
@@ -307,9 +305,13 @@ impl ArchiveReader for RpmArchiveReader {
             if !indices.is_empty() && !indices.contains(&idx) {
                 continue;
             }
-            if (e.mode & 0o170_000) == 0o040_000 {
+            let file_type = e.mode & 0o170_000;
+            if file_type == 0o040_000 {
                 extractor.create_dir(&e.path)?;
-            } else {
+            } else if file_type == 0o120_000 {
+                let target = String::from_utf8_lossy(&e.data).into_owned();
+                extractor.queue_symlink(&e.path, &target)?;
+            } else if file_type == 0o100_000 || file_type == 0 {
                 let meta = ArchiveEntry {
                     index: idx,
                     raw_path: Bytes::copy_from_slice(e.path.as_bytes()),
@@ -332,6 +334,7 @@ impl ArchiveReader for RpmArchiveReader {
                 progress.on_bytes_processed(written, 0);
             }
         }
+        progress.on_phase_change(OperationPhase::FinalizingLinks);
         extractor.finalize_links()
     }
 

@@ -79,6 +79,8 @@ function buildRsrvPacket(name: string): ArrayBuffer {
 }
 
 import { IS_MAC, modKey, previewProtocolUrl, splitKeyCombo } from "../ipc/client";
+import { basename } from "../ipc/formatters";
+import { parseCsv } from "../features/quicklook/HexAndCsvView";
 import { applyLanguageMode, languageMode, locale, tr } from "../stores/i18n";
 
 describe("RSRV binary viewport protocol", () => {
@@ -160,5 +162,26 @@ describe("Platform shortcuts & custom URI protocol helpers", () => {
       /^(rsrar-preview:\/\/localhost|http:\/\/rsrar-preview\.localhost)\/icon\/app$/,
     );
     expect(previewProtocolUrl("1/42")).toMatch(/\/1\/42$/);
+  });
+});
+
+describe("Shared helpers and CSV parsing", () => {
+  it("handles RFC 4180 doubled quotes inside quoted CSV fields", () => {
+    const rows = parseCsv('name,note\n"a""b","hello, ""world"""', ",");
+    expect(rows).toEqual([
+      ["name", "note"],
+      ['a"b', 'hello, "world"'],
+    ]);
+  });
+
+  it("extracts basename across POSIX and Windows paths with trailing slashes", () => {
+    expect(basename("/tmp/demo/bundle.tar.zst")).toBe("bundle.tar.zst");
+    expect(basename("C:\\Users\\demo\\folder\\")).toBe("folder");
+  });
+
+  it("stops safely on truncated RSRQ packets without emitting partial rows", () => {
+    const full = buildRsrqPacket();
+    const truncated = full.slice(0, RSRQ_HEADER_LEN + RSRQ_TASK_FIXED_LEN + 2);
+    expect(decodeQueuePacket(truncated)).toEqual([]);
   });
 });

@@ -1,7 +1,5 @@
 //! Core data models for archive metadata, entries, taint origin, and reports.
 
-use std::io::Read;
-
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
@@ -121,32 +119,6 @@ impl ArchiveFormatId {
             Self::Unknown => "bin",
         }
     }
-
-    /// Whether the format is natively writable in pure Rust by `rsrar`.
-    #[must_use]
-    pub const fn is_writable(self) -> bool {
-        matches!(
-            self,
-            Self::Zip
-                | Self::SevenZ
-                | Self::Tar
-                | Self::Gzip
-                | Self::Zstd
-                | Self::Xz
-                | Self::Bzip2
-                | Self::Lz4
-                | Self::Brotli
-                | Self::TarGzip
-                | Self::TarZstd
-                | Self::TarXz
-                | Self::TarBzip2
-                | Self::TarLz4
-                | Self::TarBrotli
-                | Self::RsrarVault
-                | Self::TarZstdRsrar
-                | Self::TarGzipRsrar
-        )
-    }
 }
 
 /// Compression codec descriptor stored per entry.
@@ -235,8 +207,6 @@ pub enum EntryKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntryChecksum {
     Crc32(u32),
-    Crc64(u64),
-    Blake2sp([u8; 32]),
     Blake3([u8; 32]),
 }
 
@@ -246,8 +216,7 @@ impl EntryChecksum {
     pub const fn crc32_or_prefix(self) -> u32 {
         match self {
             Self::Crc32(v) => v,
-            Self::Crc64(v) => (v & 0xFFFF_FFFF) as u32,
-            Self::Blake2sp(b) | Self::Blake3(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            Self::Blake3(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
         }
     }
 }
@@ -295,7 +264,6 @@ pub struct ArchiveSummary {
     pub dir_count: u32,
     pub total_uncompressed: u64,
     pub total_compressed: u64,
-    pub solid_block_count: u32,
     pub warnings: Vec<ArchiveWarning>,
 }
 
@@ -320,20 +288,6 @@ pub struct WriteEntryMeta {
     pub unix_mode: Option<u32>,
     pub symlink_target: Option<String>,
     pub force_store: bool,
-}
-
-/// Helper wrapping a readable source with optional entry metadata.
-pub struct WriteEntryInput<'a> {
-    pub meta: WriteEntryMeta,
-    pub reader: &'a mut dyn Read,
-}
-
-impl std::fmt::Debug for WriteEntryInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WriteEntryInput")
-            .field("meta", &self.meta)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Aggregate outcome of creating or updating an archive.

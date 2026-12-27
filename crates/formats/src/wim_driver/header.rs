@@ -48,21 +48,12 @@ impl WimResHdrShort {
     }
 
     pub const fn is_compressed(&self) -> bool {
-        (self.flags & RES_FLAG_COMPRESSED) != 0 && self.size_in_wim < self.original_size
+        (self.flags & RES_FLAG_COMPRESSED) != 0
     }
 
     pub const fn is_empty(&self) -> bool {
         self.original_size == 0 || self.size_in_wim == 0
     }
-}
-
-/// 50-byte entry inside the WIM offset/lookup table mapping SHA-1 hashes to resources.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WimLookupEntry {
-    pub res: WimResHdrShort,
-    pub part_number: u16,
-    pub ref_count: u32,
-    pub sha1: [u8; 20],
 }
 
 /// Parsed 208-byte `MSWIM` header metadata.
@@ -147,11 +138,7 @@ pub(super) fn decode_utf16le_lossy(bytes: &[u8]) -> String {
 }
 
 pub(super) fn filetime_to_unix_ns(ft: u64) -> Option<i128> {
-    const DIFF: i128 = 116_444_736_000_000_000;
-    if ft == 0 {
-        return None;
-    }
-    Some((i128::from(ft) - DIFF) * 100)
+    crate::windows_filetime_to_unix_ns(ft)
 }
 
 pub(super) fn read_le_u16(buf: &[u8], off: usize) -> Result<u16, CoreError> {

@@ -114,6 +114,7 @@ impl CancelToken {
             )
             .is_ok()
         {
+            let _guard = self.park_lock.0.lock();
             self.park_lock.1.notify_all();
         }
     }
@@ -122,6 +123,7 @@ impl CancelToken {
     pub fn cancel(&self) {
         self.state
             .store(ExecState::Cancelled as u8, Ordering::Release);
+        let _guard = self.park_lock.0.lock();
         self.park_lock.1.notify_all();
     }
 }
@@ -163,5 +165,28 @@ mod tests {
         thread::sleep(Duration::from_millis(20));
         tok.cancel();
         assert!(matches!(handle2.join().unwrap(), Err(CoreError::Cancelled)));
+    }
+
+    #[test]
+    fn rapid_pause_resume_cancel_never_deadlocks() {
+        for _ in 0..250 {
+            let tok = CancelToken::new();
+            tok.pause();
+            let t_worker = tok.clone();
+            let worker = thread::spawn(move || t_worker.check_or_wait());
+            thread::yield_now();
+            tok.resume();
+            let res = worker.join().unwrap();
+            assert!(res.is_ok());
+
+            let tok2 = CancelToken::new();
+            tok2.pause();
+            let t_worker2 = tok2.clone();
+            let worker2 = thread::spawn(move || t_worker2.check_or_wait());
+            thread::yield_now();
+            tok2.cancel();
+            let res2 = worker2.join().unwrap();
+            assert!(matches!(res2, Err(CoreError::Cancelled)));
+        }
     }
 }

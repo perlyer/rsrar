@@ -47,17 +47,29 @@ impl SquashFsArchiveReader {
 }
 
 fn locate_squashfs_offset(backend: &dyn StorageBackend) -> Result<u64, CoreError> {
-    let scan_cap = backend.len().min(4 * 1024 * 1024);
-    let mut buf = vec![0u8; usize::try_from(scan_cap).unwrap_or(0)];
-    let n = backend.read_at(0, &mut buf)?;
-    if let Some(slice) = buf.get(..n)
-        && let Some(pos) = find_subslice(slice, b"hsqs")
-    {
+    let buf = crate::read_prefix(backend, 4 * 1024 * 1024)?;
+    if let Some(pos) = find_subslice(&buf, b"hsqs") {
         return Ok(pos as u64);
     }
     Err(CoreError::CorruptData(
         "AppImage missing embedded SquashFS superblock".to_owned(),
     ))
+}
+
+/// Reads the SquashFS superblock compressor ID (offset 20, u16 LE).
+fn squashfs_codec(backend: &dyn StorageBackend, offset: u64) -> CompressionMethod {
+    let mut id_bytes = [0u8; 2];
+    if backend.read_exact_at(offset + 20, &mut id_bytes).is_ok() {
+        return match u16::from_le_bytes(id_bytes) {
+            1 => CompressionMethod::Deflate,
+            2 => CompressionMethod::Lzma,
+            4 => CompressionMethod::Lzma2,
+            5 => CompressionMethod::Lz4,
+            6 => CompressionMethod::Zstd,
+            _ => CompressionMethod::Unknown,
+        };
+    }
+    CompressionMethod::Unknown
 }
 
 impl ArchiveReader for SquashFsArchiveReader {
@@ -71,7 +83,7 @@ impl ArchiveReader for SquashFsArchiveReader {
             dictionary_size: None,
             comment: None,
             volume_count: 1,
-            codecs: vec![CompressionMethod::Zstd],
+            codecs: vec![squashfs_codec(&*self.backend, self.offset)],
         }
     }
 
@@ -83,6 +95,7 @@ impl ArchiveReader for SquashFsArchiveReader {
         let cursor = io::BufReader::new(BackendReadSeek::new(Arc::clone(&self.backend)));
         let fs = backhand::FilesystemReader::from_reader_with_offset(cursor, self.offset)
             .map_err(|e| CoreError::CorruptData(format!("SquashFS parse: {e}")))?;
+        let method = squashfs_codec(&*self.backend, self.offset);
         let mut summary = ArchiveSummary::default();
         for (i, node) in fs.files().enumerate() {
             cancel.check_or_wait()?;
@@ -125,7 +138,7 @@ impl ArchiveReader for SquashFsArchiveReader {
                 unix_mode: Some(u32::from(node.header.permissions)),
                 win_attrs: None,
                 checksum: None,
-                method: CompressionMethod::Zstd,
+                method,
                 is_encrypted: false,
                 solid_block_id: None,
                 header_offset: 0,
@@ -142,13 +155,14 @@ impl ArchiveReader for SquashFsArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: std::collections::HashSet<u32> = indices.iter().copied().collect();
         let cursor = io::BufReader::new(BackendReadSeek::new(Arc::clone(&self.backend)));
         let fs = backhand::FilesystemReader::from_reader_with_offset(cursor, self.offset)
             .map_err(|e| CoreError::CorruptData(format!("SquashFS parse: {e}")))?;
         for (i, node) in fs.files().enumerate() {
             cancel.check_or_wait()?;
             let idx = u32::try_from(i).unwrap_or(u32::MAX);
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if !wanted.is_empty() && !wanted.contains(&idx) {
                 continue;
             }
             let path = node
@@ -190,6 +204,7 @@ impl ArchiveReader for SquashFsArchiveReader {
                 _ => {}
             }
         }
+        progress.on_phase_change(OperationPhase::FinalizingLinks);
         extractor.finalize_links()
     }
 

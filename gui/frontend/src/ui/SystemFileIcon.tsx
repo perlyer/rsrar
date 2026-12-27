@@ -1,4 +1,4 @@
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { isTauri, previewProtocolUrl } from "../ipc/client";
 
 export interface SystemFileIconProps {
@@ -130,6 +130,11 @@ export function SystemFileIcon(props: SystemFileIconProps) {
   const [failed, setFailed] = createSignal(false);
   const sz = () => props.size ?? 16;
   const ext = () => extensionOf(props.name);
+  createEffect(() => {
+    void ext();
+    void props.isDir;
+    setFailed(false);
+  });
   const useNativeIcon = () => isTauri() && !failed();
   const src = () =>
     props.isDir

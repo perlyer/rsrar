@@ -1,22 +1,71 @@
-//! Single-threaded startup environment hygiene helpers (Edition 2024 safe wrapper).
+//! Single-threaded startup environment hygiene, secret resolution, and SIGINT cancel hook.
 
-use rsrar_core::SecretSource;
+use std::io::IsTerminal;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use parking_lot::Mutex;
+use rsrar_core::{CancelToken, SecretSource};
 use rsrar_crypto::SecretPassword;
+use zeroize::Zeroizing;
 
-/// Reads `var_name` into a zeroizing buffer and removes it from the process environment.
+static SIGINT_FLAG: AtomicBool = AtomicBool::new(false);
+static SIGINT_TOKENS: OnceLock<Mutex<Vec<CancelToken>>> = OnceLock::new();
+static SIGINT_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Installs a process-wide `SIGINT` handler that cancels `cancel` cleanly.
+///
+/// The signal handler only sets an async-signal-safe `AtomicBool`; a lightweight background
+/// thread polls that flag every 40 ms and trips registered [`CancelToken`]s.
+pub fn install_sigint_cancel_hook(cancel: &CancelToken) {
+    let tokens = SIGINT_TOKENS.get_or_init(|| Mutex::new(Vec::new()));
+    tokens.lock().push(cancel.clone());
+    if SIGINT_INSTALLED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        extern "C" fn handle_sigint(_sig: libc::c_int) {
+            SIGINT_FLAG.store(true, Ordering::Release);
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: `handle_sigint` only performs an async-signal-safe atomic store.
+        unsafe {
+            let _ = libc::signal(
+                libc::SIGINT,
+                handle_sigint as *const () as libc::sighandler_t,
+            );
+        }
+    }
+    std::thread::spawn(|| {
+        loop {
+            if SIGINT_FLAG.swap(false, Ordering::AcqRel)
+                && let Some(tokens) = SIGINT_TOKENS.get()
+            {
+                for tok in tokens.lock().iter() {
+                    tok.cancel();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+    });
+}
+
+/// Reads `var_name` into a zeroizing buffer and removes it from the process environment
+/// (even when the value is empty).
 ///
 /// Must be called early during single-threaded startup before spawning worker threads.
 pub fn consume_secret_env(var_name: &str) -> Option<SecretPassword> {
-    let val = std::env::var(var_name).ok()?;
-    if val.is_empty() {
-        return None;
-    }
+    let val = Zeroizing::new(std::env::var(var_name).ok()?);
     #[allow(unsafe_code)]
     // SAFETY: Caller invokes this once at process startup before spawning threads.
     unsafe {
         std::env::remove_var(var_name);
     }
-    Some(SecretPassword::from_string(val))
+    if val.is_empty() {
+        return None;
+    }
+    Some(SecretPassword::from_bytes(val.as_bytes().to_vec()))
 }
 
 /// Resolves a password from a [`SecretSource`] (never accepting plaintext CLI arguments).
@@ -27,40 +76,190 @@ pub fn resolve_secret_from_source(
         SecretSource::None => Ok(None),
         SecretSource::EnvVar(name) => Ok(consume_secret_env(name)),
         SecretSource::File(path) => {
-            let content = std::fs::read_to_string(path)?;
-            let trimmed = content.trim_end_matches(['\r', '\n']).to_owned();
-            Ok(Some(SecretPassword::from_string(trimmed)))
+            let content = Zeroizing::new(std::fs::read_to_string(path)?);
+            let trimmed = content.trim_end_matches(['\r', '\n']);
+            Ok(Some(SecretPassword::from_bytes(
+                trimmed.as_bytes().to_vec(),
+            )))
         }
         SecretSource::Stdin => {
-            let mut line = String::new();
+            let mut line = Zeroizing::new(String::new());
             std::io::stdin().read_line(&mut line)?;
-            let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
-            Ok(Some(SecretPassword::from_string(trimmed)))
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            Ok(Some(SecretPassword::from_bytes(
+                trimmed.as_bytes().to_vec(),
+            )))
         }
         SecretSource::Fd(fd) => read_secret_from_fd(*fd),
         SecretSource::Interactive => {
             eprint!("Enter archive password: ");
-            let mut line = String::new();
+            let mut line = Zeroizing::new(String::new());
+            let _echo_guard = EchoDisableGuard::new();
             std::io::stdin().read_line(&mut line)?;
-            let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
-            Ok(Some(SecretPassword::from_string(trimmed)))
+            if std::io::stdin().is_terminal() {
+                eprintln!();
+            }
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            Ok(Some(SecretPassword::from_bytes(
+                trimmed.as_bytes().to_vec(),
+            )))
         }
+    }
+}
+
+#[cfg(unix)]
+struct EchoDisableGuard {
+    fd: i32,
+    saved: Option<libc::termios>,
+}
+
+#[cfg(unix)]
+impl EchoDisableGuard {
+    fn new() -> Self {
+        use std::os::fd::AsRawFd;
+        if !std::io::stdin().is_terminal() {
+            return Self {
+                fd: -1,
+                saved: None,
+            };
+        }
+        let fd = std::io::stdin().as_raw_fd();
+        #[allow(unsafe_code)]
+        // SAFETY: `termios` is plain C data initialized by `tcgetattr` for valid tty fd.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &raw mut t) != 0 {
+                return Self {
+                    fd: -1,
+                    saved: None,
+                };
+            }
+            let mut no_echo = t;
+            no_echo.c_lflag &= !libc::ECHO;
+            if libc::tcsetattr(fd, libc::TCSANOW, &raw const no_echo) != 0 {
+                return Self {
+                    fd: -1,
+                    saved: None,
+                };
+            }
+            Self { fd, saved: Some(t) }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for EchoDisableGuard {
+    fn drop(&mut self) {
+        if let Some(ref saved) = self.saved {
+            #[allow(unsafe_code)]
+            // SAFETY: Restores the original `termios` saved on this tty fd.
+            unsafe {
+                let _ = libc::tcsetattr(self.fd, libc::TCSANOW, saved);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetStdHandle(n: u32) -> *mut std::ffi::c_void;
+    fn GetConsoleMode(h: *mut std::ffi::c_void, mode: *mut u32) -> i32;
+    fn SetConsoleMode(h: *mut std::ffi::c_void, mode: u32) -> i32;
+}
+
+#[cfg(windows)]
+struct EchoDisableGuard {
+    handle: *mut std::ffi::c_void,
+    saved_mode: Option<u32>,
+}
+
+#[cfg(windows)]
+impl EchoDisableGuard {
+    fn new() -> Self {
+        const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6;
+        const ENABLE_ECHO_INPUT: u32 = 0x0004;
+        if !std::io::stdin().is_terminal() {
+            return Self {
+                handle: std::ptr::null_mut(),
+                saved_mode: None,
+            };
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: Standard Win32 console mode queries on stdin handle.
+        unsafe {
+            let h = GetStdHandle(STD_INPUT_HANDLE);
+            let mut mode = 0u32;
+            if GetConsoleMode(h, &raw mut mode) == 0 {
+                return Self {
+                    handle: std::ptr::null_mut(),
+                    saved_mode: None,
+                };
+            }
+            let _ = SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT);
+            Self {
+                handle: h,
+                saved_mode: Some(mode),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for EchoDisableGuard {
+    fn drop(&mut self) {
+        if let Some(mode) = self.saved_mode {
+            #[allow(unsafe_code)]
+            // SAFETY: Restores the original console mode saved from stdin.
+            unsafe {
+                let _ = SetConsoleMode(self.handle, mode);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+struct EchoDisableGuard;
+#[cfg(not(any(unix, windows)))]
+impl EchoDisableGuard {
+    fn new() -> Self {
+        Self
     }
 }
 
 #[cfg(unix)]
 fn read_secret_from_fd(fd: u32) -> Result<Option<SecretPassword>, rsrar_core::CoreError> {
     use std::io::Read;
+    use std::mem::ManuallyDrop;
     use std::os::fd::FromRawFd;
+    if fd == 0 {
+        let mut line = Zeroizing::new(String::new());
+        std::io::stdin().read_to_string(&mut line)?;
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        return Ok(Some(SecretPassword::from_bytes(
+            trimmed.as_bytes().to_vec(),
+        )));
+    }
     let raw = i32::try_from(fd)
         .map_err(|_| rsrar_core::CoreError::InvalidArgument(format!("invalid fd: {fd}")))?;
     #[allow(unsafe_code)]
     // SAFETY: User explicitly passed an inherited open readable descriptor via `--password-fd`.
-    let mut file = unsafe { std::fs::File::from_raw_fd(raw) };
-    let mut line = String::new();
+    // Avoid closing stdio descriptors (`1`, `2`) on drop via `ManuallyDrop`.
+    let mut file = ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(raw) });
+    let mut line = Zeroizing::new(String::new());
     file.read_to_string(&mut line)?;
-    let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
-    Ok(Some(SecretPassword::from_string(trimmed)))
+    if fd > 2 {
+        #[allow(unsafe_code)]
+        // SAFETY: `file` is exclusively owned non-stdio fd and never dropped again.
+        unsafe {
+            ManuallyDrop::drop(&mut file);
+        }
+    }
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    Ok(Some(SecretPassword::from_bytes(
+        trimmed.as_bytes().to_vec(),
+    )))
 }
 
 #[cfg(not(unix))]

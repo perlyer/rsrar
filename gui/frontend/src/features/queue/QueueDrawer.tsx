@@ -1,6 +1,14 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { formatBytes } from "../../ipc/formatters";
-import { type TaskSnapshot, isTauri, modKey, openQuickProgressWindow, taskControl } from "../../ipc/client";
+import {
+  type TaskSnapshot,
+  cancelPostQueuePower,
+  isTauri,
+  modKey,
+  openQuickProgressWindow,
+  schedulePostQueuePower,
+  taskControl,
+} from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { PauseIcon, PlayIcon, XIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
@@ -16,6 +24,7 @@ function isFinished(status: TaskSnapshot["status"]): boolean {
 }
 
 export function QueueDrawer(props: QueueDrawerProps) {
+  const [powerAction, setPowerAction] = createSignal("none");
   // Stable ID list prevents SolidJS `<For>` from tearing down `.queue-row` buttons on telemetry ticks.
   const taskIds = createMemo(
     () => props.tasks.map((t) => t.id),
@@ -81,6 +90,37 @@ export function QueueDrawer(props: QueueDrawerProps) {
       <div class="queue-drawer-head">
         <span class="queue-drawer-title">{tr("Task Queue", "Очередь операций")} ({props.tasks.length})</span>
         <div style={{ display: "inline-flex", "align-items": "center", gap: "6px" }}>
+          <Show when={(activeCount() > 0 || powerAction() !== "none") && isTauri()}>
+            <select
+              class="ui-select"
+              style={{ height: "24px", "font-size": "11px", padding: "0 6px" }}
+              aria-label={tr("After queue finishes", "После завершения очереди")}
+              value={powerAction()}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setPowerAction(val);
+                if (val === "none") void cancelPostQueuePower();
+                else void schedulePostQueuePower(val, 30);
+              }}
+            >
+              <option value="none">{tr("After: Do nothing", "После: ничего")}</option>
+              <option value="sleep">{tr("After: Sleep", "После: сон")}</option>
+              <option value="hibernate">{tr("After: Hibernate", "После: гибернация")}</option>
+              <option value="shutdown">{tr("After: Shut down", "После: выключение")}</option>
+            </select>
+            <Show when={powerAction() !== "none"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setPowerAction("none");
+                  void cancelPostQueuePower();
+                }}
+              >
+                {tr("Cancel", "Отменить")}
+              </Button>
+            </Show>
+          </Show>
           <Show when={activeCount() > 0 && isTauri()}>
             <Button size="sm" variant="ghost" onClick={() => void openQuickProgressWindow()}>
               {tr("Mini Window", "Мини-окно")}
@@ -128,7 +168,20 @@ export function QueueDrawer(props: QueueDrawerProps) {
                         <span style={{ color: "var(--status-danger)", "font-size": "11px" }}>{t().error}</span>
                       </Show>
                     </div>
-                    <SparklineCanvas speeds={t().speed_history} ratios={t().ratio_history} width={120} height={24} />
+                    <SparklineCanvas speeds={t().speed_history} width={120} height={24} />
+                    <Show when={!isFinished(t().status)}>
+                      <select
+                        class="ui-select"
+                        style={{ height: "22px", "font-size": "11px", padding: "0 4px", width: "68px" }}
+                        aria-label={tr("I/O priority", "Приоритет I/O")}
+                        value={t().priority}
+                        onChange={(e) => void taskControl(id, e.currentTarget.value)}
+                      >
+                        <option value="low">{tr("Low", "Низк.")}</option>
+                        <option value="normal">{tr("Norm", "Обыч.")}</option>
+                        <option value="high">{tr("High", "Выс.")}</option>
+                      </select>
+                    </Show>
                     <span class="tabular" style={{ "font-size": "11px", color: "var(--text-secondary)", "min-width": "72px", "text-align": "right" }}>
                       {t().status === "running" ? `${formatBytes(t().speed_bps)}/s` : `${pct(t()).toFixed(0)}%`}
                     </span>

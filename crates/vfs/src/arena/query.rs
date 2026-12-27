@@ -7,7 +7,6 @@ use rayon::prelude::*;
 use regex::Regex;
 
 use super::{ArchiveIndex, FLAG_DIR, NONE_NODE};
-use crate::encoding::decode_name;
 
 /// Sort column for directory and search views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -90,6 +89,8 @@ impl ArchiveIndex {
         let mut candidates: Vec<u32> = match filter {
             FilterMode::None => self.direct_children(dir_node),
             FilterMode::Fuzzy(q) if q.trim().is_empty() => self.direct_children(dir_node),
+            FilterMode::Glob(pat) if pat.trim().is_empty() => self.direct_children(dir_node),
+            FilterMode::Regex(pat) if pat.trim().is_empty() => self.direct_children(dir_node),
             FilterMode::Fuzzy(q) => self.filter_fuzzy_parallel(q),
             FilterMode::Glob(pat) => self.filter_glob_parallel(pat),
             FilterMode::Regex(pat) => self.filter_regex_parallel(pat),
@@ -101,7 +102,8 @@ impl ArchiveIndex {
 
     /// Parallel fuzzy/substring filter over all nodes using `rayon` + `fuzzy-matcher` (`MIT`).
     pub fn filter_fuzzy_parallel(&self, query: &str) -> Vec<u32> {
-        let q_lower = query.to_ascii_lowercase();
+        let q_bytes = query.as_bytes();
+        let q_is_ascii = query.is_ascii();
         let matcher = SkimMatcherV2::default();
         let count = self.nodes.len();
         (1..count)
@@ -109,24 +111,24 @@ impl ArchiveIndex {
             .filter_map(|i| {
                 let id = u32::try_from(i).ok()?;
                 let raw = self.raw_name(id);
-                if let Ok(ascii) = std::str::from_utf8(raw) {
-                    // Fast path: lowercase ASCII substring check avoids heavy fuzzy DP on misses.
-                    if ascii.to_ascii_lowercase().contains(&q_lower)
-                        || matcher.fuzzy_match(ascii, query).is_some()
-                    {
-                        return Some(id);
+                if raw.is_ascii() && q_is_ascii {
+                    // Zero-alloc ASCII subsequence check skips heavy fuzzy DP on guaranteed misses.
+                    if !is_subseq_ignore_ascii_case(raw, q_bytes) {
+                        return None;
                     }
-                    None
+                    let ascii = std::str::from_utf8(raw).ok()?;
+                    matcher.fuzzy_match(ascii, query).map(|_| id)
                 } else {
-                    let dec = decode_name(raw, self.active_encoding);
+                    let dec = self.decoded_name(id);
                     matcher.fuzzy_match(&dec, query).map(|_| id)
                 }
             })
             .collect()
     }
 
-    /// Parallel glob filter across all entries.
+    /// Parallel glob filter across all entries (matches full path if pattern contains `/`).
     pub fn filter_glob_parallel(&self, pattern: &str) -> Vec<u32> {
+        let match_full = pattern.contains('/') || pattern.contains('\\');
         let Ok(glob) = GlobBuilder::new(pattern).case_insensitive(true).build() else {
             return Vec::new();
         };
@@ -135,14 +137,19 @@ impl ArchiveIndex {
             .into_par_iter()
             .filter_map(|i| {
                 let id = u32::try_from(i).ok()?;
-                let name = self.decoded_name(id);
-                matcher.is_match(&name).then_some(id)
+                let target = if match_full {
+                    self.full_path(id)
+                } else {
+                    self.decoded_name(id)
+                };
+                matcher.is_match(&target).then_some(id)
             })
             .collect()
     }
 
-    /// Parallel regex filter across all entries.
+    /// Parallel regex filter across all entries (matches full path if pattern contains `/`).
     pub fn filter_regex_parallel(&self, pattern: &str) -> Vec<u32> {
+        let match_full = pattern.contains('/');
         let Ok(re) = Regex::new(pattern) else {
             return Vec::new();
         };
@@ -150,15 +157,18 @@ impl ArchiveIndex {
             .into_par_iter()
             .filter_map(|i| {
                 let id = u32::try_from(i).ok()?;
-                let name = self.decoded_name(id);
-                re.is_match(&name).then_some(id)
+                let target = if match_full {
+                    self.full_path(id)
+                } else {
+                    self.decoded_name(id)
+                };
+                re.is_match(&target).then_some(id)
             })
             .collect()
     }
 
     /// Parallel sort with directories grouped first and filename as deterministic secondary key.
     pub fn sort_nodes_parallel(&self, ids: &mut [u32], sort: SortSpec) {
-        let enc = self.active_encoding;
         ids.par_sort_unstable_by(|&a, &b| {
             let Some(na) = self.nodes.get(a as usize) else {
                 return std::cmp::Ordering::Equal;
@@ -178,9 +188,9 @@ impl ArchiveIndex {
                     if ra.is_ascii() && rb.is_ascii() {
                         cmp_ascii_ci(ra, rb)
                     } else {
-                        decode_name(ra, enc)
+                        self.decoded_name(a)
                             .to_lowercase()
-                            .cmp(&decode_name(rb, enc).to_lowercase())
+                            .cmp(&self.decoded_name(b).to_lowercase())
                     }
                 }
                 SortField::Kind => cmp_ascii_ci(ext_of(self.raw_name(a)), ext_of(self.raw_name(b))),
@@ -284,4 +294,18 @@ fn cmp_ascii_ci(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
         }
     }
     a.len().cmp(&b.len())
+}
+
+fn is_subseq_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    let mut j = 0usize;
+    for &b in haystack {
+        if let Some(&n) = needle.get(j) {
+            if b.eq_ignore_ascii_case(&n) {
+                j += 1;
+            }
+        } else {
+            return true;
+        }
+    }
+    j == needle.len()
 }

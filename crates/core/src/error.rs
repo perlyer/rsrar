@@ -55,8 +55,6 @@ pub enum SecurityViolation {
     InsufficientDiskSpace { available: u64, required: u64 },
     #[error("path nesting depth exceeded ({depth} > {limit})")]
     PathDepthExceeded { depth: usize, limit: usize },
-    #[error("sandbox violation in worker: {detail}")]
-    SandboxViolation { detail: String },
     #[error("insecure CLI flag rejected: {flag}")]
     InsecureFlag { flag: String },
 }

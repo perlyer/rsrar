@@ -7,8 +7,8 @@ use clap::Parser;
 use proptest::prelude::*;
 use rsrar_cli::{Cli, serialize_plan_to_string, serialize_plan_to_tokens};
 use rsrar_core::{
-    ArchiveFormatId, CompressOpts, ExtractOpts, IoPriority, OperationKind, OperationPlan,
-    OverwritePolicy, SandboxMode, SecretSource, ShellDialect, SmartExtractMode,
+    ArchiveFormatId, CompressOpts, CompressionMethod, ExtractOpts, IoPriority, OperationKind,
+    OperationPlan, OverwritePolicy, SandboxMode, SecretSource, ShellDialect, SmartExtractMode,
 };
 
 fn cli_bin() -> PathBuf {
@@ -27,6 +27,8 @@ proptest! {
         prio in prop_oneof![Just(IoPriority::Idle), Just(IoPriority::Low), Just(IoPriority::Normal), Just(IoPriority::High)],
         trash in any::<bool>(),
         motw in any::<bool>(),
+        skip_junk in any::<bool>(),
+        unsafe_links in any::<bool>(),
     ) {
         let plan = OperationPlan {
             operation: OperationKind::Extract {
@@ -41,15 +43,15 @@ proptest! {
                     exclude_globs: vec!["*.tmp".to_owned()],
                     threads,
                     limit_mem_bytes: Some(512 * 1024 * 1024),
-                    limit_io_bps: None,
+                    limit_io_bps: Some(50 * 1024 * 1024),
                     encoding: Some("cp866".to_owned()),
                     secret_source: SecretSource::Stdin,
                     keyfile: Some(PathBuf::from("k.key")),
                     sandbox,
                     preserve_motw: motw,
                     trash_source: trash,
-                    skip_os_junk: true,
-                    allow_unsafe_links: false,
+                    skip_os_junk: skip_junk,
+                    allow_unsafe_links: unsafe_links,
                     io_priority: prio,
                 },
             },
@@ -69,9 +71,14 @@ proptest! {
         threads in 0u32..16,
         smart_compress in any::<bool>(),
         gitignore in any::<bool>(),
+        include_hidden in any::<bool>(),
         encrypt in any::<bool>(),
         encrypt_headers in any::<bool>(),
+        preserve_symlinks in any::<bool>(),
+        preserve_permissions in any::<bool>(),
+        trash_source in any::<bool>(),
         fmt in prop_oneof![Just(ArchiveFormatId::Zip), Just(ArchiveFormatId::SevenZ), Just(ArchiveFormatId::TarZstd)],
+        method in prop_oneof![Just(None), Just(Some(CompressionMethod::Zstd)), Just(Some(CompressionMethod::Lzma2)), Just(Some(CompressionMethod::Store))],
     ) {
         let plan = OperationPlan {
             operation: OperationKind::Compress {
@@ -80,13 +87,27 @@ proptest! {
                 options: CompressOpts {
                     format: Some(fmt),
                     level: Some(level),
+                    method,
+                    dict_bytes: Some(64 * 1024 * 1024),
+                    solid_bytes: Some(128 * 1024 * 1024),
+                    split_bytes: Some(100 * 1024 * 1024),
                     smart_compress,
                     respect_gitignore: gitignore,
+                    include_hidden,
+                    include_globs: vec!["*.rs".to_owned()],
+                    exclude_globs: vec!["target/**".to_owned()],
                     threads,
+                    limit_mem_bytes: Some(512 * 1024 * 1024),
+                    limit_io_bps: Some(64 * 1024 * 1024),
                     encrypt,
                     encrypt_headers,
                     secret_source: if encrypt { SecretSource::Stdin } else { SecretSource::None },
-                    ..Default::default()
+                    keyfile: Some(PathBuf::from("key.bin")),
+                    preserve_symlinks,
+                    preserve_permissions,
+                    trash_source,
+                    comment: Some("backup snapshot".to_owned()),
+                    io_priority: IoPriority::Low,
                 },
             },
         };

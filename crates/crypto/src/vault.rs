@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rsrar_core::CoreError;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::container::{CipherId, ContainerMetadata, RsrarDecryptReader, RsrarEncryptWriter};
 use crate::kdf::Argon2Params;
@@ -69,11 +70,34 @@ impl KeychainStore {
     }
 }
 
+mod zeroizing_string {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use zeroize::Zeroizing;
+
+    pub fn serialize<S: Serializer>(val: &Zeroizing<String>, ser: S) -> Result<S::Ok, S::Error> {
+        ser.serialize_str(val.as_str())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Zeroizing<String>, D::Error> {
+        String::deserialize(de).map(Zeroizing::new)
+    }
+}
+
 /// Entry stored inside an encrypted portable `vault.rsrar` file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultRecord {
     pub profile: PasswordProfile,
-    pub secret_utf8: String,
+    #[serde(with = "zeroizing_string")]
+    pub secret_utf8: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for VaultRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultRecord")
+            .field("profile", &self.profile)
+            .field("secret_utf8", &"<REDACTED>")
+            .finish()
+    }
 }
 
 /// Portable encrypted password vault serialized inside a `.rsrar` AEAD container.
@@ -83,7 +107,7 @@ pub struct PortableVault {
 }
 
 impl PortableVault {
-    /// Saves the vault encrypted with `master_password` (and optional 2FA `keyfile`).
+    /// Saves the vault encrypted with `master_password` (and optional 2FA `keyfile`) atomically.
     ///
     /// # Errors
     /// Returns [`CoreError`] on serialization, crypto, or I/O errors.
@@ -94,27 +118,57 @@ impl PortableVault {
         keyfile: Option<&KeyfileDigest>,
         argon2: Argon2Params,
     ) -> Result<(), CoreError> {
-        let json = serde_json::to_vec(self)
-            .map_err(|e| CoreError::Internal(format!("vault serialize error: {e}")))?;
-        let file = std::fs::File::create(path)?;
+        let json = Zeroizing::new(
+            serde_json::to_vec(self)
+                .map_err(|e| CoreError::Internal(format!("vault serialize error: {e}")))?,
+        );
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let tmp_name = format!(
+            ".{}.rsrar-vault-tmp-{}",
+            path.file_name().and_then(|s| s.to_str()).unwrap_or("vault"),
+            std::process::id()
+        );
+        let tmp_path = parent.join(tmp_name);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts.open(&tmp_path)?;
         let meta = ContainerMetadata {
             inner_format: "rsrar-vault-v1".to_owned(),
             original_name: Some("vault.json".to_owned()),
             created_unix_sec: None,
             uncompressed_hint: Some(json.len() as u64),
         };
-        let mut writer = RsrarEncryptWriter::create(
-            file,
-            CipherId::ChaCha20Poly1305,
-            0,
-            argon2,
-            64 * 1024,
-            master_password,
-            keyfile,
-            &meta,
-        )?;
-        writer.write_all(&json)?;
-        writer.finish()?;
+        let write_res: Result<(), CoreError> = (|| {
+            let mut writer = RsrarEncryptWriter::create(
+                file,
+                CipherId::ChaCha20Poly1305,
+                0,
+                argon2,
+                64 * 1024,
+                master_password,
+                keyfile,
+                &meta,
+            )?;
+            writer.write_all(&json)?;
+            let mut inner = writer.finish()?;
+            inner.flush()?;
+            let _ = inner.sync_all();
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -129,7 +183,7 @@ impl PortableVault {
     ) -> Result<Self, CoreError> {
         let file = std::fs::File::open(path)?;
         let mut reader = RsrarDecryptReader::open(file, master_password, keyfile)?;
-        let mut buf = Vec::new();
+        let mut buf = Zeroizing::new(Vec::new());
         reader.read_to_end(&mut buf)?;
         serde_json::from_slice(&buf)
             .map_err(|e| CoreError::CorruptData(format!("invalid vault payload: {e}")))
@@ -155,8 +209,9 @@ mod tests {
                 has_keyfile: false,
                 keyfile_path: None,
             },
-            secret_utf8: "super-secret-archive-pw".to_owned(),
+            secret_utf8: Zeroizing::new("super-secret-archive-pw".to_owned()),
         });
+        assert!(!format!("{vault:?}").contains("super-secret-archive-pw"));
         vault
             .save_to_path(&path, &master, None, Argon2Params::fast_test())
             .unwrap();

@@ -3,13 +3,13 @@
 use super::*;
 
 #[repr(C)]
-struct RsrarExplorerCommand {
-    vtbl: *const IExplorerCommandVtbl,
-    refs: AtomicU32,
-    verb: Option<ShellVerb>,
+pub(super) struct RsrarExplorerCommand {
+    pub(super) vtbl: *const IExplorerCommandVtbl,
+    pub(super) refs: AtomicU32,
+    pub(super) verb: Option<ShellVerb>,
 }
 
-static EXPLORER_CMD_VTBL: IExplorerCommandVtbl = IExplorerCommandVtbl {
+pub(super) static EXPLORER_CMD_VTBL: IExplorerCommandVtbl = IExplorerCommandVtbl {
     base: IUnknownVtbl {
         query_interface: ec_qi,
         add_ref: ec_add_ref,
@@ -30,6 +30,9 @@ unsafe extern "system" fn ec_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
+    if riid.is_null() || out.is_null() {
+        return E_FAIL;
+    }
     let id = unsafe { *riid };
     if id == IID_IUNKNOWN || id == IID_IEXPLORER_COMMAND {
         unsafe { *out = this };
@@ -65,6 +68,9 @@ unsafe extern "system" fn ec_get_title(
     _items: *mut c_void,
     out: *mut *mut u16,
 ) -> HRESULT {
+    if out.is_null() {
+        return E_FAIL;
+    }
     let cmd = unsafe { &*this.cast::<RsrarExplorerCommand>() };
     let label = cmd.verb.map_or("rsrar", ShellVerb::title);
     unsafe { *out = alloc_cotask_utf16(label) };
@@ -162,6 +168,9 @@ unsafe extern "system" fn en_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
+    if riid.is_null() || out.is_null() {
+        return E_FAIL;
+    }
     let id = unsafe { *riid };
     if id == IID_IUNKNOWN || id == IID_IENUM_EXPLORER_COMMAND {
         unsafe { *out = this };

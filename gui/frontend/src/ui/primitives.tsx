@@ -141,7 +141,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
 
   createEffect(() => {
     void props.value;
-    void props.options.length;
+    void props.options.map((o) => o.label).join("|");
     queueMicrotask(measure);
   });
 
@@ -184,102 +184,6 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
   );
 }
 
-export interface PopoverMenuItem {
-  id: string;
-  label: string;
-  icon?: JSX.Element;
-  shortcut?: string;
-  separatorBefore?: boolean;
-}
-
-export interface PopoverMenuProps {
-  items: PopoverMenuItem[];
-  onSelect: (id: string) => void;
-  trigger: (props: { open: boolean; toggle: (e: MouseEvent) => void }) => JSX.Element;
-  align?: "left" | "right";
-}
-
-export function PopoverMenu(props: PopoverMenuProps) {
-  const [open, setOpen] = createSignal(false);
-  const [pos, setPos] = createSignal({ top: 0, left: 0 });
-  let menuRef: HTMLDivElement | undefined;
-
-  const close = () => setOpen(false);
-
-  const onDocDown = (e: MouseEvent) => {
-    if (open() && menuRef && !menuRef.contains(e.target as Node)) {
-      close();
-    }
-  };
-  const onDocKey = (e: KeyboardEvent) => {
-    if (open() && e.key === "Escape") close();
-  };
-
-  onMount(() => {
-    window.addEventListener("mousedown", onDocDown);
-    window.addEventListener("keydown", onDocKey);
-    onCleanup(() => {
-      window.removeEventListener("mousedown", onDocDown);
-      window.removeEventListener("keydown", onDocKey);
-    });
-  });
-
-  const toggle = (e: MouseEvent) => {
-    e.stopPropagation();
-    if (open()) {
-      close();
-      return;
-    }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const width = 230;
-    const left = props.align === "right" ? Math.max(8, rect.right - width) : Math.min(window.innerWidth - width - 8, rect.left);
-    setPos({ top: rect.bottom + 5, left });
-    setOpen(true);
-  };
-
-  return (
-    <>
-      {props.trigger({ open: open(), toggle })}
-      <Show when={open()}>
-        <div
-          ref={menuRef}
-          class="ui-popover"
-          role="menu"
-          style={{ top: `${pos().top}px`, left: `${pos().left}px` }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <For each={props.items}>
-            {(item) => (
-              <>
-                <Show when={item.separatorBefore}>
-                  <div class="ui-menu-sep" role="separator" />
-                </Show>
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="ui-menu-item"
-                  onClick={() => {
-                    close();
-                    props.onSelect(item.id);
-                  }}
-                >
-                  <span class="ui-menu-item-left">
-                    <Show when={item.icon}>{item.icon}</Show>
-                    <span>{item.label}</span>
-                  </span>
-                  <Show when={item.shortcut}>
-                    <Kbd>{item.shortcut}</Kbd>
-                  </Show>
-                </button>
-              </>
-            )}
-          </For>
-        </div>
-      </Show>
-    </>
-  );
-}
-
 export interface DialogProps {
   title: string;
   width?: string;
@@ -291,20 +195,47 @@ export interface DialogProps {
 }
 
 export function Dialog(props: DialogProps) {
+  let dialogRef: HTMLDivElement | undefined;
+  let prevFocused: HTMLElement | null = null;
+
   onMount(() => {
+    prevFocused = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        e.stopPropagation();
+        e.preventDefault();
+        e.stopImmediatePropagation();
         props.onClose();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef) {
+        const focusables = Array.from(
+          dialogRef.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
-    onCleanup(() => window.removeEventListener("keydown", onKey, true));
+    onCleanup(() => {
+      window.removeEventListener("keydown", onKey, true);
+      prevFocused?.focus?.();
+    });
   });
 
   return (
     <div class="ui-dialog-backdrop" onClick={() => props.onClose()}>
       <div
+        ref={dialogRef}
         class="ui-dialog"
         role="dialog"
         aria-modal="true"

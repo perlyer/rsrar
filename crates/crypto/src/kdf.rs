@@ -55,7 +55,7 @@ pub fn derive_master_and_subkeys(
     salt: &[u8; 32],
     params: Argon2Params,
 ) -> Result<DerivedKeys, CoreError> {
-    // Combine password and optional 2FA keyfile using BLAKE3 derive_key.
+    // Combine password and optional 2FA keyfile using keyed BLAKE3.
     let combined_ikm: Zeroizing<Vec<u8>> = if let Some(kf) = keyfile {
         let mut hasher = blake3::Hasher::new_keyed(kf.as_bytes());
         hasher.update(password.as_bytes());
@@ -79,11 +79,17 @@ pub fn derive_master_and_subkeys(
         .hash_password_into(&combined_ikm, salt, &mut *master)
         .map_err(|e| CoreError::AuthFailed(format!("Argon2id failed: {e}")))?;
 
-    let header_raw = blake3::derive_key("rsrar-v1-header-aead-key", master.as_ref());
-    let payload_raw = blake3::derive_key("rsrar-v1-payload-stream-key", master.as_ref());
+    let header_raw = Zeroizing::new(blake3::derive_key(
+        "rsrar-v1-header-aead-key",
+        master.as_ref(),
+    ));
+    let payload_raw = Zeroizing::new(blake3::derive_key(
+        "rsrar-v1-payload-stream-key",
+        master.as_ref(),
+    ));
 
     Ok(DerivedKeys {
-        header_key: LockedKey::new(header_raw),
-        payload_key: LockedKey::new(payload_raw),
+        header_key: LockedKey::new(*header_raw),
+        payload_key: LockedKey::new(*payload_raw),
     })
 }

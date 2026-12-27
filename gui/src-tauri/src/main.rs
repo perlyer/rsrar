@@ -11,7 +11,6 @@ mod state;
 mod syntax;
 mod system_icons;
 
-use rsrar_core::SafeEntrySink;
 use rsrar_os_integration::is_distro_packaged;
 #[cfg(not(target_os = "macos"))]
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
@@ -24,14 +23,16 @@ use crate::state::AppState;
 fn main() {
     let _ = rsrar_os_integration::consume_secret_env("RSRAR_PASSWORD");
     let _ = rsrar_os_integration::sweep_stale_drag_sessions(std::time::Duration::from_secs(3600));
+    let _ = rsrar_os_integration::sweep_stale_live_edit_dirs(std::time::Duration::from_secs(3600));
 
     let args: Vec<String> = std::env::args().collect();
+    let force_smart = args.iter().any(|a| a == "--smart-extract=always");
     let quick_extract_target = args
         .iter()
         .position(|a| a == "--quick-extract")
         .and_then(|pos| args.get(pos + 1))
         .map(std::path::PathBuf::from);
-    if quick_extract_target.is_some() && try_fast_headless_extract(&args) {
+    if quick_extract_target.is_some() && try_fast_headless_extract(&args, force_smart) {
         return;
     }
 
@@ -58,40 +59,50 @@ fn main() {
         }
     }
 
-    let mut builder = tauri::Builder::default()
-        .manage(initial_state)
-        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            let cwd_path = std::path::Path::new(&cwd);
-            let resolve = |raw: &str| {
-                let p = std::path::PathBuf::from(raw);
-                if p.is_absolute() { p } else { cwd_path.join(p) }
-            };
-            if let Some(pos) = argv.iter().position(|a| a == "--quick-extract")
-                && let Some(raw_target) = argv.get(pos + 1)
-            {
-                let target = resolve(raw_target);
-                let _ = commands::queue::open_quick_progress_window(app.clone());
-                spawn_quick_extract_job(app.clone(), target, false);
-                return;
-            }
-            let resolved_argv: Vec<String> = argv
-                .iter()
-                .enumerate()
-                .map(|(i, a)| {
-                    if i > 0 && !a.starts_with('-') {
-                        resolve(a).display().to_string()
-                    } else {
-                        a.clone()
-                    }
-                })
-                .collect();
-            let _ = app.emit("rsrar://open-args", resolved_argv);
-            if let Some(win) = app.get_webview_window("explorer") {
-                let _ = win.show();
-                let _ = win.set_focus();
-            }
-        }))
-        .plugin(tauri_plugin_notification::init());
+    let mut builder =
+        tauri::Builder::default()
+            .manage(initial_state)
+            .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+                let cwd_path = std::path::Path::new(&cwd);
+                let resolve = |raw: &str| {
+                    let p = std::path::PathBuf::from(raw);
+                    if p.is_absolute() { p } else { cwd_path.join(p) }
+                };
+                if let Some(pos) = argv.iter().position(|a| a == "--quick-extract")
+                    && let Some(raw_target) = argv.get(pos + 1)
+                {
+                    let target = resolve(raw_target);
+                    let smart_flag = argv.iter().any(|a| a == "--smart-extract=always");
+                    let _ = commands::queue::open_quick_progress_window(app.clone());
+                    spawn_quick_extract_job(app.clone(), target, smart_flag, false);
+                    return;
+                }
+                let open_paths: Vec<String> = argv
+                    .iter()
+                    .skip(1)
+                    .filter(|a| !a.starts_with('-'))
+                    .map(|a| resolve(a).display().to_string())
+                    .collect();
+                if !open_paths.is_empty() {
+                    let _ = app.emit("rsrar://open-paths", open_paths);
+                }
+                let resolved_argv: Vec<String> = argv
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        if i > 0 && !a.starts_with('-') {
+                            resolve(a).display().to_string()
+                        } else {
+                            a.clone()
+                        }
+                    })
+                    .collect();
+                let _ = app.emit("rsrar://open-args", resolved_argv);
+                if let Some(win) = app.get_webview_window("explorer") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }));
 
     if !is_distro_packaged() {
         let mut updater_plugin = tauri_plugin_updater::Builder::new();
@@ -220,15 +231,15 @@ fn main() {
                     let _ = win.hide();
                 }
                 let _ = commands::queue::open_quick_progress_window(app.handle().clone());
-                spawn_quick_extract_job(app.handle().clone(), qf, true);
+                spawn_quick_extract_job(app.handle().clone(), qf, force_smart, true);
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::session::archive_open,
-            commands::session::archive_info,
             commands::session::archive_close,
             commands::session::take_pending_open_paths,
+            commands::session::app_set_window_title,
             commands::vfs::vfs_get_viewport,
             commands::vfs::vfs_get_folder_tree,
             commands::vfs::vfs_get_breadcrumbs,
@@ -238,7 +249,6 @@ fn main() {
             commands::tasks::task_enqueue_test,
             commands::tasks::task_enqueue_batch_convert,
             commands::queue::task_control,
-            commands::queue::queue_snapshot,
             commands::queue::open_quick_progress_window,
             commands::queue::subscribe_queue_channel,
             commands::tools::cli_serialize_command,
@@ -289,14 +299,14 @@ fn main() {
                 })
                 .map(|p| p.display().to_string())
                 .collect();
-            if let Some(first) = paths.first().cloned() {
+            if !paths.is_empty() {
                 let st = app_handle.state::<AppState>();
-                st.pending_open_paths.lock().extend(paths);
+                st.pending_open_paths.lock().extend(paths.clone());
                 if let Some(win) = app_handle.get_webview_window("explorer") {
                     let _ = win.show();
                     let _ = win.set_focus();
                 }
-                let _ = app_handle.emit("rsrar://open-path", first);
+                let _ = app_handle.emit("rsrar://open-paths", paths);
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -305,7 +315,7 @@ fn main() {
 }
 
 /// Executes small `--quick-extract <archive>` jobs directly in Rust without starting WebView.
-fn try_fast_headless_extract(args: &[String]) -> bool {
+fn try_fast_headless_extract(args: &[String], force_smart: bool) -> bool {
     let Some(pos) = args.iter().position(|a| a == "--quick-extract") else {
         return false;
     };
@@ -322,10 +332,14 @@ fn try_fast_headless_extract(args: &[String]) -> bool {
     }
     let cfg = commands::settings::settings_get();
     let taint = rsrar_security::read_taint_origin(&path);
-    let smart_mode = match cfg.default_smart_extract.as_str() {
-        "always" => rsrar_core::SmartExtractMode::Always,
-        "never" => rsrar_core::SmartExtractMode::Never,
-        _ => rsrar_core::SmartExtractMode::Auto,
+    let smart_extract = if force_smart {
+        rsrar_core::SmartExtractMode::Always
+    } else {
+        match cfg.default_smart_extract.as_str() {
+            "always" => rsrar_core::SmartExtractMode::Always,
+            "never" => rsrar_core::SmartExtractMode::Never,
+            _ => rsrar_core::SmartExtractMode::Auto,
+        }
     };
     let Ok(backend) = rsrar_core::LocalFileBackend::open(&path) else {
         return false;
@@ -336,7 +350,10 @@ fn try_fast_headless_extract(args: &[String]) -> bool {
     else {
         return false;
     };
-    let base_dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let base_dir = path.parent().map_or_else(
+        || std::path::PathBuf::from("."),
+        std::path::Path::to_path_buf,
+    );
     let cancel = rsrar_core::CancelToken::new();
     let mut paths = Vec::new();
     if reader
@@ -352,47 +369,56 @@ fn try_fast_headless_extract(args: &[String]) -> bool {
         return false;
     }
     let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-    let plan = rsrar_scheduler::plan_smart_extract(base_dir, &path, &refs, smart_mode);
-    let Ok(sink) = rsrar_security::CapStdExtractionSink::new(
-        &plan.destination,
-        rsrar_security::ExtractionOptions {
-            skip_os_junk: cfg.skip_os_junk,
-            preserve_motw: cfg.preserve_motw,
-            allow_unsafe_links: cfg.allow_unsafe_links,
-            preserve_permissions: cfg.preserve_permissions,
-            taint_origin: taint,
-            quota: rsrar_security::QuotaConfig {
-                max_ratio: cfg.zip_bomb_max_ratio,
-                free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    ) else {
-        return false;
+    let opts = rsrar_core::ExtractOpts {
+        output_dir: base_dir,
+        smart_extract,
+        overwrite: rsrar_core::OverwritePolicy::Rename,
+        preserve_motw: cfg.preserve_motw,
+        skip_os_junk: cfg.skip_os_junk,
+        allow_unsafe_links: cfg.allow_unsafe_links,
+        ..Default::default()
     };
-    sink.set_compressed_hint(compressed_len);
-    if reader
-        .extract_entries(&[], &sink, &rsrar_core::NullProgressSink, &cancel)
-        .is_err()
-    {
-        sink.rollback();
-        return false;
-    }
-    true
+    let quota = rsrar_security::QuotaConfig {
+        max_ratio: cfg.zip_bomb_max_ratio,
+        free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
+        ..Default::default()
+    };
+    rsrar_scheduler::extract_with_reader_policy(
+        &*reader,
+        &path,
+        compressed_len,
+        &[],
+        &refs,
+        &opts,
+        taint,
+        cfg.preserve_permissions,
+        quota,
+        &rsrar_core::NullProgressSink,
+        &cancel,
+    )
+    .is_ok()
 }
 
 /// Runs a larger (`> 4 MiB`) `--quick-extract` job with the floating `quick-progress` mini window.
-fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf, exit_on_finish: bool) {
+fn spawn_quick_extract_job(
+    app: tauri::AppHandle,
+    path: std::path::PathBuf,
+    force_smart: bool,
+    exit_on_finish: bool,
+) {
     let queue = std::sync::Arc::clone(&app.state::<AppState>().queue);
     let total = path.metadata().map_or(0, |m| m.len());
     let cfg = commands::settings::settings_get();
     let ru = commands::settings::is_russian_locale(&cfg);
     let taint = rsrar_security::read_taint_origin(&path);
-    let smart_mode = match cfg.default_smart_extract.as_str() {
-        "always" => rsrar_core::SmartExtractMode::Always,
-        "never" => rsrar_core::SmartExtractMode::Never,
-        _ => rsrar_core::SmartExtractMode::Auto,
+    let smart_extract = if force_smart {
+        rsrar_core::SmartExtractMode::Always
+    } else {
+        match cfg.default_smart_extract.as_str() {
+            "always" => rsrar_core::SmartExtractMode::Always,
+            "never" => rsrar_core::SmartExtractMode::Never,
+            _ => rsrar_core::SmartExtractMode::Auto,
+        }
     };
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or(if ru {
         "архива"
@@ -414,7 +440,10 @@ fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf, exit
             let compressed_len = rsrar_core::StorageBackend::len(&backend);
             let reader =
                 rsrar_formats::open_archive(std::sync::Arc::new(backend), Some(&path), None, None)?;
-            let base_dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+            let base_dir = path.parent().map_or_else(
+                || std::path::PathBuf::from("."),
+                std::path::Path::to_path_buf,
+            );
             let mut paths = Vec::new();
             reader.scan_entries(
                 &mut |e| {
@@ -424,28 +453,33 @@ fn spawn_quick_extract_job(app: tauri::AppHandle, path: std::path::PathBuf, exit
                 &handle.cancel,
             )?;
             let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-            let plan = rsrar_scheduler::plan_smart_extract(base_dir, &path, &refs, smart_mode);
-            let sink = rsrar_security::CapStdExtractionSink::new(
-                &plan.destination,
-                rsrar_security::ExtractionOptions {
-                    skip_os_junk: cfg.skip_os_junk,
-                    preserve_motw: cfg.preserve_motw,
-                    allow_unsafe_links: cfg.allow_unsafe_links,
-                    preserve_permissions: cfg.preserve_permissions,
-                    taint_origin: taint,
-                    quota: rsrar_security::QuotaConfig {
-                        max_ratio: cfg.zip_bomb_max_ratio,
-                        free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
+            let opts = rsrar_core::ExtractOpts {
+                output_dir: base_dir,
+                smart_extract,
+                overwrite: rsrar_core::OverwritePolicy::Rename,
+                preserve_motw: cfg.preserve_motw,
+                skip_os_junk: cfg.skip_os_junk,
+                allow_unsafe_links: cfg.allow_unsafe_links,
+                ..Default::default()
+            };
+            let quota = rsrar_security::QuotaConfig {
+                max_ratio: cfg.zip_bomb_max_ratio,
+                free_space_reserve: cfg.free_space_reserve_mb.saturating_mul(1024 * 1024),
+                ..Default::default()
+            };
+            let _ = rsrar_scheduler::extract_with_reader_policy(
+                &*reader,
+                &path,
+                compressed_len,
+                &[],
+                &refs,
+                &opts,
+                taint,
+                cfg.preserve_permissions,
+                quota,
+                &*handle.telemetry,
+                &handle.cancel,
             )?;
-            sink.set_compressed_hint(compressed_len);
-            if let Err(e) = reader.extract_entries(&[], &sink, &*handle.telemetry, &handle.cancel) {
-                sink.rollback();
-                return Err(e);
-            }
             Ok(())
         })();
         match res {

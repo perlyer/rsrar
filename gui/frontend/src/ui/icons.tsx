@@ -67,14 +67,6 @@ export const RefreshIcon = (p: IconProps) => (
   <StrokePathIcon p={p} d="M13.5 8a5.5 5.5 0 1 1-1.5-3.8" d2="M13.5 2.5v3h-3" />
 );
 
-export const FolderIcon = (p: IconProps) => (
-  <StrokePathIcon p={p} d="M2 4.2A1.2 1.2 0 0 1 3.2 3h2.9l1.4 1.6h5.3A1.2 1.2 0 0 1 14 5.8v6a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" />
-);
-
-export const FileTextIcon = (p: IconProps) => (
-  <StrokePathIcon p={p} d="M4 2h5.5L13 5.5V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" d2="M9.5 2v3.5H13M5.5 8.5h5M5.5 11h3.5" />
-);
-
 export const LinkIcon = (p: IconProps) => (
   <StrokePathIcon p={p} d="M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.1-2.1a2.6 2.6 0 0 0-3.7-3.7L7.6 4.7" d2="M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.5 8.8a2.6 2.6 0 0 0 3.7 3.7l1.2-1.2" />
 );

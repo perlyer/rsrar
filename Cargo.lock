@@ -1489,9 +1489,6 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-dependencies = [
- "serde_core",
-]
 
 [[package]]
 name = "derive_more"
@@ -3374,20 +3371,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c17f346186eccb574ba5581acefc514f0c70a642db4f96e245034a0a158a7168"
 
 [[package]]
-name = "mac-notification-sys"
-version = "0.6.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3742d444d053d3eef0787b08bebde4839dd4540195c8313d119dc4eccbc444a5"
-dependencies = [
- "cc",
- "log",
- "objc2",
- "objc2-foundation",
- "time",
- "uuid",
-]
-
-[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3635,20 +3618,6 @@ dependencies = [
  "walkdir",
  "windows-sys 0.101.0",
  "xxhash-rust",
-]
-
-[[package]]
-name = "notify-rust"
-version = "4.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46"
-dependencies = [
- "futures-lite",
- "log",
- "mac-notification-sys",
- "serde",
- "tauri-winrt-notification",
- "zbus 6.8.0",
 ]
 
 [[package]]
@@ -4887,7 +4856,7 @@ checksum = "986fe31ac10f996887f6d41df5ab1a952537eb8b170808a02cd9690f8f9f1393"
 
 [[package]]
 name = "rsrar-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "clap",
@@ -4909,33 +4878,27 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
 name = "rsrar-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "parking_lot 0.13.0",
  "serde",
- "serde_json",
- "tempfile",
  "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "rsrar-crypto"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
- "aes 0.8.4",
  "aes-gcm",
  "argon2",
  "blake3",
  "chacha20poly1305",
  "getrandom 0.3.4",
- "hmac 0.12.1",
  "keyring",
  "libc",
  "pbkdf2 0.12.2",
@@ -4950,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "rsrar-formats"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ar",
  "backhand",
@@ -4960,11 +4923,9 @@ dependencies = [
  "cab",
  "cfb 0.17.0",
  "crc32fast",
- "criterion",
  "flate2",
  "isomage",
  "lz4_flex",
- "lzfse_rust",
  "lzma-rust2 0.27.0",
  "mbrotli",
  "mzstd",
@@ -4982,13 +4943,12 @@ dependencies = [
  "udif",
  "uuid",
  "winnow",
- "zeroize",
  "zip",
 ]
 
 [[package]]
 name = "rsrar-gui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -5015,18 +4975,16 @@ dependencies = [
  "syntect",
  "tauri",
  "tauri-build",
- "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
  "uuid",
  "window-vibrancy 0.9.0",
- "zeroize",
 ]
 
 [[package]]
 name = "rsrar-os-integration"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "block2",
@@ -5044,28 +5002,30 @@ dependencies = [
  "time",
  "uuid",
  "zbus 5.19.0",
-]
-
-[[package]]
-name = "rsrar-scheduler"
-version = "0.1.1"
-dependencies = [
- "blake3",
- "bytes",
- "parking_lot 0.13.0",
- "rayon",
- "rsrar-core",
- "rsrar-crypto",
- "rsrar-security",
- "serde",
- "tempfile",
- "uuid",
  "zeroize",
 ]
 
 [[package]]
+name = "rsrar-scheduler"
+version = "0.1.2"
+dependencies = [
+ "blake3",
+ "globset",
+ "ignore",
+ "parking_lot 0.13.0",
+ "rsrar-core",
+ "rsrar-crypto",
+ "rsrar-formats",
+ "rsrar-os-integration",
+ "rsrar-security",
+ "serde",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "rsrar-security"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "bytes",
@@ -5083,10 +5043,9 @@ dependencies = [
 
 [[package]]
 name = "rsrar-vfs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
- "bumpalo",
  "bytes",
  "chardetng",
  "criterion",
@@ -5094,13 +5053,11 @@ dependencies = [
  "fuser",
  "fuzzy-matcher",
  "globset",
- "grep-matcher",
  "grep-regex",
  "grep-searcher",
  "hmac 0.12.1",
  "libc",
  "lru",
- "memmap2",
  "parking_lot 0.13.0",
  "rayon",
  "regex",
@@ -5118,9 +5075,8 @@ dependencies = [
 
 [[package]]
 name = "rsrar-worker-sandbox"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
- "bytes",
  "landlock",
  "libc",
  "postcard",
@@ -6141,26 +6097,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-notification"
-version = "2.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14a226bfb8189ec4ab2c1936e66330ad06c44d9f6c54a674338208491dee177f"
-dependencies = [
- "log",
- "notify-rust",
- "rand 0.10.5",
- "serde",
- "serde_json",
- "serde_repr",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.24",
- "time",
- "url",
- "zbus 5.19.0",
-]
-
-[[package]]
 name = "tauri-plugin-single-instance"
 version = "2.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6306,17 +6242,6 @@ dependencies = [
  "dunce",
  "embed-resource",
  "toml",
-]
-
-[[package]]
-name = "tauri-winrt-notification"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
-dependencies = [
- "thiserror 2.0.24",
- "windows",
- "windows-version",
 ]
 
 [[package]]
@@ -7753,7 +7678,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "sha2 0.10.9",
@@ -7877,32 +7802,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zbus"
-version = "6.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882"
-dependencies = [
- "async-trait",
- "bitflags",
- "endi",
- "futures-core",
- "hex",
- "libc",
- "ordered-stream",
- "serde",
- "serde_repr",
- "uds_windows",
- "uuid",
- "windows-sys 0.101.0",
- "winnow",
- "zbus_macros 6.8.0",
- "zbus_utils",
- "zcheapstr",
- "zocket",
- "zruntime",
-]
-
-[[package]]
 name = "zbus_macros"
 version = "4.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7931,18 +7830,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zbus_macros"
-version = "6.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
- "zbus_utils",
-]
-
-[[package]]
 name = "zbus_names"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7962,19 +7849,6 @@ dependencies = [
  "serde",
  "winnow",
  "zvariant 5.15.1",
-]
-
-[[package]]
-name = "zbus_utils"
-version = "6.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "syn 3.0.10",
- "winnow",
 ]
 
 [[package]]
@@ -8122,16 +7996,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
-name = "zocket"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "zopfli"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8141,19 +8005,6 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
-]
-
-[[package]]
-name = "zruntime"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
-dependencies = [
- "futures-core",
- "futures-io",
- "libc",
- "windows-sys 0.61.2",
- "zocket",
 ]
 
 [[package]]
