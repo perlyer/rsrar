@@ -235,13 +235,22 @@ rsrar update
 
 ```mermaid
 flowchart LR
-  CLI["rsrar / rr CLI<br/>(NDJSON + TTY)"] --> Core
-  GUI["SolidJS 1.9 UI<br/>(&lt; 65 KiB gzip)"] <-->|"Binary RSRV &amp; RSRQ<br/>+ rsrar-preview://"| Host["Tauri v2 Host<br/>(rsrar-gui)"]
-  Host --> VFS["rsrar-vfs<br/>(48B SoA · 2M+ rows<br/>HTTP/S3 Range · FUSE)"]
-  Host --> Sched["rsrar-scheduler<br/>(TaskQueue · Smart Extract)"]
-  Sched --> Core["rsrar-formats &amp; rsrar-crypto<br/>(Pure-Rust Codecs · STREAM AEAD)"]
-  Core --> Sink["rsrar-security<br/>(CapStdExtractionSink · MOTW · Quotas)"]
-  Core <-->|"postcard RPC<br/>over stdio"| Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / AppContainer)"]
+  CLI["rsrar / rr CLI<br/>(NDJSON + TTY)"]
+  GUI["SolidJS 1.9 UI<br/>(~70 KiB gzip)"]
+  Host["Tauri v2 Host<br/>(rsrar-gui)"]
+  VFS["rsrar-vfs<br/>(48B SoA · 2M+ rows<br/>HTTP/S3 Range · FUSE)"]
+  Sched["rsrar-scheduler<br/>(TaskQueue · Smart Extract)"]
+  Core["rsrar-formats & rsrar-crypto<br/>(Pure-Rust Codecs · STREAM AEAD)"]
+  Sink["rsrar-security<br/>(CapStdExtractionSink · MOTW · Quotas)"]
+  Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / AppContainer)"]
+
+  CLI --> Core
+  GUI <-->|"Binary RSRV & RSRQ + rsrar-preview"| Host
+  Host --> VFS
+  Host --> Sched
+  Sched --> Core
+  Core --> Sink
+  Core <-->|"postcard RPC over stdio"| Worker
 ```
 
 ### Workspace Crate Map
