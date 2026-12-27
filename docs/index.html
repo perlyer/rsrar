@@ -465,6 +465,8 @@
     }
 
     .tour-media {
+      display: grid;
+      align-items: center;
       border-radius: 12px;
       overflow: hidden;
       border: 1px solid var(--border-hairline);
@@ -472,10 +474,19 @@
       line-height: 0;
     }
 
-    .tour-media img {
+    .tour-slide {
+      grid-area: 1 / 1;
       width: 100%;
       height: auto;
       display: block;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease;
+    }
+
+    .tour-slide.is-active {
+      opacity: 1;
+      pointer-events: auto;
     }
 
     .tour-caption {
@@ -1042,7 +1053,7 @@
         </div>
 
         <div class="hero-shot">
-          <img src="./assets/hero-explorer.png" width="2440" height="1560" alt="rsrar 3-pane archive explorer inspecting 1.24M entries with live Rust syntax preview" />
+          <img src="./assets/hero-explorer.webp" width="1920" height="1228" fetchpriority="high" decoding="async" alt="rsrar 3-pane archive explorer inspecting 1.24M entries with live Rust syntax preview" />
         </div>
       </div>
     </section>
@@ -1064,7 +1075,10 @@
 
         <div class="tour-panel" id="tour-panel" role="tabpanel" aria-labelledby="tab-explorer">
           <div class="tour-media">
-            <img id="tour-img" src="./assets/hero-explorer.png" width="2440" height="1560" alt="rsrar 3-pane archive explorer with live Rust syntax preview" />
+            <img class="tour-slide is-active" data-slide="explorer" src="./assets/hero-explorer.webp" width="1920" height="1228" decoding="async" alt="rsrar 3-pane archive explorer inspecting 1.24M entries with live Rust syntax preview" />
+            <img class="tour-slide" data-slide="queue" src="./assets/queue-telemetry.webp" width="1920" height="1228" decoding="async" alt="rsrar real-time task queue telemetry and throughput sparklines" />
+            <img class="tour-slide" data-slide="vault" src="./assets/create-vault.webp" width="1920" height="1228" decoding="async" alt="Create Archive and .rsrar STREAM AEAD Vault dialog" />
+            <img class="tour-slide" data-slide="settings" src="./assets/settings-system.webp" width="1920" height="1228" decoding="async" alt="Settings dialog with sandbox diagnostics and OS file associations" />
           </div>
           <div class="tour-caption">
             <h3 id="tour-cap-title">Explorer &amp; Quick Look</h3>
@@ -1590,12 +1604,12 @@ printf '%s\n' "$VAULT_SECRET" \
         var s = slides[id];
         if (!s) return;
         currentSlide = id;
-        var img = document.getElementById("tour-img");
         var t = document.getElementById("tour-cap-title");
         var d = document.getElementById("tour-cap-desc");
         var panel = document.getElementById("tour-panel");
-        img.src = s.src;
-        img.alt = currentLang === "ru" ? s.altRu : s.altEn;
+        document.querySelectorAll(".tour-slide").forEach(function (el) {
+          el.classList.toggle("is-active", el.getAttribute("data-slide") === id);
+        });
         t.textContent = currentLang === "ru" ? s.titleRu : s.titleEn;
         d.textContent = currentLang === "ru" ? s.descRu : s.descEn;
         panel.setAttribute("aria-labelledby", "tab-" + id);
@@ -1617,6 +1631,10 @@ printf '%s\n' "$VAULT_SECRET" \
           var k = el.getAttribute("data-i18n-html");
           if (dict[k]) el.innerHTML = dict[k];
         });
+        document.querySelectorAll(".tour-slide").forEach(function (el) {
+          var s = slides[el.getAttribute("data-slide")];
+          if (s) el.alt = lang === "ru" ? s.altRu : s.altEn;
+        });
         var smartBtn = document.getElementById("smart-dl-btn");
         if (smartBtn) {
           smartBtn.href = osDl.href;
@@ -1628,6 +1646,12 @@ printf '%s\n' "$VAULT_SECRET" \
         applySlide(currentSlide);
         try { localStorage.setItem("rsrar-site-lang", lang); } catch (e) {}
       }
+
+      window.addEventListener("load", function () {
+        document.querySelectorAll(".tour-slide").forEach(function (el) {
+          if (el.decode) el.decode().catch(function () {});
+        });
+      });
 
       document.querySelectorAll(".tour-tab").forEach(function (btn) {
         btn.addEventListener("click", function () {
