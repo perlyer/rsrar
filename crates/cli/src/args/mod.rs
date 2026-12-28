@@ -9,8 +9,48 @@ pub use utility_ops::{
     TestArgs, UpdateArgs,
 };
 
-use clap::{Parser, Subcommand, ValueEnum};
-use rsrar_core::{IoPriority, OperationKind, OperationPlan, OverwritePolicy, SandboxMode};
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use rsrar_core::{
+    IoPriority, OperationKind, OperationPlan, OverwritePolicy, SandboxMode, SecretSource,
+};
+
+/// Shared secret-input CLI flags flattened into subcommands that accept encrypted archives.
+#[derive(Debug, Clone, Default, Args)]
+pub struct SecretInputArgs {
+    /// Read password from stdin
+    #[arg(long = "password-stdin", conflicts_with_all = ["password_fd", "password_file"])]
+    pub password_stdin: bool,
+
+    /// Read password from open Unix file descriptor
+    #[arg(long = "password-fd", conflicts_with_all = ["password_stdin", "password_file"])]
+    pub password_fd: Option<u32>,
+
+    /// Read password from file
+    #[arg(long = "password-file", env = "RSRAR_PASSWORD_FILE", conflicts_with_all = ["password_stdin", "password_fd"])]
+    pub password_file: Option<PathBuf>,
+
+    /// Optional 2FA keyfile for `.rsrar` containers
+    #[arg(short = 'k', long = "keyfile", env = "RSRAR_KEYFILE")]
+    pub keyfile: Option<PathBuf>,
+}
+
+impl SecretInputArgs {
+    /// Converts parsed CLI flags into a [`SecretSource`].
+    #[must_use]
+    pub fn to_secret_source(&self) -> SecretSource {
+        if self.password_stdin {
+            SecretSource::Stdin
+        } else if let Some(fd) = self.password_fd {
+            SecretSource::Fd(fd)
+        } else if let Some(p) = &self.password_file {
+            SecretSource::File(p.clone())
+        } else {
+            SecretSource::None
+        }
+    }
+}
 
 /// Cross-platform pure-Rust archive manager (`rsrar`).
 #[derive(Debug, Parser)]

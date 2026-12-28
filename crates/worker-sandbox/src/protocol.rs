@@ -17,6 +17,8 @@ pub struct WorkerEntryMeta {
     pub is_dir: bool,
     pub is_symlink: bool,
     pub is_hardlink: bool,
+    #[serde(default)]
+    pub is_file_copy: bool,
     pub link_target: Option<String>,
     pub is_encrypted: bool,
     pub uncompressed_size: u64,

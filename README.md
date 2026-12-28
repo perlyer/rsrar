@@ -55,11 +55,11 @@ Traditional archive utilities parse untrusted compressed streams inside the main
 | --- | --- |
 | **Zero-Trust Extraction** | All writes go exclusively through capability-bound `cap-std` directory handles (`CapStdExtractionSink`) into `.rsrar-part` staging files. Symlinks & hardlinks are deferred to pass 2 (`finalize_links()`) and confined to the extraction root. |
 | **Quarantine & Zip-Bomb Defense** | Overlapping-extent detection (`zbsm.zip`), dynamic ratio ceilings (`1000:1` after `64 MiB`), free-space reserve quotas, and transactional Mark-of-the-Web / `com.apple.quarantine` / `user.xdg.origin.url` stamping **before** `chmod` and atomic `rename`. |
-| **OS-Jailed RAR Sandbox** | RAR4/RAR5/RAR7 archives are decoded out-of-process inside `rsrar-worker`, which self-jails via **macOS Seatbelt**, **Linux Landlock + seccomp-bpf**, or **Windows AppContainer + JobObject** *before* reading the first archive byte. |
-| **2,000,000+ Entry VFS** | Flat `48-byte` Structure-of-Arrays (`ArchiveIndex`) arena with parallel `rayon` sorting and cascade charset detection (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`). Zero JSON arrays cross IPC — only visible rows stream via binary `"RSRV"` frames. |
-| **`.rsrar` STREAM AEAD Vault** | Chunked authenticated encryption (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 MiB`, `t=3`, `p=4`), optional `BLAKE3` 2FA keyfile, full filename/header encryption, `Zeroizing` + `mlock`/`VirtualLock`, and OS Keychain integration. |
+| **OS-Jailed RAR Sandbox** | RAR4/RAR5/RAR7 archives are decoded out-of-process inside `rsrar-worker` using read-only pure-Rust `rar-rs`, self-jailed via **macOS Seatbelt** or **Linux Landlock + seccomp-bpf** (and **Windows JobObject** 1 GiB/UI resource caps — no Windows FS/network jail yet) *before* reading the first archive byte. |
+| **2,000,000+ Entry VFS** | Flat `48-byte` Structure-of-Arrays (`ArchiveIndex`) arena with parallel `rayon` sorting and 11 supported encodings (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`, `Big5`, `EUC-KR`, `Windows-1252`, `CP437`, `CP850`, `CP852`). Zero JSON arrays cross IPC — only visible rows stream via binary `"RSRV"` frames (`24-byte` header + `52-byte` row descriptor). |
+| **`.rsrar` STREAM AEAD Vault** | Chunked authenticated encryption (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 MiB`, `t=3`, `p=4`), domain-separated keyed BLAKE3 (`blake3::Hasher::new_keyed`) with optional 2FA keyfile, full filename/header encryption, `Zeroizing` + ref-counted `mlock`/`VirtualLock`, and OS Keychain integration. |
 | **Remote HTTP & S3 Range** | Browse, search, preview, and extract single files from multi-gigabyte remote `.zip` archives over `HTTP/HTTPS` Byte-Range and `S3 SigV4` with sparse page caching and ETag mutation checks. |
-| **`< 75 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~70 KiB` total JS+CSS gzipped), warm obsidian &amp; terracotta Rust theme, native OS file &amp; folder icons (`SHGetFileInfoW` / `NSWorkspace`), `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
+| **`< 75 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~74.7 KiB` total JS+CSS gzipped; `< 15 KiB` `quick-progress.html`), warm obsidian &amp; terracotta Rust theme, native OS file &amp; folder icons (`SHGetFileInfoW` / `NSWorkspace`), `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
 
 ---
 
@@ -68,7 +68,7 @@ Traditional archive utilities parse untrusted compressed streams inside the main
 
 ### Real-Time `"RSRQ"` Queue Telemetry & Throughput Sparklines
 
-Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` sparkline with per-task I/O priority controls, pause/resume, and a lightweight `< 11 KiB` Quick-Extract mini progress window.
+Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` sparkline with per-task I/O priority controls, pause/resume, and a lightweight `~11.7 KiB gzip` (`< 15 KiB` budget) Quick-Extract mini progress window.
 
 <p align="center">
   <img src="docs/assets/queue-telemetry.png" width="100%" alt="rsrar real-time task queue telemetry and throughput sparklines" />
@@ -78,7 +78,7 @@ Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` s
   <tr>
     <td width="50%" valign="top">
       <h4>Create Archive &amp; <code>.rsrar</code> AEAD Vaults</h4>
-      <p>One-click presets, live RAM estimator, Smart Compression (auto-<code>Store</code> for high-entropy media), <code>.gitignore</code> filtering, and 1:1 <code>CommandSerializer</code> CLI preview.</p>
+      <p>One-click presets, live RAM estimator, Smart Compression (auto-<code>Store</code> for high-entropy media), <code>.gitignore</code> filtering, and 1:1 <code>rsrar_cli::serializer</code> CLI preview.</p>
       <img src="docs/assets/create-vault.png" width="100%" alt="Create Archive and .rsrar STREAM AEAD Vault dialog" />
     </td>
     <td width="50%" valign="top">
@@ -97,7 +97,7 @@ Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` s
 | Access | Extensions & Containers | Codecs & Cryptography |
 | --- | --- | --- |
 | **Read & Write** | `.tar.zst`, `.7z`, `.zip`, `.tar`, `.tar.gz` / `.tgz`, `.tar.xz` / `.txz`, `.tar.bz2` / `.tbz2`, `.tar.lz4`, `.tar.br`, `.zst`, `.gz`, `.xz`, `.bz2`, `.lz4`, `.br`, `.rsrar`, `.tar.zst.rsrar`, `.tar.gz.rsrar`, split volumes (`.001`) | Zstd, LZMA / LZMA2 (`7z` AES-256 + encrypted headers), Deflate (`zlib-rs`), BZip2, LZ4, Brotli, ZIP WinZip `AE-2`, `.rsrar` v1 STREAM AEAD (`ChaCha20-Poly1305` / `AES-256-GCM` + `Argon2id`) |
-| **Read-Only** | `.rar` (RAR4 / RAR5 / RAR7), `.iso` / `.udf`, `.dmg`, `.wim`, `.cab`, `.msi` (CFB), `.deb`, `.rpm`, `.squashfs` / `.AppImage` | Pure-Rust `rar-rs` inside jailed `rsrar-worker` (plus optional external `unrar`/`rar` bridge if installed by the user) |
+| **Read-Only** | `.rar` (RAR4 / RAR5 / RAR7), `.iso` / `.udf`, `.dmg`, `.wim`, `.cab`, `.msi` (CFB), `.deb`, `.rpm`, `.squashfs` / `.AppImage` | Pure-Rust `rar-rs` strictly read-only inside jailed `rsrar-worker` (external `unrar`/`rar` detection is diagnostic-only) |
 
 ---
 
@@ -179,7 +179,8 @@ paru -S rsrar-bin
 During Windows Setup (interactive checkboxes for default archive associations, Windows Explorer context menu, adding `rsrar` CLI to `PATH`, and optional launch at sign-in) — or on any OS via **Settings -> System & Cache** or the CLI — `rsrar` can register itself as the default handler for `.rar`, `.7z`, `.zip`, `.tar.zst`, `.rsrar`, `.iso`, and 20+ other archive extensions, and install one-click **Extract Here** actions in macOS Finder Quick Actions, Windows Explorer, KDE Dolphin, GNOME Nautilus, and Nemo:
 
 ```bash
-rsrar config register-associations --context-menu
+rsrar config register-associations
+rsrar config install-desktop-actions
 ```
 
 ---
@@ -187,7 +188,7 @@ rsrar config register-associations --context-menu
 <a id="cli-quickstart"></a>
 ## CLI Quickstart (`rsrar` / `rr`)
 
-`rsrar` ships with a short alias binary `rr` and supports `--json` NDJSON event streaming for scripts and CI pipelines.
+`rsrar` ships with a short alias binary `rr`, supports `--json` (summary JSON) and `--ndjson` (streaming NDJSON progress events), and accepts `--password-stdin`, `--password-fd`, `--password-file`, `RSRAR_PASSWORD`, and `--keyfile` / `RSRAR_KEYFILE` across archive and inspection subcommands (`extract`, `compress`, `list`, `test`, `info`, `cat`).
 
 ```bash
 # Smart-extract an archive (prevents tarbombs and double-nested folders automatically)
@@ -237,13 +238,13 @@ rsrar update
 ```mermaid
 flowchart LR
   CLI["rsrar / rr CLI<br/>(NDJSON + TTY)"]
-  GUI["SolidJS 1.9 UI<br/>(~70 KiB gzip)"]
+  GUI["SolidJS 1.9 UI<br/>(< 75 KiB gzip)"]
   Host["Tauri v2 Host<br/>(rsrar-gui)"]
   VFS["rsrar-vfs<br/>(48B SoA · 2M+ rows<br/>HTTP/S3 Range · FUSE)"]
   Sched["rsrar-scheduler<br/>(TaskQueue · Smart Extract)"]
   Core["rsrar-formats & rsrar-crypto<br/>(Pure-Rust Codecs · STREAM AEAD)"]
   Sink["rsrar-security<br/>(CapStdExtractionSink · MOTW · Quotas)"]
-  Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / AppContainer)"]
+  Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / Win JobObject)"]
 
   CLI --> Sched
   GUI <-->|"Binary RSRV & RSRQ + rsrar-preview"| Host
@@ -261,12 +262,12 @@ flowchart LR
 | [`crates/core`](crates/core) | `rsrar-core` | `#![forbid(unsafe_code)]` | Traits, `OperationPlan`, `CancelToken`, errors, `ExitCode` |
 | [`crates/security`](crates/security) | `rsrar-security` | `#![deny(unsafe_code)]` | `CapStdExtractionSink`, path sanitizer, zip-bomb quotas, MOTW/xattr |
 | [`crates/crypto`](crates/crypto) | `rsrar-crypto` | `#![deny(unsafe_code)]` | `.rsrar` STREAM AEAD, Argon2id + 2FA keyfile, AE-2, 7z AES, Keychain |
-| [`crates/worker-sandbox`](crates/worker-sandbox) | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | OS self-jail (`Seatbelt` / `Landlock`+`seccomp` / `AppContainer`), RAR RPC |
+| [`crates/worker-sandbox`](crates/worker-sandbox) | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | OS self-jail (`Seatbelt` / `Landlock`+`seccomp` / Windows `JobObject` limits), read-only RAR RPC |
 | [`crates/formats`](crates/formats) | `rsrar-formats` | `#![forbid(unsafe_code)]` | Format magic registry and pure-Rust R/W & read-only container drivers |
-| [`crates/vfs`](crates/vfs) | `rsrar-vfs` | `#![deny(unsafe_code)]` | 48B SoA `ArchiveIndex`, `"RSRV"` binary IPC, HTTP/S3 Range, Linux FUSE |
+| [`crates/vfs`](crates/vfs) | `rsrar-vfs` | `#![deny(unsafe_code)]` | 48B SoA `ArchiveIndex`, `"RSRV"` binary IPC (`52B` rows), HTTP/S3 Range, Linux FUSE |
 | [`crates/scheduler`](crates/scheduler) | `rsrar-scheduler` | `#![forbid(unsafe_code)]` | `TaskQueue`, `"RSRQ"` telemetry, Smart Extract/Compress, shared archive `ops`, transactional output |
 | [`crates/os-integration`](crates/os-integration) | `rsrar-os-integration` | `#![deny(unsafe_code)]` | Native Trash, Drag-Out, Live Edit watcher, file associations, context menus |
-| [`crates/cli`](crates/cli) | `rsrar-cli` | `#![forbid(unsafe_code)]` | `rsrar` & `rr` binaries, NDJSON streaming, `CommandSerializer`, updater |
+| [`crates/cli`](crates/cli) | `rsrar-cli` | `#![forbid(unsafe_code)]` | `rsrar` & `rr` binaries, NDJSON streaming, `serializer` (`serialize_plan_to_tokens` / `serialize_plan_to_string`), updater |
 | [`gui/src-tauri`](gui/src-tauri) | `rsrar-gui` | `#![deny(unsafe_code)]` | Tauri v2 host, `rsrar-preview://` Range protocol, native tray & dialogs |
 | [`gui/frontend`](gui/frontend) | `@rsrar/frontend` | Strict TypeScript | SolidJS 1.9 + Vite 6 dual-entrypoint UI (`explorer.html`, `quick-progress.html`) |
 

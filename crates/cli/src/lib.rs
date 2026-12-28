@@ -1,4 +1,5 @@
-//! `rsrar` CLI library, executor, NDJSON emitter, and GUI->CLI `CommandSerializer`.
+//! `rsrar` CLI library, executor, NDJSON emitter, and GUI->CLI `serializer`
+//! (`serialize_plan_to_tokens` / `serialize_plan_to_string`).
 
 #![forbid(unsafe_code)]
 

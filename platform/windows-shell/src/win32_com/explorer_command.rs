@@ -30,8 +30,8 @@ unsafe extern "system" fn ec_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
-    if riid.is_null() || out.is_null() {
-        return E_FAIL;
+    if this.is_null() || riid.is_null() || out.is_null() {
+        return E_POINTER;
     }
     let id = unsafe { *riid };
     if id == IID_IUNKNOWN || id == IID_IEXPLORER_COMMAND {
@@ -68,8 +68,8 @@ unsafe extern "system" fn ec_get_title(
     _items: *mut c_void,
     out: *mut *mut u16,
 ) -> HRESULT {
-    if out.is_null() {
-        return E_FAIL;
+    if this.is_null() || out.is_null() {
+        return E_POINTER;
     }
     let cmd = unsafe { &*this.cast::<RsrarExplorerCommand>() };
     let label = cmd.verb.map_or("rsrar", ShellVerb::title);
@@ -81,7 +81,14 @@ unsafe extern "system" fn ec_get_icon(
     _items: *mut c_void,
     out: *mut *mut u16,
 ) -> HRESULT {
-    unsafe { *out = alloc_cotask_utf16("rsrar-gui.exe,0") };
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let icon = resolve_sibling_gui_exe().map_or_else(
+        || "rsrar-gui.exe,0".to_owned(),
+        |p| format!("{},0", p.display()),
+    );
+    unsafe { *out = alloc_cotask_utf16(&icon) };
     S_OK
 }
 unsafe extern "system" fn ec_get_tooltip(
@@ -89,10 +96,16 @@ unsafe extern "system" fn ec_get_tooltip(
     _items: *mut c_void,
     out: *mut *mut u16,
 ) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
     unsafe { *out = ptr::null_mut() };
     E_NOTIMPL
 }
 unsafe extern "system" fn ec_get_canonical_name(_this: *mut c_void, out: *mut GUID) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
     unsafe { *out = CLSID_RSRAR_EXPLORER_CMD };
     S_OK
 }
@@ -102,6 +115,9 @@ unsafe extern "system" fn ec_get_state(
     _ok: i32,
     out: *mut u32,
 ) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
     unsafe { *out = ECS_ENABLED };
     S_OK
 }
@@ -110,6 +126,9 @@ unsafe extern "system" fn ec_invoke(
     items: *mut c_void,
     _bc: *mut c_void,
 ) -> HRESULT {
+    if this.is_null() {
+        return E_POINTER;
+    }
     let cmd = unsafe { &*this.cast::<RsrarExplorerCommand>() };
     if let Some(verb) = cmd.verb {
         let paths = unsafe { extract_paths_from_item_array(items) };
@@ -118,6 +137,9 @@ unsafe extern "system" fn ec_invoke(
     S_OK
 }
 unsafe extern "system" fn ec_get_flags(this: *mut c_void, out: *mut u32) -> HRESULT {
+    if this.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     let cmd = unsafe { &*this.cast::<RsrarExplorerCommand>() };
     unsafe {
         *out = if cmd.verb.is_none() {
@@ -129,6 +151,9 @@ unsafe extern "system" fn ec_get_flags(this: *mut c_void, out: *mut u32) -> HRES
     S_OK
 }
 unsafe extern "system" fn ec_enum_sub(this: *mut c_void, out: *mut *mut c_void) -> HRESULT {
+    if this.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     let cmd = unsafe { &*this.cast::<RsrarExplorerCommand>() };
     if cmd.verb.is_some() {
         unsafe { *out = ptr::null_mut() };
@@ -168,8 +193,8 @@ unsafe extern "system" fn en_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
-    if riid.is_null() || out.is_null() {
-        return E_FAIL;
+    if this.is_null() || riid.is_null() || out.is_null() {
+        return E_POINTER;
     }
     let id = unsafe { *riid };
     if id == IID_IUNKNOWN || id == IID_IENUM_EXPLORER_COMMAND {
@@ -207,6 +232,9 @@ unsafe extern "system" fn en_next(
     rgelt: *mut *mut c_void,
     fetched: *mut u32,
 ) -> HRESULT {
+    if this.is_null() || (celt > 0 && rgelt.is_null()) || (celt > 1 && fetched.is_null()) {
+        return E_POINTER;
+    }
     let en = unsafe { &mut *this.cast::<RsrarEnumExplorerCommand>() };
     let mut count = 0u32;
     while count < celt && en.index < ShellVerb::ALL.len() {
@@ -239,6 +267,9 @@ unsafe extern "system" fn en_reset(this: *mut c_void) -> HRESULT {
     S_OK
 }
 unsafe extern "system" fn en_clone(this: *mut c_void, out: *mut *mut c_void) -> HRESULT {
+    if this.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     let en = unsafe { &*this.cast::<RsrarEnumExplorerCommand>() };
     ACTIVE_OBJECTS.fetch_add(1, Ordering::AcqRel);
     let cloned = Box::into_raw(Box::new(RsrarEnumExplorerCommand {

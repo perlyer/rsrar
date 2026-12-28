@@ -1,7 +1,7 @@
 //! Pure-Rust streaming codecs (Gzip/`zlib-rs`, Zstd `mzstd`/`ruzstd`, XZ/LZMA, BZip2, LZ4,
 //! Brotli `mbrotli`) and single-pass chained `.tar.*` / `.rsrar` pipelines.
 
-mod adapters;
+pub(crate) mod adapters;
 mod codecs;
 mod single_stream;
 mod tar_chain;

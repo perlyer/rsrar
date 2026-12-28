@@ -1,6 +1,6 @@
 //! Shared application state for the Tauri v2 host (`rsrar-gui`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -11,6 +11,56 @@ use rsrar_crypto::{PasswordProfile, SecretPassword};
 use rsrar_os_integration::{LiveEditWatchHandle, PowerCountdownHandle, app_config_dir};
 use rsrar_scheduler::TaskQueue;
 use rsrar_vfs::{ArchiveIndex, EncodingId, SortField};
+use serde::{Deserialize, Serialize};
+
+/// Pending shell verb action queued for the frontend modal router (extract-dialog / quick-compress).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingShellActionDto {
+    pub kind: String,
+    pub paths: Vec<String>,
+    pub format: Option<String>,
+}
+
+/// Upper bound on cached OS file-extension icons kept in memory.
+pub const MAX_ICON_CACHE_ENTRIES: usize = 512;
+
+/// FIFO-bounded in-memory OS icon PNG cache preventing unbounded growth across unique extensions.
+#[derive(Debug, Default)]
+pub struct BoundedIconCache {
+    order: VecDeque<String>,
+    entries: HashMap<String, Vec<u8>>,
+}
+
+impl BoundedIconCache {
+    pub fn get(&self, key: &str) -> Option<&Vec<u8>> {
+        self.entries.get(key)
+    }
+
+    pub fn insert(&mut self, key: String, value: Vec<u8>) {
+        if let Some(slot) = self.entries.get_mut(&key) {
+            *slot = value;
+            return;
+        }
+        while self.entries.len() >= MAX_ICON_CACHE_ENTRIES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+
+    pub fn clear(&mut self) {
+        self.order.clear();
+        self.entries.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 
 /// Cache key identifying a sorted/filtered directory view inside an [`ArchiveSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +85,8 @@ pub struct ArchiveSession {
     pub source: String,
     pub local_path: Option<PathBuf>,
     pub name_hint: Option<PathBuf>,
+    pub volume_paths: Vec<PathBuf>,
+    pub is_multivolume: bool,
     pub backend: Arc<dyn StorageBackend>,
     pub reader: Arc<dyn ArchiveReader>,
     pub password: Option<SecretPassword>,
@@ -67,7 +119,8 @@ pub struct AppState {
     pub vault_profiles: Mutex<Vec<PasswordProfile>>,
     pub power_countdown: Arc<Mutex<Option<PowerCountdownHandle>>>,
     pub pending_open_paths: Mutex<Vec<String>>,
-    pub icon_cache: Mutex<HashMap<String, Vec<u8>>>,
+    pub pending_shell_action: Mutex<Option<PendingShellActionDto>>,
+    pub icon_cache: Mutex<BoundedIconCache>,
     #[cfg(target_os = "linux")]
     pub fuse_sessions: Mutex<Vec<rsrar_vfs::fuse_mount::linux_mount::FuseDragSession>>,
 }
@@ -88,7 +141,8 @@ impl Default for AppState {
             vault_profiles: Mutex::new(load_saved_vault_profiles()),
             power_countdown: Arc::new(Mutex::new(None)),
             pending_open_paths: Mutex::new(Vec::new()),
-            icon_cache: Mutex::new(HashMap::new()),
+            pending_shell_action: Mutex::new(None),
+            icon_cache: Mutex::new(BoundedIconCache::default()),
             #[cfg(target_os = "linux")]
             fuse_sessions: Mutex::new(Vec::new()),
         }

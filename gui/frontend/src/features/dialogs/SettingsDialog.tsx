@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onMount } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import {
   type AppSettingsDto,
   DEFAULT_APP_SETTINGS,
@@ -19,7 +19,7 @@ import {
   SlidersIcon,
   TerminalIcon,
 } from "../../ui/icons";
-import { tr } from "../../stores/i18n";
+import { applyLanguageMode, tr } from "../../stores/i18n";
 import { Badge, Button, Dialog } from "../../ui/primitives";
 import {
   CompressionSettingsSection,
@@ -74,19 +74,39 @@ export function SettingsDialog(props: SettingsDialogProps) {
     props.settings.githubUrl.replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "") ||
     "perlyer/rsrar";
 
-  const persist = async (next: AppSettingsDto) => {
+  let saveTimer: number | undefined;
+  let pendingSave: AppSettingsDto | null = null;
+
+  const flushSave = () => {
+    if (saveTimer !== undefined) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    const payload = pendingSave;
+    pendingSave = null;
+    if (payload && isTauri()) {
+      void settingsSave(payload).catch(() => {});
+    }
+  };
+
+  onCleanup(flushSave);
+
+  const persist = (next: AppSettingsDto, explicitLang = false) => {
     props.onUpdateSettings(next);
+    if (explicitLang) applyLanguageMode(next.language, true);
     if (isTauri()) {
-      await settingsSave(next).catch(() => {});
+      pendingSave = next;
+      if (saveTimer !== undefined) window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(flushSave, 150);
     }
   };
 
   const patch = (delta: Partial<AppSettingsDto>) => {
-    void persist({ ...props.settings, ...delta });
+    persist({ ...props.settings, ...delta }, delta.language !== undefined);
   };
 
   const resetDefaults = () => {
-    void persist({ ...DEFAULT_APP_SETTINGS, githubUrl: props.settings.githubUrl });
+    persist({ ...DEFAULT_APP_SETTINGS, githubUrl: props.settings.githubUrl }, true);
   };
 
   const openGithub = () => {

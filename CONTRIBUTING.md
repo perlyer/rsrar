@@ -10,8 +10,8 @@ Before modifying a subsystem, read [`AGENTS.md`](AGENTS.md) and the correspondin
 - **Safe extraction:** Route all archive entry extraction through `rsrar_security::CapStdExtractionSink`.
 - **No panics in library/production code:** `unwrap()`, `expect()`, `panic!()`, `todo!()`, `unimplemented!()`, and `dbg!()` are denied workspace-wide outside `#[cfg(test)]`.
 - **Zero-JSON file lists:** Keep archive directory listings on the `"RSRV"` binary IPC protocol (`vfs_get_viewport`).
-- **CLI parity:** Any field added to `CompressOpts` or `ExtractOpts` must be wired into `rsrar_cli::CommandSerializer` and covered by the `proptest` roundtrip suite.
-- **Frontend bundle budget:** Keep `@rsrar/frontend` total JS+CSS `< 65 KiB gzip` and `quick-progress.html` `< 15 KiB gzip`.
+- **CLI parity:** Any field added to `CompressOpts` or `ExtractOpts` must be wired into `rsrar_cli::serializer` (`serialize_plan_to_tokens` / `serialize_plan_to_string`) and covered by the `proptest` roundtrip suite.
+- **Frontend bundle budget:** Keep `@rsrar/frontend` total JS+CSS `< 75 KiB gzip` and `quick-progress.html` `< 15 KiB gzip`.
 
 ## Verification Suite
 

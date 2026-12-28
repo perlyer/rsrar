@@ -1,13 +1,15 @@
 import { TauriEvent, listen } from "@tauri-apps/api/event";
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { FLAG_DIR, type ViewportRow, decodeViewportPacket } from "../../ipc/binaryViewport";
-import { basename, defaultExtractDirFor } from "../../ipc/formatters";
+import { applyThemeMode, basename, defaultExtractDirFor, getUiScale } from "../../ipc/formatters";
+import { ARCHIVE_DROP_RE } from "../../ipc/previewHelper";
 import {
   type AppSettingsDto,
   type BreadcrumbNode,
   type ConflictItemDto,
   DEFAULT_APP_SETTINGS,
   type FolderTreeNode,
+  type PendingShellActionDto,
   type SessionMeta,
   type TaskSnapshot,
   type ThemeMode,
@@ -28,6 +30,7 @@ import {
   startNativeDragOut,
   subscribeQueueChannel,
   takePendingOpenPaths,
+  takePendingShellAction,
   taskEnqueueExtract,
   taskEnqueueTest,
   vaultSaveProfile,
@@ -70,10 +73,12 @@ interface TabState {
   totalRows: number;
   totalUncompressedBytes: bigint;
   startRow: number;
+  scrollTop: number;
   sortField: string;
   sortAsc: boolean;
   filterText: string;
   selectedIds: number[];
+  selectedRowSnapshot: ViewportRow | null;
   tree: FolderTreeNode[];
   breadcrumbs: BreadcrumbNode[];
 }
@@ -89,10 +94,12 @@ function makeTab(): TabState {
     totalRows: 0,
     totalUncompressedBytes: 0n,
     startRow: 0,
+    scrollTop: 0,
     sortField: "name",
     sortAsc: true,
     filterText: "",
     selectedIds: [],
+    selectedRowSnapshot: null,
     tree: [],
     breadcrumbs: [],
   };
@@ -111,16 +118,6 @@ function loadRecent(): string[] {
   } catch {
     return [];
   }
-}
-
-function applyThemeMode(mode: ThemeMode) {
-  const effective =
-    mode === "system"
-      ? typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
-        ? "light"
-        : "dark"
-      : mode;
-  document.documentElement.setAttribute("data-theme", effective);
 }
 
 function rowHeightForDensity(density: AppSettingsDto["rowDensity"]): number {
@@ -160,6 +157,7 @@ export function ExplorerShell() {
   const [showTree, setShowTree] = createSignal(initialWide);
   const [showInspector, setShowInspector] = createSignal(initialMed);
   const [showQueue, setShowQueue] = createSignal(false);
+  const [powerAction, setPowerAction] = createSignal("none");
   const [editingPath, setEditingPath] = createSignal(false);
   const [tasks, setTasks] = createSignal<TaskSnapshot[]>([]);
   const [recentPaths, setRecentPaths] = createSignal<string[]>(loadRecent());
@@ -172,6 +170,7 @@ export function ExplorerShell() {
     archivePath: string;
   } | null>(null);
   const [pendingUpdate, setPendingUpdate] = createSignal<UpdateStatusDto | null>(null);
+  const [installingUpdate, setInstallingUpdate] = createSignal(false);
   const [quickExtractConflicts, setQuickExtractConflicts] = createSignal<{
     sessionId: number;
     nodeIds: number[];
@@ -182,12 +181,20 @@ export function ExplorerShell() {
   } | null>(null);
   const [pwPrompt, setPwPrompt] = createSignal<{ source: string; tabId: string; invalid: boolean } | null>(null);
   const [createSeedPaths, setCreateSeedPaths] = createSignal<string[]>([]);
+  const [createInitialFormat, setCreateInitialFormat] = createSignal<string | null>(null);
   const [externalDragOver, setExternalDragOver] = createSignal(false);
   const [settings, setSettings] = createSignal<AppSettingsDto>(DEFAULT_APP_SETTINGS);
 
   let filterInputEl: HTMLInputElement | undefined;
   let addressInputEl: HTMLInputElement | undefined;
-  let filterTimer: number | undefined;
+  const filterTimers = new Map<string, number>();
+  const clearFilterTimer = (tid: string) => {
+    const t = filterTimers.get(tid);
+    if (t !== undefined) {
+      window.clearTimeout(t);
+      filterTimers.delete(tid);
+    }
+  };
   const viewSeqByTab = new Map<string, number>();
   const nextViewSeq = (tid: string) => {
     const seq = (viewSeqByTab.get(tid) ?? 0) + 1;
@@ -201,8 +208,13 @@ export function ExplorerShell() {
   const activeDirNode = createMemo(() => activeTab().dirNode);
   const selectedSet = createMemo(() => new Set(activeTab().selectedIds));
   const selectedRow = createMemo(() => {
-    const id = activeTab().selectedIds[0];
-    return id !== undefined ? activeTab().rows.find((r) => r.nodeId === id) ?? null : null;
+    const tab = activeTab();
+    const id = tab.selectedIds[0];
+    if (id === undefined) return null;
+    if (tab.selectedRowSnapshot && tab.selectedRowSnapshot.nodeId === id) {
+      return tab.selectedRowSnapshot;
+    }
+    return tab.rows.find((r) => r.nodeId === id) ?? null;
   });
   const fileRows = createMemo(() => activeTab().rows.filter((r) => (r.flags & FLAG_DIR) === 0));
 
@@ -287,9 +299,9 @@ export function ExplorerShell() {
     targetTabId?: string,
     password?: string,
     saveToVault?: boolean,
-  ) => {
+  ): Promise<boolean> => {
     const trimmed = source.trim();
-    if (!trimmed || !isTauri()) return;
+    if (!trimmed || !isTauri()) return false;
     const tid = targetTabId ?? activeTab().id;
     const prevSessionId = tabs().find((t) => t.id === tid)?.session?.sessionId;
     const seq = nextViewSeq(tid);
@@ -298,7 +310,7 @@ export function ExplorerShell() {
       const meta = await archiveOpen(trimmed, undefined, password);
       if (!isLatestView(tid, seq)) {
         void archiveClose(meta.sessionId);
-        return;
+        return false;
       }
       if (saveToVault && password) {
         const label = basename(trimmed) || "archive";
@@ -313,7 +325,7 @@ export function ExplorerShell() {
       ]);
       if (!isLatestView(tid, seq)) {
         void archiveClose(meta.sessionId);
-        return;
+        return false;
       }
       setPwPrompt(null);
       patchTab(tid, (t) => ({
@@ -322,47 +334,116 @@ export function ExplorerShell() {
         dirNode: 0,
         history: [0],
         historyPos: 0,
+        scrollTop: 0,
         selectedIds: [],
+        selectedRowSnapshot: null,
         filterText: "",
         tree,
         breadcrumbs: crumbs,
       }));
       pushRecent(trimmed);
       await loadViewport(tid, 0, 120);
+      return true;
     } catch (e) {
-      if (!isLatestView(tid, seq)) return;
+      if (!isLatestView(tid, seq)) return false;
       const msg = String(e);
       if (msg.includes("PASSWORD_REQUIRED:")) {
         setPwPrompt({ source: trimmed, tabId: tid, invalid: false });
-        return;
+        return false;
       }
       if (msg.includes("PASSWORD_INVALID:")) {
         setPwPrompt({ source: trimmed, tabId: tid, invalid: true });
-        return;
+        return false;
       }
       setBanner({ tone: "error", text: msg });
+      return false;
     }
   };
 
-  const openArchivePaths = async (paths: string[]) => {
-    const clean = paths.map((p) => p.trim()).filter(Boolean);
-    if (clean.length === 0 || !isTauri()) return;
-    let firstTab = activeTab();
+  const openArchivePaths = async (paths: string[]): Promise<boolean> => {
+    const clean = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
+    if (clean.length === 0 || !isTauri()) return false;
+    let openedAny = false;
     for (let i = 0; i < clean.length; i++) {
       const p = clean[i]!;
+      const existing = tabs().find((t) => t.session?.source === p);
+      if (existing) {
+        if (existing.id !== activeTabId()) setQuickLookRow(null);
+        setActiveTabId(existing.id);
+        openedAny = true;
+        continue;
+      }
+      const cur = activeTab();
       let tid: string;
-      if (i === 0 && !firstTab.session) {
-        tid = firstTab.id;
+      if (i === 0 && !cur.session) {
+        tid = cur.id;
       } else {
         const fresh = makeTab();
         setTabs((prev) => [...prev, fresh]);
         setActiveTabId(fresh.id);
         setQuickLookRow(null);
         tid = fresh.id;
-        firstTab = fresh;
       }
-      await openArchiveSource(p, tid);
+      const ok = await openArchiveSource(p, tid);
+      if (ok) openedAny = true;
     }
+    return openedAny;
+  };
+
+  const handleShellAction = async (action: PendingShellActionDto) => {
+    const clean = Array.from(new Set(action.paths.map((p) => p.trim()).filter(Boolean)));
+    if (action.kind === "quick-compress") {
+      setCreateSeedPaths(clean);
+      setCreateInitialFormat(action.format);
+      setModal("create");
+    } else if (action.kind === "extract-dialog" && clean.length > 0) {
+      const ok = await openArchivePaths([clean[0]!]);
+      if (ok && activeTab().session) setModal("extract");
+    }
+  };
+
+  const loadDirView = (
+    tab: TabState,
+    dirNode: number,
+    nextHist: number[],
+    nextHistPos: number,
+    selectIds: number[],
+    filterText: string,
+  ) => {
+    if (!tab.session || !isTauri()) return;
+    const tid = tab.id;
+    const sid = tab.session.sessionId;
+    const seq = nextViewSeq(tid);
+    void Promise.all([
+      vfsGetBreadcrumbs(sid, dirNode),
+      vfsGetViewport(sid, dirNode, tab.sortField, tab.sortAsc, filterText, 0, 120),
+    ])
+      .then(([crumbs, buf]) => {
+        if (!isLatestView(tid, seq)) return;
+        const packet = decodeViewportPacket(buf);
+        const snap =
+          selectIds[0] !== undefined
+            ? packet.rows.find((r) => r.nodeId === selectIds[0]) ?? null
+            : null;
+        patchTab(tid, (t) => ({
+          ...t,
+          dirNode,
+          history: nextHist,
+          historyPos: nextHistPos,
+          filterText,
+          selectedIds: selectIds,
+          selectedRowSnapshot: snap,
+          breadcrumbs: crumbs,
+          totalRows: packet.totalFilteredRows,
+          totalUncompressedBytes: packet.totalUncompressedBytes,
+          startRow: 0,
+          scrollTop: 0,
+          rows: packet.rows,
+        }));
+      })
+      .catch((e) => {
+        if (isLatestView(tid, seq)) setBanner({ tone: "error", text: String(e) });
+      });
   };
 
   const navigateDir = (
@@ -373,77 +454,20 @@ export function ExplorerShell() {
   ) => {
     const tab = activeTab();
     if (!tab.session || !isTauri()) return;
-    if (clearFilter && filterTimer !== undefined) {
-      window.clearTimeout(filterTimer);
-      filterTimer = undefined;
-    }
-    const tid = tab.id;
-    const sid = tab.session.sessionId;
-    const sortField = tab.sortField;
-    const sortAsc = tab.sortAsc;
+    if (clearFilter) clearFilterTimer(tab.id);
     const filterText = clearFilter ? "" : tab.filterText;
     const nextHist = pushHistory
       ? [...tab.history.slice(0, tab.historyPos + 1), dirNode]
       : tab.history;
     const nextHistPos = pushHistory ? nextHist.length - 1 : tab.historyPos;
-    const seq = nextViewSeq(tid);
-
-    void Promise.all([
-      vfsGetBreadcrumbs(sid, dirNode),
-      vfsGetViewport(sid, dirNode, sortField, sortAsc, filterText, 0, 120),
-    ])
-      .then(([crumbs, buf]) => {
-        if (!isLatestView(tid, seq)) return;
-        const packet = decodeViewportPacket(buf);
-        patchTab(tid, (t) => ({
-          ...t,
-          dirNode,
-          history: nextHist,
-          historyPos: nextHistPos,
-          filterText,
-          selectedIds: selectIds,
-          breadcrumbs: crumbs,
-          totalRows: packet.totalFilteredRows,
-          totalUncompressedBytes: packet.totalUncompressedBytes,
-          startRow: 0,
-          rows: packet.rows,
-        }));
-      })
-      .catch((e) => {
-        if (isLatestView(tid, seq)) setBanner({ tone: "error", text: String(e) });
-      });
+    loadDirView(tab, dirNode, nextHist, nextHistPos, selectIds, filterText);
   };
 
   const goHistory = (delta: -1 | 1) => {
     const tab = activeTab();
     const nextPos = tab.historyPos + delta;
     if (nextPos < 0 || nextPos >= tab.history.length || !tab.session || !isTauri()) return;
-    const node = tab.history[nextPos];
-    const tid = tab.id;
-    const sid = tab.session.sessionId;
-    const seq = nextViewSeq(tid);
-    void Promise.all([
-      vfsGetBreadcrumbs(sid, node),
-      vfsGetViewport(sid, node, tab.sortField, tab.sortAsc, tab.filterText, 0, 120),
-    ])
-      .then(([crumbs, buf]) => {
-        if (!isLatestView(tid, seq)) return;
-        const packet = decodeViewportPacket(buf);
-        patchTab(tid, (t) => ({
-          ...t,
-          dirNode: node,
-          historyPos: nextPos,
-          selectedIds: [],
-          breadcrumbs: crumbs,
-          totalRows: packet.totalFilteredRows,
-          totalUncompressedBytes: packet.totalUncompressedBytes,
-          startRow: 0,
-          rows: packet.rows,
-        }));
-      })
-      .catch((e) => {
-        if (isLatestView(tid, seq)) setBanner({ tone: "error", text: String(e) });
-      });
+    loadDirView(tab, tab.history[nextPos]!, tab.history, nextPos, [], tab.filterText);
   };
 
   const goUp = () => {
@@ -467,6 +491,7 @@ export function ExplorerShell() {
     if (target?.session && isTauri()) {
       void archiveClose(target.session.sessionId);
     }
+    clearFilterTimer(id);
     viewSeqByTab.delete(id);
     if (activeTabId() === id) setQuickLookRow(null);
     const remaining = tabs().filter((t) => t.id !== id);
@@ -497,17 +522,42 @@ export function ExplorerShell() {
   const handleEncodingChange = async (label: string) => {
     const tab = activeTab();
     if (!tab.session || !isTauri()) return;
-    await vfsSetEncoding(tab.session.sessionId, label);
-    const [tree, crumbs] = await Promise.all([
-      vfsGetFolderTree(tab.session.sessionId),
-      vfsGetBreadcrumbs(tab.session.sessionId, tab.dirNode),
-    ]);
-    patchTab(tab.id, (t) =>
-      t.session
-        ? { ...t, tree, breadcrumbs: crumbs, session: { ...t.session, activeEncoding: label } }
-        : t,
-    );
-    await loadViewport(tab.id, tab.startRow, 120);
+    const tid = tab.id;
+    const sid = tab.session.sessionId;
+    const seq = nextViewSeq(tid);
+    try {
+      await vfsSetEncoding(sid, label);
+      if (!isLatestView(tid, seq)) return;
+      const cur = tabs().find((t) => t.id === tid);
+      if (!cur || cur.session?.sessionId !== sid) return;
+      const [tree, crumbs, buf] = await Promise.all([
+        vfsGetFolderTree(sid),
+        vfsGetBreadcrumbs(sid, cur.dirNode),
+        vfsGetViewport(sid, cur.dirNode, cur.sortField, cur.sortAsc, cur.filterText, cur.startRow, 120),
+      ]);
+      if (!isLatestView(tid, seq)) return;
+      const packet = decodeViewportPacket(buf);
+      patchTab(tid, (t) => {
+        if (!t.session || t.session.sessionId !== sid) return t;
+        const selId = t.selectedIds[0];
+        const snap =
+          selId !== undefined
+            ? packet.rows.find((r) => r.nodeId === selId) ?? t.selectedRowSnapshot
+            : null;
+        return {
+          ...t,
+          tree,
+          breadcrumbs: crumbs,
+          rows: packet.rows,
+          totalRows: packet.totalFilteredRows,
+          totalUncompressedBytes: packet.totalUncompressedBytes,
+          selectedRowSnapshot: snap,
+          session: { ...t.session, activeEncoding: label },
+        };
+      });
+    } catch (e) {
+      if (isLatestView(tid, seq)) setBanner({ tone: "error", text: String(e) });
+    }
   };
 
   const enqueueQuickExtract = async (
@@ -631,6 +681,18 @@ export function ExplorerShell() {
     }
   };
 
+  const toggleTree = () => {
+    const next = !showTree();
+    setShowTree(next);
+    if (next && window.innerWidth / getUiScale() < 760) setShowInspector(false);
+  };
+
+  const toggleInspector = () => {
+    const next = !showInspector();
+    setShowInspector(next);
+    if (next && window.innerWidth / getUiScale() < 760) setShowTree(false);
+  };
+
   const dispatchAction = (id: string) => {
     if (id === "open") void handlePickArchive();
     else if (id === "test") void handleTestArchive();
@@ -667,6 +729,7 @@ export function ExplorerShell() {
     } else if (mod && key === "n") {
       e.preventDefault();
       setCreateSeedPaths([]);
+      setCreateInitialFormat(null);
       setModal("create");
     } else if (mod && key === "e") {
       if (activeTab().session) {
@@ -675,10 +738,10 @@ export function ExplorerShell() {
       }
     } else if (mod && key === "b") {
       e.preventDefault();
-      setShowTree(!showTree());
+      toggleTree();
     } else if (mod && key === "i") {
       e.preventDefault();
-      setShowInspector(!showInspector());
+      toggleInspector();
     } else if (mod && key === "j") {
       e.preventDefault();
       setShowQueue(!showQueue());
@@ -710,14 +773,11 @@ export function ExplorerShell() {
     } else if (e.key === "Escape" && !editingPath()) {
       const tab = activeTab();
       if (tab.filterText) {
-        if (filterTimer !== undefined) {
-          window.clearTimeout(filterTimer);
-          filterTimer = undefined;
-        }
+        clearFilterTimer(tab.id);
         patchTab(tab.id, (t) => ({ ...t, filterText: "" }));
         void loadViewport(tab.id, 0, 120);
       } else if (tab.selectedIds.length > 0) {
-        patchTab(tab.id, (t) => ({ ...t, selectedIds: [] }));
+        patchTab(tab.id, (t) => ({ ...t, selectedIds: [], selectedRowSnapshot: null }));
       }
     }
   };
@@ -802,31 +862,27 @@ export function ExplorerShell() {
         }),
       );
       trackListen(
-        listen<string>("rsrar://open-path", (ev) => {
-          if (ev.payload) void openArchiveSource(ev.payload);
-        }),
-      );
-      trackListen(
         listen<string[]>("rsrar://open-paths", (ev) => {
           if (ev.payload?.length) void openArchivePaths(ev.payload);
         }),
       );
       trackListen(
-        listen<string[]>("rsrar://open-args", (ev) => {
-          const candidates = ev.payload.filter((a, i) => i > 0 && !a.startsWith("-"));
-          if (candidates.length > 0) void openArchivePaths(candidates);
+        listen<PendingShellActionDto>("rsrar://shell-action", (ev) => {
+          if (ev.payload) void handleShellAction(ev.payload);
         }),
       );
       void takePendingOpenPaths()
         .then((pending) => {
           if (disposed || pending.length === 0) return;
-          const curSource = activeTab().session?.source;
-          const fresh = pending.filter((p) => p && p !== curSource);
-          if (fresh.length > 0) void openArchivePaths(fresh);
+          void openArchivePaths(pending);
         })
         .catch(() => {});
-      const ARCHIVE_DROP_RE =
-        /\.(rar|zip|7z|tar|tgz|tzst|txz|tbz2|zst|gz|xz|bz2|lz4|br|rsrar|iso|udf|dmg|wim|cab|msi|deb|rpm|squashfs|appimage|\d{3})$/i;
+      void takePendingShellAction()
+        .then((action) => {
+          if (disposed || !action) return;
+          void handleShellAction(action);
+        })
+        .catch(() => {});
       const onEnterOver = () => setExternalDragOver(true);
       trackListen(listen(TauriEvent.DRAG_ENTER, onEnterOver));
       trackListen(listen(TauriEvent.DRAG_OVER, onEnterOver));
@@ -839,18 +895,21 @@ export function ExplorerShell() {
             void openArchiveSource(dropped[0]);
           } else if (dropped.length > 0) {
             setCreateSeedPaths(dropped);
+            setCreateInitialFormat(null);
             setModal("create");
           }
         }),
       );
     }
     onCleanup(() => {
-      if (filterTimer !== undefined) window.clearTimeout(filterTimer);
+      for (const t of filterTimers.values()) window.clearTimeout(t);
+      filterTimers.clear();
       window.removeEventListener("keydown", onKeyDown);
     });
   });
 
-  const activeTaskCount = () => tasks().filter((t) => t.status === "running").length;
+  const activeTaskCount = () =>
+    tasks().filter((t) => t.status !== "completed" && t.status !== "failed" && t.status !== "cancelled").length;
   const archiveName = () => {
     const src = activeTab().session?.source ?? "";
     return src ? basename(src) : "";
@@ -882,6 +941,7 @@ export function ExplorerShell() {
         onExtractDialog={() => setModal("extract")}
         onCreate={() => {
           setCreateSeedPaths([]);
+          setCreateInitialFormat(null);
           setModal("create");
         }}
         onPreview={() => {
@@ -892,8 +952,8 @@ export function ExplorerShell() {
         onLiveEdit={() => void handleLiveEdit()}
         onSearchContent={() => setModal("search-content")}
         onToolAction={dispatchAction}
-        onToggleTree={() => setShowTree(!showTree())}
-        onToggleInspector={() => setShowInspector(!showInspector())}
+        onToggleTree={toggleTree}
+        onToggleInspector={toggleInspector}
         onToggleQueue={() => setShowQueue(!showQueue())}
       />
 
@@ -915,15 +975,15 @@ export function ExplorerShell() {
         onFilterChange={(text) => {
           const tid = activeTab().id;
           patchTab(tid, (t) => ({ ...t, filterText: text }));
-          if (filterTimer !== undefined) window.clearTimeout(filterTimer);
+          clearFilterTimer(tid);
           if (!text) {
-            filterTimer = undefined;
             void loadViewport(tid, 0, 120);
           } else {
-            filterTimer = window.setTimeout(() => {
-              filterTimer = undefined;
+            const handle = window.setTimeout(() => {
+              filterTimers.delete(tid);
               void loadViewport(tid, 0, 120);
             }, 120);
+            filterTimers.set(tid, handle);
           }
         }}
         filterInputRef={(el) => (filterInputEl = el)}
@@ -932,7 +992,7 @@ export function ExplorerShell() {
 
       <Show when={pendingLiveEdit()}>
         {(le) => (
-          <div class="banner">
+          <div class="banner" role="status" aria-live="polite">
             <span>{tr(`File modified: ${le().archivePath}`, `Файл изменён: ${le().archivePath}`)}</span>
             <div style={{ display: "flex", gap: "6px" }}>
               <Button variant="primary" size="sm" onClick={() => void handleLiveEditCommit()}>
@@ -948,14 +1008,17 @@ export function ExplorerShell() {
 
       <Show when={pendingUpdate()}>
         {(upd) => (
-          <div class="banner">
+          <div class="banner" role="status" aria-live="polite">
             <span>{upd().message}</span>
             <div style={{ display: "flex", gap: "6px" }}>
               <Button
                 variant="primary"
                 size="sm"
+                disabled={installingUpdate()}
                 onClick={() => {
                   if (upd().canInstall) {
+                    if (installingUpdate()) return;
+                    setInstallingUpdate(true);
                     void appInstallUpdate()
                       .then((ver) => {
                         setPendingUpdate(null);
@@ -967,7 +1030,8 @@ export function ExplorerShell() {
                           ),
                         });
                       })
-                      .catch((err) => setBanner({ tone: "error", text: String(err) }));
+                      .catch((err) => setBanner({ tone: "error", text: String(err) }))
+                      .finally(() => setInstallingUpdate(false));
                   } else if (upd().downloadUrl) {
                     void appOpenUrl(upd().downloadUrl!);
                   } else {
@@ -975,9 +1039,11 @@ export function ExplorerShell() {
                   }
                 }}
               >
-                {upd().canInstall
-                  ? tr(`Install v${upd().latestVersion}`, `Установить v${upd().latestVersion}`)
-                  : tr("Open release", "Открыть релиз")}
+                {installingUpdate()
+                  ? tr("Installing…", "Установка…")
+                  : upd().canInstall
+                    ? tr(`Install v${upd().latestVersion}`, `Установить v${upd().latestVersion}`)
+                    : tr("Open release", "Открыть релиз")}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setPendingUpdate(null)}>
                 {tr("Dismiss", "Скрыть")}
@@ -989,7 +1055,11 @@ export function ExplorerShell() {
 
       <Show when={banner()}>
         {(b) => (
-          <div class={`banner ${b().tone === "error" ? "banner--error" : b().tone === "ok" ? "banner--ok" : ""}`}>
+          <div
+            class={`banner ${b().tone === "error" ? "banner--error" : b().tone === "ok" ? "banner--ok" : ""}`}
+            role={b().tone === "error" ? "alert" : "status"}
+            aria-live={b().tone === "error" ? "assertive" : "polite"}
+          >
             <span>{b().text}</span>
             <div style={{ display: "flex", gap: "6px" }}>
               <Button size="sm" variant="ghost" onClick={() => setBanner(null)}>
@@ -1010,6 +1080,7 @@ export function ExplorerShell() {
               onPickArchive={() => void handlePickArchive()}
               onCreate={() => {
                 setCreateSeedPaths([]);
+                setCreateInitialFormat(null);
                 setModal("create");
               }}
               onRemote={() => setModal("remote")}
@@ -1021,6 +1092,7 @@ export function ExplorerShell() {
             <>
               <Show when={showTree()}>
                 <FolderTreeSidebar
+                  sessionId={sess().sessionId}
                   nodes={activeTree()}
                   activeDir={activeDirNode()}
                   archiveName={archiveName()}
@@ -1029,7 +1101,9 @@ export function ExplorerShell() {
               </Show>
 
               <VirtualTable
+                tabId={activeTab().id}
                 dirNode={activeDirNode()}
+                initialScrollTop={activeTab().scrollTop}
                 rows={activeTab().rows}
                 totalRows={activeTab().totalRows}
                 startRow={activeTab().startRow}
@@ -1041,12 +1115,25 @@ export function ExplorerShell() {
                 filterText={activeTab().filterText}
                 onResetFilter={() => {
                   const tid = activeTab().id;
+                  clearFilterTimer(tid);
                   patchTab(tid, (t) => ({ ...t, filterText: "" }));
                   void loadViewport(tid, 0, 120);
                 }}
                 onSort={handleSort}
                 onRangeChange={(off, lim) => void loadViewport(activeTab().id, off, lim)}
-                onSelect={(ids) => patchTab(activeTab().id, (t) => ({ ...t, selectedIds: ids }))}
+                onScrollTopChange={(st) => patchTab(activeTab().id, (t) => ({ ...t, scrollTop: st }))}
+                onSelect={(ids) =>
+                  patchTab(activeTab().id, (t) => {
+                    const first = ids[0];
+                    const snap =
+                      first === undefined
+                        ? null
+                        : t.selectedRowSnapshot?.nodeId === first
+                          ? t.selectedRowSnapshot
+                          : t.rows.find((r) => r.nodeId === first) ?? null;
+                    return { ...t, selectedIds: ids, selectedRowSnapshot: snap };
+                  })
+                }
                 onOpenRow={handleOpenRow}
                 onGoUp={goUp}
                 onQuickLook={(row) => setQuickLookRow(row)}
@@ -1060,6 +1147,8 @@ export function ExplorerShell() {
               <Show when={showInspector()}>
                 <InspectorPanel
                   session={sess()}
+                  dirNode={activeDirNode()}
+                  isTopSlice={activeTab().startRow === 0}
                   selectedRow={selectedRow()}
                   currentRows={activeTab().rows}
                   selectedCount={activeTab().selectedIds.length}
@@ -1076,7 +1165,12 @@ export function ExplorerShell() {
       </div>
 
       <Show when={showQueue()}>
-        <QueueDrawer tasks={tasks()} onClose={() => setShowQueue(false)} />
+        <QueueDrawer
+          tasks={tasks()}
+          powerAction={powerAction()}
+          onPowerActionChange={setPowerAction}
+          onClose={() => setShowQueue(false)}
+        />
       </Show>
 
       <StatusBar
@@ -1091,8 +1185,10 @@ export function ExplorerShell() {
         <CreateArchiveDialog
           settings={settings()}
           initialInputs={createSeedPaths()}
+          initialFormat={createInitialFormat()}
           onClose={() => {
             setCreateSeedPaths([]);
+            setCreateInitialFormat(null);
             setModal(null);
           }}
           onStarted={() => setShowQueue(true)}

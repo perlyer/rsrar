@@ -1,4 +1,4 @@
-//! `xtask` automation: reproducible benchmark corpora `C1..C5` and release checks.
+//! `xtask` automation: reproducible benchmark corpora `C1..C4` and release checks.
 
 #![forbid(unsafe_code)]
 

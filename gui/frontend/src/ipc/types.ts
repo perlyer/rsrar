@@ -31,10 +31,10 @@ export interface BreadcrumbNode {
   name: string;
 }
 
-export interface EncodingPreviewItem {
-  id: string;
-  label: string;
-  sample: string;
+export interface PendingShellActionDto {
+  kind: "extract-dialog" | "quick-compress";
+  paths: string[];
+  format: string | null;
 }
 
 export interface BinaryHeaderInfo {
@@ -83,6 +83,7 @@ export interface PasswordProfile {
   label: string;
   hint: string | null;
   has_keyfile: boolean;
+  keyfile_path?: string | null;
 }
 
 export type LanguageMode = "auto" | "en" | "ru";
@@ -102,7 +103,7 @@ export interface AppSettingsDto {
   defaultEncoding: string;
   // Extraction
   defaultSmartExtract: "auto" | "always" | "never";
-  defaultOverwrite: "prompt" | "always" | "skip" | "rename" | "newer";
+  defaultOverwrite: "prompt" | "always" | "skip" | "rename" | "newer" | "fail";
   defaultExtractDirMode: "beside" | "custom";
   customExtractDir: string;
   skipOsJunk: boolean;

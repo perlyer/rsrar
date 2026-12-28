@@ -4,23 +4,21 @@ import {
   type BinaryHeaderInfo,
   type ExifTagDto,
   isTauri,
-  previewHighlightCode,
   previewInspectExif,
   previewInspectHeader,
   previewProtocolUrl,
 } from "../../ipc/client";
 import {
   AUDIO_EXT_RE,
-  CODE_EXT_RE,
-  CSV_EXT_RE,
   IMAGE_EXT_RE,
   MARKDOWN_EXT_RE,
   VIDEO_EXT_RE,
+  classifyPreviewBuffer,
 } from "../../ipc/previewHelper";
 import { tr } from "../../stores/i18n";
 import { ArrowLeftIcon, ArrowRightIcon } from "../../ui/icons";
 import { Badge, Button, Dialog, IconButton, SegmentedControl, type SegmentedOption } from "../../ui/primitives";
-import { CsvTableView, formatHexDump, parseCsv } from "./HexAndCsvView";
+import { CsvTableView, formatHexDump } from "./HexAndCsvView";
 import { JsonTreeView } from "./JsonTreeView";
 import { SafeMarkdown } from "./SafeMarkdown";
 
@@ -114,6 +112,8 @@ export function QuickLookModal(props: QuickLookModalProps) {
       setMode("text");
       return;
     }
+    setMode("text");
+    setContent(tr("Loading preview…", "Загрузка превью…"));
     void previewInspectHeader(sid, nodeId)
       .then((info) => {
         if (reqSeq === seq) setHeaderInfo(info);
@@ -131,40 +131,25 @@ export function QuickLookModal(props: QuickLookModalProps) {
         const buf = new Uint8Array(await res.arrayBuffer());
         if (reqSeq !== seq) return;
         setRawBytes(buf);
-        const text = new TextDecoder("utf-8").decode(buf);
-        setContent(text);
-        if (buf.includes(0)) {
-          setMode("hex");
-          return;
+        const resClassified = await classifyPreviewBuffer(buf, name, {
+          sessionId: sid,
+          nodeId,
+          darkMode: dark,
+          hexSliceBytes: 2048,
+        });
+        if (reqSeq !== seq) return;
+        setContent(resClassified.text);
+        if (resClassified.mode === "json") setJsonData(resClassified.jsonData);
+        if (resClassified.mode === "csv") setCsvRows(resClassified.csvRows ?? []);
+        if (resClassified.mode === "code") {
+          setCodeHtml(resClassified.codeHtml ?? null);
+          setCodeLang(resClassified.codeLang ?? "");
         }
-        if (MARKDOWN_EXT_RE.test(name)) {
-          setMode("markdown");
-        } else if (name.endsWith(".json")) {
-          try {
-            setJsonData(JSON.parse(text));
-            setMode("json");
-          } catch {
-            setMode("text");
-          }
-        } else if (CSV_EXT_RE.test(name)) {
-          setCsvRows(parseCsv(text, name.endsWith(".tsv") ? "\t" : ","));
-          setMode("csv");
-        } else if (CODE_EXT_RE.test(name)) {
-          try {
-            const hl = await previewHighlightCode(sid, nodeId, dark);
-            if (reqSeq !== seq) return;
-            setCodeHtml(hl.html);
-            setCodeLang(hl.language);
-            setMode("code");
-          } catch {
-            if (reqSeq === seq) setMode("text");
-          }
-        } else {
-          setMode("text");
-        }
+        setMode(resClassified.mode);
       })
       .catch((e) => {
         if (reqSeq !== seq || (e instanceof DOMException && e.name === "AbortError")) return;
+        setMode("text");
         setContent(`${tr("Preview error", "Ошибка предпросмотра")}: ${String(e)}`);
       });
   });
@@ -230,11 +215,11 @@ export function QuickLookModal(props: QuickLookModalProps) {
           </Show>
           <Show when={mode() === "image"}>
             <div style={{ display: "inline-flex", "align-items": "center", gap: "4px" }}>
-              <Button size="sm" onClick={() => setZoom((z) => Math.max(0.25, z - 0.25))}>−</Button>
+              <Button size="sm" ariaLabel={tr("Zoom out", "Уменьшить")} onClick={() => setZoom((z) => Math.max(0.25, z - 0.25))}>−</Button>
               <span class="tabular" style={{ "min-width": "42px", "text-align": "center", "font-size": "11.5px", color: "var(--text-secondary)" }}>
                 {Math.round(zoom() * 100)}%
               </span>
-              <Button size="sm" onClick={() => setZoom((z) => Math.min(4, z + 0.25))}>+</Button>
+              <Button size="sm" ariaLabel={tr("Zoom in", "Увеличить")} onClick={() => setZoom((z) => Math.min(4, z + 0.25))}>+</Button>
             </div>
           </Show>
         </>

@@ -79,6 +79,9 @@ pub fn subscribe_queue_channel(
         let mut last_frame: Option<Vec<u8>> = None;
 
         loop {
+            if app.get_webview_window(&win_label).is_none() {
+                break;
+            }
             let current_gen = app
                 .state::<AppState>()
                 .queue_sub_gens

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-use super::CompletionShell;
+use super::{CompletionShell, SecretInputArgs};
 
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -18,35 +18,23 @@ pub struct ListArgs {
     /// Filename encoding override
     #[arg(short = 'E', long)]
     pub encoding: Option<String>,
-    #[arg(long = "password-stdin")]
-    pub password_stdin: bool,
-    #[arg(long = "password-file")]
-    pub password_file: Option<PathBuf>,
-    #[arg(short = 'k', long)]
-    pub keyfile: Option<PathBuf>,
+    #[command(flatten)]
+    pub secrets: SecretInputArgs,
     pub archive: String,
 }
 
 #[derive(Debug, Args)]
 pub struct TestArgs {
-    #[arg(long = "password-stdin")]
-    pub password_stdin: bool,
-    #[arg(long = "password-file")]
-    pub password_file: Option<PathBuf>,
-    #[arg(short = 'k', long)]
-    pub keyfile: Option<PathBuf>,
+    #[command(flatten)]
+    pub secrets: SecretInputArgs,
     #[arg(required = true)]
     pub archives: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]
 pub struct InfoArgs {
-    #[arg(long = "password-stdin")]
-    pub password_stdin: bool,
-    #[arg(long = "password-file")]
-    pub password_file: Option<PathBuf>,
-    #[arg(short = 'k', long)]
-    pub keyfile: Option<PathBuf>,
+    #[command(flatten)]
+    pub secrets: SecretInputArgs,
     pub archive: String,
 }
 
@@ -55,12 +43,8 @@ pub struct CatArgs {
     /// Allow dumping raw binary bytes to an interactive TTY
     #[arg(long)]
     pub raw: bool,
-    #[arg(long = "password-stdin")]
-    pub password_stdin: bool,
-    #[arg(long = "password-file")]
-    pub password_file: Option<PathBuf>,
-    #[arg(short = 'k', long)]
-    pub keyfile: Option<PathBuf>,
+    #[command(flatten)]
+    pub secrets: SecretInputArgs,
     pub archive: String,
     #[arg(required = true)]
     pub paths: Vec<String>,

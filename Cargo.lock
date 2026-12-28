@@ -5007,6 +5007,7 @@ dependencies = [
  "rsrar-formats",
  "rsrar-os-integration",
  "rsrar-security",
+ "rsrar-vfs",
  "serde",
  "tempfile",
  "uuid",

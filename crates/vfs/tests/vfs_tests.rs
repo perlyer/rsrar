@@ -199,3 +199,104 @@ fn http_range_backend_saves_bandwidth_and_detects_etag_change() {
     stop.store(true, Ordering::Relaxed);
     let _ = srv.join();
 }
+
+#[test]
+fn sparse_disk_cache_rejects_oversized_content_length_and_resets_bad_bitmap() {
+    let td = tempfile::tempdir().unwrap();
+    let err = rsrar_vfs::SparseDiskPageCache::open_for_resource(
+        td.path(),
+        "https://evil.example/bomb.zip",
+        Some("\"v1\""),
+        u64::MAX,
+        rsrar_vfs::REMOTE_PAGE_SIZE,
+    )
+    .unwrap_err();
+    assert!(matches!(err, rsrar_core::CoreError::Unsupported(_)));
+
+    let cache = rsrar_vfs::SparseDiskPageCache::open_for_resource(
+        td.path(),
+        "https://example.com/ok.zip",
+        Some("\"v1\""),
+        1024,
+        rsrar_vfs::REMOTE_PAGE_SIZE,
+    )
+    .unwrap();
+    cache.write_page(0, 1024, &vec![0xABu8; 1024]);
+    assert!(cache.read_page(0, 1024).is_some());
+
+    // Corrupt bitmap.bin length on disk; reopening must reset cleanly instead of trusting stale bits.
+    let subdirs: Vec<_> = std::fs::read_dir(td.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    assert_eq!(subdirs.len(), 1);
+    let cache_dir = subdirs[0].path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&cache_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let pages_mode = std::fs::metadata(cache_dir.join("pages.bin"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(pages_mode, 0o600);
+    }
+    std::fs::write(cache_dir.join("bitmap.bin"), [0xFFu8; 32]).unwrap();
+
+    let reopened = rsrar_vfs::SparseDiskPageCache::open_for_resource(
+        td.path(),
+        "https://example.com/ok.zip",
+        Some("\"v1\""),
+        1024,
+        rsrar_vfs::REMOTE_PAGE_SIZE,
+    )
+    .unwrap();
+    assert!(reopened.read_page(0, 1024).is_none());
+}
+
+#[test]
+fn remote_backend_rejects_huge_http_content_length_and_sends_pkg_version_ua() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen_ua = Arc::new(parking_lot::Mutex::new(String::new()));
+    let seen_ua_srv = Arc::clone(&seen_ua);
+
+    let srv = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req_buf = [0u8; 4096];
+            let n = stream.read(&mut req_buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            for line in req.lines() {
+                if let Some(v) = line
+                    .strip_prefix("user-agent:")
+                    .or_else(|| line.strip_prefix("User-Agent:"))
+                {
+                    *seen_ua_srv.lock() = v.trim().to_owned();
+                }
+            }
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                u64::MAX
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let td = tempfile::tempdir().unwrap();
+    let err = CachedRangeBackend::open_with_cache_dir(
+        &format!("http://{addr}/huge.zip"),
+        8,
+        None,
+        Some(td.path()),
+    )
+    .unwrap_err();
+    assert!(matches!(err, rsrar_core::CoreError::Unsupported(_)));
+    let _ = srv.join();
+    assert_eq!(
+        *seen_ua.lock(),
+        concat!("rsrar/", env!("CARGO_PKG_VERSION"))
+    );
+}

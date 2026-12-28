@@ -8,13 +8,15 @@ use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{
-    PipeCommandFrame, ShellVerb, deduplicate_multivolume_paths, encode_pipe_frame, ipc_pipe_name,
+    PipeCommandFrame, ShellVerb, build_windows_cmdline, deduplicate_multivolume_paths,
+    encode_pipe_frame, ipc_pipe_name,
 };
 
 type HRESULT = i32;
 const S_OK: HRESULT = 0;
 const S_FALSE: HRESULT = 1;
 const E_NOINTERFACE: HRESULT = -2_147_467_262_i32;
+const E_POINTER: HRESULT = -2_147_467_261_i32;
 const E_CLASS_NO_AGGREGATION: HRESULT = -2_147_221_232_i32;
 const CLASS_E_CLASSNOTAVAILABLE: HRESULT = -2_147_221_231_i32;
 const E_NOTIMPL: HRESULT = -2_147_467_263_i32;
@@ -23,6 +25,9 @@ const E_FAIL: HRESULT = -2_147_467_259_i32;
 const ECF_HASSUBCOMMANDS: u32 = 0x01;
 const ECF_DEFAULT: u32 = 0x00;
 const ECS_ENABLED: u32 = 0x00;
+const CMF_DEFAULTONLY: u32 = 0x0000_0001;
+const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
 const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
 const MF_STRING: u32 = 0x0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -233,6 +238,12 @@ unsafe extern "system" {
         overlapped: *mut c_void,
     ) -> i32;
     fn CloseHandle(h: *mut c_void) -> i32;
+    fn GetModuleHandleExW(
+        dw_flags: u32,
+        lp_module_name: *const u16,
+        ph_module: *mut *mut c_void,
+    ) -> i32;
+    fn GetModuleFileNameW(h_module: *mut c_void, lp_filename: *mut u16, n_size: u32) -> u32;
     fn CreateProcessW(
         app: *const u16,
         cmdline: *mut u16,
@@ -289,6 +300,39 @@ unsafe fn extract_paths_from_item_array(items: *mut c_void) -> Vec<String> {
     deduplicate_multivolume_paths(&out)
 }
 
+pub(super) fn resolve_sibling_gui_exe() -> Option<std::path::PathBuf> {
+    let mut hmod: *mut c_void = ptr::null_mut();
+    let anchor = resolve_sibling_gui_exe as *const () as *const u16;
+    let ok = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            anchor,
+            &raw mut hmod,
+        )
+    };
+    if ok == 0 || hmod.is_null() {
+        return None;
+    }
+    for cap in [260usize, 1024, 4096, 32_768] {
+        let mut buf = vec![0u16; cap];
+        let got = unsafe {
+            GetModuleFileNameW(
+                hmod,
+                buf.as_mut_ptr(),
+                u32::try_from(buf.len()).unwrap_or(u32::MAX),
+            )
+        } as usize;
+        if got == 0 {
+            return None;
+        }
+        if got < buf.len() {
+            let dll_path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..got]));
+            return dll_path.parent().map(|dir| dir.join("rsrar-gui.exe"));
+        }
+    }
+    None
+}
+
 fn dispatch_verb_to_gui(verb: ShellVerb, paths: &[String]) {
     if paths.is_empty() {
         return;
@@ -327,14 +371,15 @@ fn dispatch_verb_to_gui(verb: ShellVerb, paths: &[String]) {
             return;
         }
     }
-    // Fallback: direct `CreateProcessW` without cmd.exe.
-    let mut cmdline_parts = vec!["rsrar-gui.exe".to_owned()];
+    // Fallback: direct `CreateProcessW` targeting the sibling `rsrar-gui.exe` by full path.
+    let Some(gui_path) = resolve_sibling_gui_exe() else {
+        return;
+    };
+    let gui_str = gui_path.to_string_lossy().into_owned();
+    let app_w: Vec<u16> = gui_str.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut cmdline_parts = vec![gui_str];
     cmdline_parts.extend(verb.build_gui_launch_args(paths));
-    let cmdline = cmdline_parts
-        .iter()
-        .map(|a| format!("\"{}\"", a.replace('"', "")))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let cmdline = build_windows_cmdline(&cmdline_parts);
     let mut cmd_w: Vec<u16> = cmdline.encode_utf16().chain(std::iter::once(0)).collect();
     let mut si = STARTUPINFOW {
         cb: u32::try_from(std::mem::size_of::<STARTUPINFOW>()).unwrap_or(0),
@@ -364,7 +409,7 @@ fn dispatch_verb_to_gui(verb: ShellVerb, paths: &[String]) {
     };
     if unsafe {
         CreateProcessW(
-            ptr::null(),
+            app_w.as_ptr(),
             cmd_w.as_mut_ptr(),
             ptr::null_mut(),
             ptr::null_mut(),

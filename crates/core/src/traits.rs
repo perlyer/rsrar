@@ -91,6 +91,16 @@ pub trait StorageBackend: Send + Sync + 'static {
     fn remote_requests(&self) -> u64 {
         0
     }
+
+    /// Percentage of remote archive bytes avoided via range reads (`0.0` for local or empty backends).
+    fn traffic_saved_pct(&self) -> f64 {
+        let total = self.len();
+        if total == 0 || !self.is_remote() {
+            return 0.0;
+        }
+        let tx = self.bytes_transferred();
+        (total.saturating_sub(tx) as f64 / total as f64) * 100.0
+    }
 }
 
 /// Positional local file backend using `pread` on Unix and `seek_read` on Windows.

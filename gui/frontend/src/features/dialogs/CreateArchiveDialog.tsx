@@ -9,11 +9,12 @@ import {
 import { basename } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { CheckIcon, CopyIcon, FolderInputIcon, TerminalIcon } from "../../ui/icons";
-import { Badge, Button, Dialog, Field, SegmentedControl } from "../../ui/primitives";
+import { Badge, Button, Dialog, Field, SegmentedControl, useCopyFeedback } from "../../ui/primitives";
 
 export interface CreateArchiveDialogProps {
   settings: AppSettingsDto;
   initialInputs?: string[];
+  initialFormat?: string | null;
   onClose: () => void;
   onStarted: (taskId: string) => void;
 }
@@ -50,53 +51,61 @@ function replaceArchiveExt(path: string, fmt: string): string {
 
 export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
   const seed = props.initialInputs ?? [];
+  const initFmt = props.initialFormat || props.settings.defaultCreateFormat;
   const defaultOut = () => {
     if (seed.length > 0) {
       const first = seed[0];
       const base = basename(first) || "archive";
       const sep = Math.max(first.lastIndexOf("/"), first.lastIndexOf("\\"));
       const dir = sep > 0 ? first.slice(0, sep) : "~/Downloads";
-      return `${dir}/${base}.${props.settings.defaultCreateFormat}`;
+      return `${dir}/${base}.${initFmt}`;
     }
-    return `~/Downloads/archive.${props.settings.defaultCreateFormat}`;
+    return `~/Downloads/archive.${initFmt}`;
   };
   const [tab, setTab] = createSignal<"basic" | "security" | "cli">("basic");
-  const [inputs, setInputs] = createSignal(seed.join(", "));
+  const [inputs, setInputs] = createSignal(seed.join("\n"));
   const [output, setOutput] = createSignal(defaultOut());
-  const [format, setFormat] = createSignal<string>(props.settings.defaultCreateFormat);
+  const [format, setFormat] = createSignal<string>(initFmt);
   const [level, setLevel] = createSignal(props.settings.defaultCreateLevel);
   const [smartCompress, setSmartCompress] = createSignal(props.settings.defaultSmartCompress);
   const [gitignore, setGitignore] = createSignal(props.settings.defaultRespectGitignore);
-  const [encrypt, setEncrypt] = createSignal(false);
+  const [encrypt, setEncrypt] = createSignal(initFmt.endsWith(".rsrar"));
   const [encryptHeaders, setEncryptHeaders] = createSignal(props.settings.defaultEncryptHeaders);
   const [password, setPassword] = createSignal("");
   const [shell, setShell] = createSignal<"posix" | "powershell" | "cmd">("posix");
   const [cliPreview, setCliPreview] = createSignal("");
-  const [copiedCli, setCopiedCli] = createSignal(false);
+  const [copiedCli, copyText] = useCopyFeedback();
+  const [submitting, setSubmitting] = createSignal(false);
   const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
-  const copyCli = () => {
-    void navigator.clipboard?.writeText(cliPreview());
-    setCopiedCli(true);
-    window.setTimeout(() => setCopiedCli(false), 1200);
-  };
+  const mustEncrypt = () => format().endsWith(".rsrar");
+  const effectiveEncrypt = () => encrypt() || mustEncrypt();
+  const parseInputs = () =>
+    inputs()
+      .split(/\r?\n/)
+      .map((s) => s.replace(/^\s+|\s+$/g, ""))
+      .filter(Boolean);
+
+  const copyCli = () => copyText(cliPreview());
 
   createEffect(() => {
+    const list = parseInputs();
+    const enc = effectiveEncrypt();
     const payload = {
-      inputs: inputs().split(",").map((s) => s.trim()).filter(Boolean),
+      inputs: list,
       output: output(),
       format: format(),
       level: level(),
       smartCompress: smartCompress(),
-      encrypt: encrypt(),
+      encrypt: enc,
       encryptHeaders: encryptHeaders(),
       respectGitignore: gitignore(),
     };
     if (isTauri()) {
       void cliSerializeCommand("compress", payload, shell()).then(setCliPreview).catch(() => {});
     } else {
-      const encFlag = encrypt() ? " --encrypt --password-stdin" : "";
-      setCliPreview(`rsrar compress -f ${format()} -l ${level()}${encFlag} ${output()} ${inputs()}`);
+      const encFlag = enc ? " --encrypt --password-stdin" : "";
+      setCliPreview(`rsrar compress -f ${format()} -l ${level()}${encFlag} ${output()} ${list.join(" ")}`);
     }
   });
 
@@ -125,7 +134,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
     try {
       const picked = await pickInputPathsDialog(false);
       if (picked.length > 0) {
-        setInputs(picked.join(", "));
+        setInputs(picked.join("\n"));
         const first = picked[0];
         const base = basename(first) || "archive";
         const sep = Math.max(first.lastIndexOf("/"), first.lastIndexOf("\\"));
@@ -138,9 +147,11 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
   };
 
   const start = async () => {
-    const list = inputs().split(",").map((s) => s.trim()).filter(Boolean);
+    if (submitting()) return;
+    const list = parseInputs();
     if (list.length === 0) return;
-    if ((encrypt() || format() === "tar.zst.rsrar") && !password()) {
+    const enc = effectiveEncrypt();
+    if (enc && !password()) {
       setTab("security");
       setErrMsg(
         tr(
@@ -152,6 +163,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
     }
     setErrMsg(null);
     if (isTauri()) {
+      setSubmitting(true);
       try {
         const id = await taskEnqueueCompress(
           list,
@@ -159,15 +171,17 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
           format(),
           level(),
           smartCompress(),
-          encrypt(),
+          enc,
           encryptHeaders(),
           gitignore(),
-          encrypt() ? password() : undefined,
+          enc ? password() : undefined,
         );
         props.onStarted(id);
       } catch (e) {
         setErrMsg(String(e));
         return;
+      } finally {
+        setSubmitting(false);
       }
     }
     props.onClose();
@@ -182,8 +196,8 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
       footer={
         <>
           <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
-          <Button variant="primary" disabled={!inputs().trim()} onClick={() => void start()}>
-            {tr("Create", "Создать")}
+          <Button variant="primary" disabled={submitting() || parseInputs().length === 0} onClick={() => void start()}>
+            {submitting() ? tr("Creating…", "Создание…") : tr("Create", "Создать")}
           </Button>
         </>
       }
@@ -218,16 +232,17 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
           </For>
         </div>
 
-        <Field label={tr("Input files & folders", "Файлы и папки")} forId="create-inputs">
-          <div class="ui-input-row">
-            <input
-              id="create-inputs"
-              class="ui-input"
-              placeholder={tr("Choose files or folders…", "Выберите файлы или папки…")}
-              value={inputs()}
-              onInput={(e) => setInputs(e.currentTarget.value)}
-            />
-            <Button onClick={() => void pickInputs()}>
+        <Field label={tr("Input files & folders (one path per line)", "Файлы и папки (по одному пути на строку)")} forId="create-inputs">
+          <textarea
+            id="create-inputs"
+            class="ui-textarea"
+            rows={3}
+            placeholder={tr("Choose files or folders…", "Выберите файлы или папки…")}
+            value={inputs()}
+            onInput={(e) => setInputs(e.currentTarget.value)}
+          />
+          <div>
+            <Button size="sm" onClick={() => void pickInputs()}>
               <FolderInputIcon size={13} />
               <span>{tr("Select…", "Выбрать…")}</span>
             </Button>
@@ -272,10 +287,15 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
 
       <Show when={tab() === "security"}>
         <label class="ui-checkbox">
-          <input type="checkbox" checked={encrypt()} onChange={(e) => setEncrypt(e.currentTarget.checked)} />
+          <input
+            type="checkbox"
+            checked={effectiveEncrypt()}
+            disabled={mustEncrypt()}
+            onChange={(e) => setEncrypt(e.currentTarget.checked)}
+          />
           <span>{tr("Encrypt archive", "Зашифровать архив")}</span>
         </label>
-        <Show when={encrypt()}>
+        <Show when={effectiveEncrypt()}>
           <Field label={tr("Password", "Пароль")} forId="create-pw">
             <div class="ui-input-row">
               <input
@@ -302,7 +322,7 @@ export function CreateArchiveDialog(props: CreateArchiveDialogProps) {
           <input type="checkbox" checked={encryptHeaders()} onChange={(e) => setEncryptHeaders(e.currentTarget.checked)} />
           <span>{tr("Encrypt filenames & directory structure (7z / .rsrar)", "Шифровать имена файлов и структуру (7z / .rsrar)")}</span>
         </label>
-        <Show when={encrypt() && format() === "zip"}>
+        <Show when={effectiveEncrypt() && format() === "zip"}>
           <Badge tone="warn">
             {tr("ZIP AE-2 leaves filenames unencrypted. Choose 7z or .rsrar for full header privacy.", "ZIP AE-2 оставляет имена файлов открытыми. Выберите 7z или .rsrar.")}
           </Badge>

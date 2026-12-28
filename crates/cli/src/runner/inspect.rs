@@ -16,15 +16,10 @@ pub(super) fn cmd_list(
     env_pw: Option<SecretPassword>,
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
-    let pw = load_password(
-        args.password_stdin,
-        None,
-        args.password_file.as_deref(),
-        env_pw,
-    )?;
-    let kf = load_keyfile(args.keyfile.as_deref())?;
-    let (backend, hint, _) = open_source_backend(&args.archive)?;
-    let reader = open_archive(backend, hint.as_deref(), pw, kf)?;
+    let pw = load_password(&args.secrets.to_secret_source(), env_pw)?;
+    let kf = load_keyfile(args.secrets.keyfile.as_deref())?;
+    let opened = open_source_backend(&args.archive)?;
+    let reader = open_archive(opened.backend, opened.open_hint.as_deref(), pw, kf)?;
 
     let mut index = ArchiveIndex::new();
     let mut entries = Vec::new();
@@ -73,7 +68,7 @@ pub(super) fn cmd_list(
             println!("{}", decode_name(&e.raw_path, enc));
         }
     } else if args.tree {
-        print_tree(&index, 0, "");
+        print_tree(&index, 0);
     } else {
         println!("{:>12} {:>12} {:>8}  Name", "Size", "Packed", "Method");
         println!("{}", "-".repeat(60));
@@ -90,18 +85,29 @@ pub(super) fn cmd_list(
     Ok(ExitCode::Ok)
 }
 
-fn print_tree(index: &ArchiveIndex, node_id: u32, prefix: &str) {
-    let children = index.direct_children(node_id);
-    for (i, cid) in children.iter().enumerate() {
-        let last = i + 1 == children.len();
+fn print_tree(index: &ArchiveIndex, root_id: u32) {
+    // Explicit stack avoids call-stack overflow on deeply nested archives.
+    let mut stack: Vec<(u32, String, bool)> = Vec::new();
+    let root_children = index.direct_children(root_id);
+    for (i, cid) in root_children.iter().enumerate().rev() {
+        let last = i + 1 == root_children.len();
+        stack.push((*cid, String::new(), last));
+    }
+    while let Some((cid, prefix, last)) = stack.pop() {
         let branch = if last { "└── " } else { "├── " };
-        println!("{prefix}{branch}{}", index.decoded_name(*cid));
-        let next_prefix = if last {
-            format!("{prefix}    ")
-        } else {
-            format!("{prefix}│   ")
-        };
-        print_tree(index, *cid, &next_prefix);
+        println!("{prefix}{branch}{}", index.decoded_name(cid));
+        let children = index.direct_children(cid);
+        if !children.is_empty() {
+            let next_prefix = if last {
+                format!("{prefix}    ")
+            } else {
+                format!("{prefix}│   ")
+            };
+            for (i, child_id) in children.iter().enumerate().rev() {
+                let child_last = i + 1 == children.len();
+                stack.push((*child_id, next_prefix.clone(), child_last));
+            }
+        }
     }
 }
 
@@ -111,17 +117,17 @@ pub(super) fn cmd_test(
     env_pw: Option<SecretPassword>,
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
-    let pw = load_password(
-        args.password_stdin,
-        None,
-        args.password_file.as_deref(),
-        env_pw,
-    )?;
-    let kf = load_keyfile(args.keyfile.as_deref())?;
+    let pw = load_password(&args.secrets.to_secret_source(), env_pw)?;
+    let kf = load_keyfile(args.secrets.keyfile.as_deref())?;
     let mut json_results = Vec::new();
     for path in &args.archives {
-        let (backend, hint, _) = open_source_backend(&path.to_string_lossy())?;
-        let reader = open_archive(backend, hint.as_deref(), pw.clone(), kf.clone())?;
+        let opened = open_source_backend(&path.to_string_lossy())?;
+        let reader = open_archive(
+            opened.backend,
+            opened.open_hint.as_deref(),
+            pw.clone(),
+            kf.clone(),
+        )?;
         let verified = rsrar_scheduler::verify_archive_reader(
             &*reader,
             &rsrar_core::NullProgressSink,
@@ -156,17 +162,13 @@ pub(super) fn cmd_info(
     env_pw: Option<SecretPassword>,
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
-    let pw = load_password(
-        args.password_stdin,
-        None,
-        args.password_file.as_deref(),
-        env_pw,
-    )?;
-    let kf = load_keyfile(args.keyfile.as_deref())?;
-    let (backend, hint, taint) = open_source_backend(&args.archive)?;
-    let is_remote = backend.is_remote();
-    let total_len = backend.len();
-    let reader = open_archive(backend, hint.as_deref(), pw, kf)?;
+    let pw = load_password(&args.secrets.to_secret_source(), env_pw)?;
+    let kf = load_keyfile(args.secrets.keyfile.as_deref())?;
+    let opened = open_source_backend(&args.archive)?;
+    let is_remote = opened.backend.is_remote();
+    let total_len = opened.backend.len();
+    let taint = opened.taint;
+    let reader = open_archive(opened.backend, opened.open_hint.as_deref(), pw, kf)?;
     let info = reader.format_info();
     let summary = reader.scan_entries(&mut |_| Ok(()), cancel)?;
 
@@ -218,15 +220,10 @@ pub(super) fn cmd_cat(
     env_pw: Option<SecretPassword>,
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
-    let pw = load_password(
-        args.password_stdin,
-        None,
-        args.password_file.as_deref(),
-        env_pw,
-    )?;
-    let kf = load_keyfile(args.keyfile.as_deref())?;
-    let (backend, hint, _) = open_source_backend(&args.archive)?;
-    let reader = open_archive(backend, hint.as_deref(), pw, kf)?;
+    let pw = load_password(&args.secrets.to_secret_source(), env_pw)?;
+    let kf = load_keyfile(args.secrets.keyfile.as_deref())?;
+    let opened = open_source_backend(&args.archive)?;
+    let reader = open_archive(opened.backend, opened.open_hint.as_deref(), pw, kf)?;
     let mut entries = Vec::new();
     reader.scan_entries(
         &mut |e| {

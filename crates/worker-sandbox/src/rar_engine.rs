@@ -1,10 +1,11 @@
 //! Hybrid RAR backend: Tier 1 pure-Rust Read-Only `rar-rs` (strictly no write APIs exposed),
 //! Tier 2 optional user-installed external `unrar` / `rar` discovery.
 
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use rar_rs::ArchiveReader as RarReadOnly;
+use rar_rs::{ArchiveReader as RarReadOnly, RedirectType};
 use rsrar_core::CoreError;
 
 use crate::client::find_in_path;
@@ -83,6 +84,16 @@ fn system_time_to_unix_sec(st: std::time::SystemTime) -> Option<i64> {
     }
 }
 
+fn classify_redirect(kind: RedirectType, target: &str) -> (bool, bool, bool, Option<String>) {
+    match kind {
+        RedirectType::UnixSymlink
+        | RedirectType::WindowsSymlink
+        | RedirectType::WindowsJunction => (true, false, false, Some(target.to_owned())),
+        RedirectType::Hardlink => (false, true, false, Some(target.to_owned())),
+        RedirectType::FileCopy => (false, false, true, Some(target.to_owned())),
+    }
+}
+
 /// Strictly Read-Only inspection of a RAR archive using `rar-rs`.
 ///
 /// # Errors
@@ -108,14 +119,9 @@ pub fn inspect_rar_readonly(
         } else {
             None
         };
-        let (is_symlink, is_hardlink, link_target) = match entry.redirect() {
-            Some(redir) => {
-                let kind_str = format!("{redir:?}");
-                let is_hard = kind_str.to_ascii_lowercase().contains("hard");
-                let target = redir.target.clone();
-                (!is_hard, is_hard, Some(target))
-            }
-            None => (false, false, None),
+        let (is_symlink, is_hardlink, is_file_copy, link_target) = match entry.redirect() {
+            Some(redir) => classify_redirect(redir.kind, &redir.target),
+            None => (false, false, false, None),
         };
         out.push(WorkerEntryMeta {
             index: u32::try_from(idx).unwrap_or(u32::MAX),
@@ -124,6 +130,7 @@ pub fn inspect_rar_readonly(
             is_dir: entry.is_dir(),
             is_symlink,
             is_hardlink,
+            is_file_copy,
             link_target,
             is_encrypted: entry.is_encrypted(),
             uncompressed_size: entry.unpacked_size(),
@@ -149,12 +156,14 @@ pub fn stream_extract_rar_readonly<W: Write>(
     ipc_writer: &mut W,
 ) -> Result<(u32, u64), CoreError> {
     let mut reader = open_readonly(archive_path, password)?;
+    let wanted: Option<HashSet<u32>> =
+        (!indices.is_empty()).then(|| indices.iter().copied().collect());
     let ids: Vec<(u32, rar_rs::EntryId, String, u64)> = reader
         .entries()
         .enumerate()
         .filter_map(|(i, e)| {
             let idx = u32::try_from(i).ok()?;
-            if (indices.is_empty() || indices.contains(&idx))
+            if wanted.as_ref().is_none_or(|s| s.contains(&idx))
                 && !e.is_dir()
                 && e.redirect().is_none()
             {
@@ -210,5 +219,40 @@ fn map_rar_err(err: &rar_rs::RarError) -> CoreError {
         CoreError::NotFound(msg)
     } else {
         CoreError::CorruptData(msg)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_redirect_uses_enum_variant_not_target_text() {
+        assert_eq!(
+            classify_redirect(RedirectType::UnixSymlink, "hardware/spec.txt"),
+            (true, false, false, Some("hardware/spec.txt".to_owned()))
+        );
+        assert_eq!(
+            classify_redirect(RedirectType::WindowsSymlink, "hardlink_docs/readme.md"),
+            (
+                true,
+                false,
+                false,
+                Some("hardlink_docs/readme.md".to_owned())
+            )
+        );
+        assert_eq!(
+            classify_redirect(RedirectType::WindowsJunction, "hard/dir"),
+            (true, false, false, Some("hard/dir".to_owned()))
+        );
+        assert_eq!(
+            classify_redirect(RedirectType::Hardlink, "plain/file.bin"),
+            (false, true, false, Some("plain/file.bin".to_owned()))
+        );
+        assert_eq!(
+            classify_redirect(RedirectType::FileCopy, "copy/source.bin"),
+            (false, false, true, Some("copy/source.bin".to_owned()))
+        );
     }
 }

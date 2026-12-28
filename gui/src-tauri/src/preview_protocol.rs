@@ -219,6 +219,21 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
         Err(msg) => return error_response(StatusCode::NOT_FOUND, &msg, origin),
     };
 
+    if request.method() == tauri::http::Method::HEAD {
+        return with_preview_headers(with_cors(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_LENGTH, uncompressed_size.to_string()),
+            origin,
+        ))
+        .body(Vec::new())
+        .unwrap_or_else(|_| {
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error", origin)
+        });
+    }
+
     // Mutex guard is already dropped here so decompression never blocks navigation IPC.
     let mut bytes = Vec::new();
     if let Err(err) =
@@ -241,7 +256,9 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
                 }
             }
             ByteRange::Suffix(suffix) => {
-                if bytes.is_empty() {
+                // If the stream was capped below the full uncompressed size, we do not have
+                // the true suffix of the file; return 416 rather than serving wrong mid-file bytes.
+                if bytes.is_empty() || uncompressed_size > bytes.len() as u64 {
                     None
                 } else {
                     let start = bytes.len().saturating_sub(suffix);
@@ -250,17 +267,17 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
             }
         };
         let Some((start, end_inc)) = resolved else {
-            return with_cors(
+            return with_preview_headers(with_cors(
                 Response::builder()
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)
                     .header(header::CONTENT_RANGE, format!("bytes */{total}")),
                 origin,
-            )
+            ))
             .body(Vec::new())
             .unwrap_or_default();
         };
         let slice = bytes.get(start..=end_inc).unwrap_or(&[]).to_vec();
-        return with_cors(
+        return with_preview_headers(with_cors(
             Response::builder()
                 .status(StatusCode::PARTIAL_CONTENT)
                 .header(header::CONTENT_TYPE, mime)
@@ -270,22 +287,31 @@ pub fn handle_preview_request(state: &AppState, request: &Request<Vec<u8>>) -> R
                     format!("bytes {start}-{end_inc}/{total}"),
                 ),
             origin,
-        )
+        ))
         .body(slice)
         .unwrap_or_else(|_| {
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error", origin)
         });
     }
 
-    with_cors(
+    with_preview_headers(with_cors(
         Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, mime)
             .header(header::ACCEPT_RANGES, "bytes"),
         origin,
-    )
+    ))
     .body(bytes)
     .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "build error", origin))
+}
+
+const PREVIEW_CSP: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self'; sandbox";
+
+fn with_preview_headers(builder: tauri::http::response::Builder) -> tauri::http::response::Builder {
+    builder
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, PREVIEW_CSP)
 }
 
 fn allowed_origin(request: &Request<Vec<u8>>) -> &'static str {
@@ -365,12 +391,192 @@ fn parse_icon_route(path: &str) -> Option<String> {
 }
 
 fn error_response(status: StatusCode, msg: &str, origin: &'static str) -> Response<Vec<u8>> {
-    with_cors(
+    with_preview_headers(with_cors(
         Response::builder()
             .status(status)
             .header(header::CONTENT_TYPE, "text/plain; charset=utf-8"),
         origin,
-    )
+    ))
     .body(msg.as_bytes().to_vec())
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use bytes::Bytes;
+    use rsrar_core::{
+        ArchiveEntry, ArchiveFormatId, ArchiveFormatInfo, ArchiveReader, ArchiveSummary,
+        CancelToken, CompressionMethod, CoreError, EntryKind, ExtractionReport, MemoryBackend,
+        ProgressSink, SafeEntrySink,
+    };
+    use rsrar_vfs::ArchiveIndex;
+
+    use super::*;
+    use crate::state::ArchiveSession;
+
+    struct StubReader {
+        payload: Vec<u8>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl ArchiveReader for StubReader {
+        fn format_info(&self) -> ArchiveFormatInfo {
+            ArchiveFormatInfo {
+                format: ArchiveFormatId::Zip,
+                is_solid: false,
+                is_encrypted_headers: false,
+                has_encrypted_entries: false,
+                is_multivolume: false,
+                dictionary_size: None,
+                comment: None,
+                volume_count: 1,
+                codecs: vec![CompressionMethod::Store],
+            }
+        }
+        fn scan_entries(
+            &self,
+            _sink: &mut dyn FnMut(ArchiveEntry) -> Result<(), CoreError>,
+            _cancel: &CancelToken,
+        ) -> Result<ArchiveSummary, CoreError> {
+            Ok(ArchiveSummary::default())
+        }
+        fn extract_entries(
+            &self,
+            _indices: &[u32],
+            _extractor: &dyn SafeEntrySink,
+            _progress: &dyn ProgressSink,
+            _cancel: &CancelToken,
+        ) -> Result<ExtractionReport, CoreError> {
+            Ok(ExtractionReport::default())
+        }
+        fn read_entry_stream(
+            &self,
+            _index: u32,
+            writer: &mut dyn Write,
+            max_bytes: Option<u64>,
+            _cancel: &CancelToken,
+        ) -> Result<u64, CoreError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let limit = max_bytes
+                .and_then(|m| usize::try_from(m).ok())
+                .unwrap_or(self.payload.len())
+                .min(self.payload.len());
+            writer.write_all(self.payload.get(..limit).unwrap_or(&[]))?;
+            Ok(limit as u64)
+        }
+    }
+
+    fn state_with_entry(
+        name: &str,
+        payload: Vec<u8>,
+        advertised_size: u64,
+    ) -> (AppState, Arc<AtomicUsize>) {
+        let state = AppState::default();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut index = ArchiveIndex::new();
+        index.insert_entry(&ArchiveEntry {
+            index: 0,
+            raw_path: Bytes::from(name.to_owned()),
+            is_utf8_flagged: true,
+            kind: EntryKind::File,
+            uncompressed_size: advertised_size,
+            compressed_size: payload.len() as u64,
+            mtime_unix_ns: None,
+            ctime_unix_ns: None,
+            unix_mode: None,
+            win_attrs: None,
+            checksum: None,
+            method: CompressionMethod::Store,
+            is_encrypted: false,
+            solid_block_id: None,
+            header_offset: 0,
+        });
+        index.finalize();
+        let reader: Arc<dyn ArchiveReader> = Arc::new(StubReader {
+            payload,
+            reads: Arc::clone(&reads),
+        });
+        state.sessions.lock().insert(
+            1,
+            ArchiveSession {
+                source: "test.zip".to_owned(),
+                local_path: None,
+                name_hint: None,
+                volume_paths: Vec::new(),
+                is_multivolume: false,
+                backend: Arc::new(MemoryBackend::new(Bytes::new())),
+                reader,
+                password: None,
+                index,
+                viewport_cache: None,
+                taint: None,
+                is_solid: false,
+                is_encrypted: false,
+                format_name: "ZIP".to_owned(),
+                comment: None,
+            },
+        );
+        (state, reads)
+    }
+
+    #[test]
+    fn preview_sets_nosniff_and_sandbox_csp_on_svg() {
+        let (state, _) = state_with_entry("icon.svg", b"<svg/>".to_vec(), 6);
+        let req = Request::builder()
+            .uri("rsrar-preview://localhost/1/1")
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_preview_request(&state, &req);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+        let csp = resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("sandbox"));
+    }
+
+    #[test]
+    fn preview_head_skips_decompression() {
+        let (state, reads) = state_with_entry("video.mp4", b"0123456789".to_vec(), 999_999);
+        let req = Request::builder()
+            .method(tauri::http::Method::HEAD)
+            .uri("rsrar-preview://localhost/1/1")
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_preview_request(&state, &req);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_LENGTH).unwrap(),
+            "999999"
+        );
+        assert_eq!(resp.body().as_slice(), b"");
+    }
+
+    #[test]
+    fn preview_suffix_range_rejects_capped_large_file() {
+        let (state, _) = state_with_entry("big.mp4", vec![0u8; 16], 100 * 1024 * 1024);
+        let req = Request::builder()
+            .uri("rsrar-preview://localhost/1/1")
+            .header(header::RANGE, "bytes=-8")
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_preview_request(&state, &req);
+        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes */104857600"
+        );
+    }
 }

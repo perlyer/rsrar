@@ -55,11 +55,11 @@
 | --- | --- |
 | **Безопасная распаковка (Zero-Trust)** | Все записи на диск идут исключительно через дескрипторы `cap-std` (`CapStdExtractionSink`) во временные файлы `.rsrar-part`. Симлинки и hardlink откладываются на фазу 2 (`finalize_links()`) и не могут выйти за пределы целевой папки. |
 | **Защита от Zip-бомб и карантин MOTW** | Детектор перекрывающихся экстентов (`zbsm.zip`), динамический лимит коэффициента сжатия (`1000:1` после `64 МиБ`), резерв свободного места и атомарная запись `Zone.Identifier` / `com.apple.quarantine` / `user.xdg.origin.url` **до** `chmod` и `rename`. |
-| **Изолированная песочница RAR** | Архивы RAR4/RAR5/RAR7 читаются в отдельном процессе `rsrar-worker`, который включает самоизоляцию ОС (**macOS Seatbelt**, **Linux Landlock + seccomp-bpf**, **Windows AppContainer + JobObject**) *до* чтения первого байта архива. |
-| **VFS на 2 000 000+ файлов** | Плоская арена Structure-of-Arrays (`48 байт` на узел), параллельная сортировка `rayon`, каскадное автоопределение кодировок (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`) и бинарный протокол `"RSRV"` без сериализации JSON-массивов. |
-| **Зашифрованный сейф `.rsrar` AEAD** | Потоковое аутентифицированное шифрование (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 МиБ`, `t=3`, `p=4`), опциональный 2FA ключ-файл `BLAKE3`, шифрование имён и структуры, `Zeroizing` + `mlock`/`VirtualLock` и связка ключей ОС. |
+| **Изолированная песочница RAR** | Архивы RAR4/RAR5/RAR7 читаются в отдельном процессе `rsrar-worker` через чистый Rust `rar-rs` (только чтение) с самоизоляцией ОС (**macOS Seatbelt**, **Linux Landlock + seccomp-bpf**; на **Windows — ограничения JobObject** 1 ГиБ / UI без изоляции ФС и сети) *до* чтения первого байта архива. |
+| **VFS на 2 000 000+ файлов** | Плоская арена Structure-of-Arrays (`48 байт` на узел), параллельная сортировка `rayon`, 11 поддерживаемых кодировок (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`, `Big5`, `EUC-KR`, `Windows-1252`, `CP437`, `CP850`, `CP852`) и бинарный протокол `"RSRV"` (`24-байтный` заголовок + `52-байтный` дескриптор строки) без сериализации JSON-массивов. |
+| **Зашифрованный сейф `.rsrar` AEAD** | Потоковое аутентифицированное шифрование (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 МиБ`, `t=3`, `p=4`), ключевой KDF `blake3::Hasher::new_keyed` с опциональным 2FA ключ-файлом, шифрование имён и структуры, `Zeroizing` + ref-counted `mlock`/`VirtualLock` и связка ключей ОС. |
 | **Удалённые архивы HTTP / S3 Range** | Просмотр, поиск, превью и извлечение отдельных файлов из многогигабайтных `.zip` по `HTTP/HTTPS` Byte-Range и `S3 SigV4` со страничным кэшем без скачивания всего архива. |
-| **Нативный UI `< 75 КиБ gzip`** | Приложение Tauri v2 + SolidJS 1.9 (`~70 КиБ` JS+CSS в gzip), тёплая палитра obsidian и терракотовый акцент Rust, нативные системные иконки файлов и папок (`SHGetFileInfoW` / `NSWorkspace`), масштабирование интерфейса `90%–140%` (`Ctrl/⌘ + =`), адаптивные 3D-кейкапы горячих клавиш под Windows/Linux/macOS, Quick Look с подсветкой `syntect`, правка на лету (`F4`), нативный Drag-Out, локализация `Авто / English / Русский` и автообновление с проверкой Ed25519 minisign. |
+| **Нативный UI `< 75 КиБ gzip`** | Приложение Tauri v2 + SolidJS 1.9 (`~74.7 КиБ` JS+CSS в gzip; `< 15 КиБ` `quick-progress.html`), тёплая палитра obsidian и терракотовый акцент Rust, нативные системные иконки файлов и папок (`SHGetFileInfoW` / `NSWorkspace`), масштабирование интерфейса `90%–140%` (`Ctrl/⌘ + =`), адаптивные 3D-кейкапы горячих клавиш под Windows/Linux/macOS, Quick Look с подсветкой `syntect`, правка на лету (`F4`), нативный Drag-Out, локализация `Авто / English / Русский` и автообновление с проверкой Ed25519 minisign. |
 
 ---
 
@@ -68,7 +68,7 @@
 
 ### Очередь задач `"RSRQ"` и телеметрия скорости в реальном времени
 
-Фоновые операции передают бинарные кадры `"RSRQ"` напрямую в `<canvas>`-графики 60 fps с управлением приоритетом I/O задач, паузой и компактным мини-окном быстрой распаковки (`< 11 КиБ`).
+Фоновые операции передают бинарные кадры `"RSRQ"` напрямую в `<canvas>`-графики 60 fps с управлением приоритетом I/O задач, паузой и компактным мини-окном быстрой распаковки (`~11.7 КиБ gzip`, бюджет `< 15 КиБ`).
 
 <p align="center">
   <img src="docs/assets/queue-telemetry.png" width="100%" alt="Очередь задач rsrar с графиками скорости и прогрессом" />
@@ -97,7 +97,7 @@
 | Режим | Контейнеры и расширения | Кодеки и криптография |
 | --- | --- | --- |
 | **Чтение и запись** | `.tar.zst`, `.7z`, `.zip`, `.tar`, `.tar.gz` / `.tgz`, `.tar.xz` / `.txz`, `.tar.bz2` / `.tbz2`, `.tar.lz4`, `.tar.br`, `.zst`, `.gz`, `.xz`, `.bz2`, `.lz4`, `.br`, `.rsrar`, `.tar.zst.rsrar`, `.tar.gz.rsrar`, многотомные (`.001`) | Zstd, LZMA / LZMA2 (`7z` AES-256 + шифрование заголовков), Deflate (`zlib-rs`), BZip2, LZ4, Brotli, ZIP WinZip `AE-2`, `.rsrar` v1 STREAM AEAD (`ChaCha20-Poly1305` / `AES-256-GCM` + `Argon2id`) |
-| **Только чтение** | `.rar` (RAR4 / RAR5 / RAR7), `.iso` / `.udf`, `.dmg`, `.wim`, `.cab`, `.msi` (CFB), `.deb`, `.rpm`, `.squashfs` / `.AppImage` | Чистый Rust `rar-rs` внутри изолированного `rsrar-worker` (плюс опциональный мост к внешнему `unrar`/`rar`, если он установлен у пользователя) |
+| **Только чтение** | `.rar` (RAR4 / RAR5 / RAR7), `.iso` / `.udf`, `.dmg`, `.wim`, `.cab`, `.msi` (CFB), `.deb`, `.rpm`, `.squashfs` / `.AppImage` | Чистый Rust `rar-rs` строго только для чтения внутри изолированного `rsrar-worker` (обнаружение внешнего `unrar`/`rar` носит диагностический характер) |
 
 ---
 
@@ -179,7 +179,8 @@ paru -S rsrar-bin
 Прямо в мастере установки Windows Setup (экран с галочками для ассоциаций архивов, контекстного меню Проводника, добавления CLI `rsrar` в `PATH` и автозапуска) — либо в любой ОС через **Настройки -> Система и кэш** или CLI — `rsrar` можно назначить программой по умолчанию для `.rar`, `.7z`, `.zip`, `.tar.zst`, `.rsrar`, `.iso` и ещё 20+ расширений, а также добавить быструю распаковку в контекстное меню Finder (macOS Quick Actions), Проводника Windows, KDE Dolphin, GNOME Nautilus и Nemo:
 
 ```bash
-rsrar config register-associations --context-menu
+rsrar config register-associations
+rsrar config install-desktop-actions
 ```
 
 ---
@@ -187,7 +188,7 @@ rsrar config register-associations --context-menu
 <a id="cli-quickstart"></a>
 ## Быстрый старт CLI (`rsrar` / `rr`)
 
-Пакет включает короткий алиас `rr` и поддерживает потоковый вывод событий в формате NDJSON (`--json`) для скриптов и CI.
+Пакет включает короткий алиас `rr`, поддерживает `--json` (итоговый JSON) и `--ndjson` (потоковый вывод событий NDJSON), а также `--password-stdin`, `--password-fd`, `--password-file`, `RSRAR_PASSWORD` и `--keyfile` / `RSRAR_KEYFILE` во всех командах архивации и инспекции (`extract`, `compress`, `list`, `test`, `info`, `cat`).
 
 ```bash
 # Умная распаковка (защита от tarbomb и лишней вложенной папки)
@@ -237,13 +238,13 @@ rsrar update
 ```mermaid
 flowchart LR
   CLI["CLI rsrar / rr<br/>(NDJSON + TTY)"]
-  GUI["SolidJS 1.9 UI<br/>(~70 КиБ gzip)"]
+  GUI["SolidJS 1.9 UI<br/>(< 75 КиБ gzip)"]
   Host["Хост Tauri v2<br/>(rsrar-gui)"]
   VFS["rsrar-vfs<br/>(48Б SoA · 2M+ строк<br/>HTTP/S3 Range · FUSE)"]
   Sched["rsrar-scheduler<br/>(TaskQueue · Smart Extract)"]
   Core["rsrar-formats & rsrar-crypto<br/>(Pure-Rust кодеки · STREAM AEAD)"]
   Sink["rsrar-security<br/>(CapStdExtractionSink · MOTW · Квоты)"]
-  Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / AppContainer)"]
+  Worker["rsrar-worker<br/>(Seatbelt / Landlock+seccomp / Win JobObject)"]
 
   CLI --> Sched
   GUI <-->|"Бинарный RSRV & RSRQ + rsrar-preview"| Host
@@ -261,12 +262,12 @@ flowchart LR
 | [`crates/core`](crates/core) | `rsrar-core` | `#![forbid(unsafe_code)]` | Трейты, `OperationPlan`, `CancelToken`, ошибки, `ExitCode` |
 | [`crates/security`](crates/security) | `rsrar-security` | `#![deny(unsafe_code)]` | `CapStdExtractionSink`, санитайзер путей, квоты, MOTW/xattr |
 | [`crates/crypto`](crates/crypto) | `rsrar-crypto` | `#![deny(unsafe_code)]` | Контейнер `.rsrar` STREAM AEAD, Argon2id + 2FA, AE-2, 7z AES, Keychain |
-| [`crates/worker-sandbox`](crates/worker-sandbox) | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | Самоизоляция ОС (`Seatbelt` / `Landlock`+`seccomp` / `AppContainer`), RAR RPC |
+| [`crates/worker-sandbox`](crates/worker-sandbox) | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | Самоизоляция ОС (`Seatbelt` / `Landlock`+`seccomp` / ограничения Windows `JobObject`), RAR RPC (только чтение) |
 | [`crates/formats`](crates/formats) | `rsrar-formats` | `#![forbid(unsafe_code)]` | Реестр сигнатур и драйверы чтения/записи форматов на чистом Rust |
-| [`crates/vfs`](crates/vfs) | `rsrar-vfs` | `#![deny(unsafe_code)]` | Индекс SoA `48 Б`, бинарный IPC `"RSRV"`, HTTP/S3 Range, Linux FUSE |
+| [`crates/vfs`](crates/vfs) | `rsrar-vfs` | `#![deny(unsafe_code)]` | Индекс SoA `48 Б`, бинарный IPC `"RSRV"` (строки `52 Б`), HTTP/S3 Range, Linux FUSE |
 | [`crates/scheduler`](crates/scheduler) | `rsrar-scheduler` | `#![forbid(unsafe_code)]` | `TaskQueue`, телеметрия `"RSRQ"`, Smart Extract/Compress, общие `ops`, транзакции |
 | [`crates/os-integration`](crates/os-integration) | `rsrar-os-integration` | `#![deny(unsafe_code)]` | Нативная Корзина, Drag-Out, Live Edit (`F4`), ассоциации и меню ОС |
-| [`crates/cli`](crates/cli) | `rsrar-cli` | `#![forbid(unsafe_code)]` | Бинарники `rsrar` и `rr`, NDJSON, `CommandSerializer`, проверка обновлений |
+| [`crates/cli`](crates/cli) | `rsrar-cli` | `#![forbid(unsafe_code)]` | Бинарники `rsrar` и `rr`, NDJSON, `serializer` (`serialize_plan_to_tokens` / `serialize_plan_to_string`), проверка обновлений |
 | [`gui/src-tauri`](gui/src-tauri) | `rsrar-gui` | `#![deny(unsafe_code)]` | Хост Tauri v2, Range-протокол `rsrar-preview://`, трей и диалоги ОС |
 | [`gui/frontend`](gui/frontend) | `@rsrar/frontend` | Strict TypeScript | Интерфейс SolidJS 1.9 + Vite 6 (`explorer.html`, `quick-progress.html`) |
 

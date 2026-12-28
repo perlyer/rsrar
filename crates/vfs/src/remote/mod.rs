@@ -5,7 +5,7 @@ mod disk_cache;
 mod s3_sigv4;
 
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
@@ -15,7 +15,7 @@ use reqwest::blocking::Client;
 use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, ETAG, IF_MATCH, RANGE};
 use rsrar_core::{CoreError, StorageBackend};
 
-pub use disk_cache::SparseDiskPageCache;
+pub use disk_cache::{MAX_REMOTE_ARCHIVE_BYTES, SparseDiskPageCache};
 pub use s3_sigv4::{S3Credentials, parse_s3_uri, sign_s3_v4_request};
 
 /// Default remote cache page size (`256 KiB`).
@@ -60,6 +60,41 @@ impl std::fmt::Debug for CachedRangeBackend {
     }
 }
 
+fn default_private_l2_cache_dir() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(xdg).join("rsrar").join("remote-cache");
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(local).join("rsrar").join("remote-cache");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home)
+            .join(".cache")
+            .join("rsrar")
+            .join("remote-cache");
+    }
+    #[cfg(target_os = "linux")]
+    let user_tag = {
+        #[allow(unsafe_code)]
+        // SAFETY: `geteuid` is a trivial POSIX getter with no preconditions.
+        unsafe { libc::geteuid() }.to_string()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let user_tag: String = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .map(|s| {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| std::process::id().to_string());
+    std::env::temp_dir().join(format!("rsrar-remote-cache-{user_tag}"))
+}
+
 impl CachedRangeBackend {
     /// Connects to an HTTP/HTTPS URL via `HEAD`, enabling L2 disk cache automatically.
     pub fn open_url(url: &str, max_pages: usize) -> Result<Self, CoreError> {
@@ -72,7 +107,7 @@ impl CachedRangeBackend {
         max_pages: usize,
         s3_creds: Option<S3Credentials>,
     ) -> Result<Self, CoreError> {
-        let base_dir = std::env::temp_dir().join("rsrar-remote-cache");
+        let base_dir = default_private_l2_cache_dir();
         Self::open_with_cache_dir(spec, max_pages, s3_creds, Some(&base_dir))
     }
 
@@ -84,7 +119,7 @@ impl CachedRangeBackend {
         l2_cache_dir: Option<&Path>,
     ) -> Result<Self, CoreError> {
         let client = Client::builder()
-            .user_agent("rsrar/1.0")
+            .user_agent(concat!("rsrar/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| CoreError::Network(format!("HTTP client init: {e}")))?;
 
@@ -152,6 +187,11 @@ impl CachedRangeBackend {
             .ok_or_else(|| {
                 CoreError::Network("remote server omitted Content-Length header".to_owned())
             })?;
+        if total_len > MAX_REMOTE_ARCHIVE_BYTES {
+            return Err(CoreError::Unsupported(format!(
+                "remote archive length {total_len} exceeds maximum supported size ({MAX_REMOTE_ARCHIVE_BYTES} bytes)"
+            )));
+        }
 
         let etag = resp
             .headers()

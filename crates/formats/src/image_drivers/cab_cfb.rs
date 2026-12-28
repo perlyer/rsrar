@@ -1,5 +1,6 @@
 //! Microsoft Cabinet (`cab`) and Compound File Binary / MSI (`cfb`) drivers.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -105,9 +106,11 @@ impl ArchiveReader for CabArchiveReader {
                 )
             })
             .collect();
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
         for (idx, name, size) in names {
             cancel.check_or_wait()?;
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if wanted.as_ref().is_some_and(|s| !s.contains(&idx)) {
                 continue;
             }
             let mut reader = cab.read_file(&name)?;
@@ -265,9 +268,11 @@ impl ArchiveReader for CfbArchiveReader {
                 )
             })
             .collect();
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
         for (idx, path, is_dir, size) in entries {
             cancel.check_or_wait()?;
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if wanted.as_ref().is_some_and(|s| !s.contains(&idx)) {
                 continue;
             }
             let clean = path.to_string_lossy().trim_start_matches('/').to_owned();

@@ -94,7 +94,11 @@ pub fn open_archive(
     };
     if backend.len() >= 512 {
         let mut trailer = [0u8; 4];
-        if backend.read_at(backend.len() - 512, &mut trailer).is_ok() && &trailer == b"koly" {
+        if backend
+            .read_exact_at(backend.len() - 512, &mut trailer)
+            .is_ok()
+            && &trailer == b"koly"
+        {
             fmt = ArchiveFormatId::Dmg;
         }
     }

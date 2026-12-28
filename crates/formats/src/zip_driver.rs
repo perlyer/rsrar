@@ -1,7 +1,7 @@
 //! Pure-Rust parallel ZIP reader (with overlapping-extent bomb check + `zlib-rs` SIMD +
 //! method-93 Zstd via `mzstd`/`ruzstd`) and compatible ZIP writer (`zip 9.10.1`, WinZip AE-2).
 
-use std::io::{self, Read, Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -15,8 +15,11 @@ use rsrar_crypto::SecretPassword;
 use rsrar_security::ExtentOverlapDetector;
 use zip::write::SimpleFileOptions;
 
+use crate::stream_drivers::adapters::SubSliceReadSeek;
 use crate::stream_drivers::{BackendReadSeek, open_zstd_decoder};
 use crate::tar_driver::copy_limited;
+
+const MAX_SYMLINK_TARGET_BYTES: u64 = 4096;
 
 /// Parallel ZIP archive reader backed by a positional [`StorageBackend`].
 pub struct ZipArchiveReader {
@@ -85,6 +88,7 @@ impl ZipArchiveReader {
             compressed,
             crc,
             mode,
+            ext_attrs,
             method_u16,
             encrypted,
             data_start,
@@ -105,6 +109,7 @@ impl ZipArchiveReader {
                 raw.compressed_size(),
                 raw.crc32(),
                 raw.unix_mode(),
+                raw.external_attributes(),
                 method,
                 raw.encrypted(),
                 raw.data_start(),
@@ -122,7 +127,14 @@ impl ZipArchiveReader {
         if is_symlink {
             let mut target_buf = Vec::new();
             let mut file = open_zip_entry(archive, index, pw_bytes)?;
-            file.read_to_end(&mut target_buf)?;
+            (&mut file)
+                .take(MAX_SYMLINK_TARGET_BYTES + 1)
+                .read_to_end(&mut target_buf)?;
+            if target_buf.len() as u64 > MAX_SYMLINK_TARGET_BYTES {
+                return Err(CoreError::CorruptData(
+                    "ZIP symlink target exceeds 4096 bytes".to_owned(),
+                ));
+            }
             let target = String::from_utf8_lossy(&target_buf).into_owned();
             return extractor.queue_symlink(&decoded, &target);
         }
@@ -137,7 +149,7 @@ impl ZipArchiveReader {
             mtime_unix_ns,
             ctime_unix_ns,
             unix_mode: mode,
-            win_attrs: None,
+            win_attrs: Some(ext_attrs),
             // WinZip AE-2 stores header crc32 = 0 and authenticates via HMAC-SHA1 inside `zip::ZipFile`.
             checksum: (!encrypted || crc != 0).then_some(EntryChecksum::Crc32(crc)),
             method: CompressionMethod::from_u16(method_u16),
@@ -148,10 +160,11 @@ impl ZipArchiveReader {
         progress.on_entry_start(entry.index, &decoded, uncompressed);
 
         let written = if method_u16 == CompressionMethod::Zstd as u16 && !encrypted {
-            let mut raw = archive.by_index_raw(index).map_err(map_zip_err)?;
-            let mut payload = Vec::new();
-            raw.read_to_end(&mut payload)?;
-            let mut dec = open_zstd_decoder(io::Cursor::new(payload))?;
+            let start = data_start.ok_or_else(|| {
+                CoreError::CorruptData("ZIP Zstd entry missing payload offset".to_owned())
+            })?;
+            let sub = SubSliceReadSeek::new(Arc::clone(&self.backend), start, compressed);
+            let mut dec = open_zstd_decoder(sub)?;
             extractor.write_file(&entry, &decoded, &mut dec, cancel)?
         } else {
             let mut file = open_zip_entry(archive, index, pw_bytes)?;
@@ -278,9 +291,8 @@ impl ArchiveReader for ZipArchiveReader {
             if !wanted.is_empty() && !wanted.contains(&idx_u32) {
                 continue;
             }
-            if let Ok(raw) = archive.by_index_raw(i) {
-                jobs.push((raw.data_start().unwrap_or(0), i, raw.is_dir()));
-            }
+            let raw = archive.by_index_raw(i).map_err(map_zip_err)?;
+            jobs.push((raw.data_start().unwrap_or(0), i, raw.is_dir()));
         }
 
         // Sort physically by data offset to avoid random disk thrashing.
@@ -327,15 +339,21 @@ impl ArchiveReader for ZipArchiveReader {
         let mut archive = self.open_zip()?;
         let idx = index as usize;
         let pw_bytes = self.password.as_ref().map(SecretPassword::as_bytes);
-        let (method_u16, encrypted) = {
+        let (method_u16, encrypted, data_start, compressed) = {
             let raw = archive.by_index_raw(idx).map_err(map_zip_err)?;
-            (compression_to_u16(raw.compression()), raw.encrypted())
+            (
+                compression_to_u16(raw.compression()),
+                raw.encrypted(),
+                raw.data_start(),
+                raw.compressed_size(),
+            )
         };
         if method_u16 == CompressionMethod::Zstd as u16 && !encrypted {
-            let mut raw = archive.by_index_raw(idx).map_err(map_zip_err)?;
-            let mut payload = Vec::new();
-            raw.read_to_end(&mut payload)?;
-            let mut dec = open_zstd_decoder(io::Cursor::new(payload))?;
+            let start = data_start.ok_or_else(|| {
+                CoreError::CorruptData("ZIP Zstd entry missing payload offset".to_owned())
+            })?;
+            let sub = SubSliceReadSeek::new(Arc::clone(&self.backend), start, compressed);
+            let mut dec = open_zstd_decoder(sub)?;
             copy_limited(&mut dec, writer, max_bytes, cancel)
         } else {
             let mut file = open_zip_entry(&mut archive, idx, pw_bytes)?;

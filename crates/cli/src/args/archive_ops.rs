@@ -3,10 +3,28 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use rsrar_core::{CompressOpts, ExtractOpts, OverwritePolicy, SecretSource, SmartExtractMode};
+use rsrar_core::{CompressOpts, ExtractOpts, OverwritePolicy, SmartExtractMode};
 
-use super::{CliIoPriority, CliOverwrite, CliSandbox};
+use super::{CliIoPriority, CliOverwrite, CliSandbox, SecretInputArgs};
 use crate::serializer::{parse_format_flag, parse_method_flag, parse_size_flag};
+
+fn validate_size_arg(s: &str) -> Result<String, String> {
+    parse_size_flag(s)
+        .map(|_| s.to_owned())
+        .ok_or_else(|| format!("invalid size '{s}' (expected e.g. 64K, 100M, 2GiB)"))
+}
+
+fn validate_format_arg(s: &str) -> Result<String, String> {
+    parse_format_flag(s)
+        .map(|_| s.to_owned())
+        .ok_or_else(|| format!("unsupported archive format '{s}'"))
+}
+
+fn validate_method_arg(s: &str) -> Result<String, String> {
+    parse_method_flag(s)
+        .map(|_| s.to_owned())
+        .ok_or_else(|| format!("unsupported compression method '{s}'"))
+}
 
 #[derive(Debug, Args)]
 pub struct ExtractArgs {
@@ -73,32 +91,19 @@ pub struct ExtractArgs {
     pub threads: u32,
 
     /// Memory quota (e.g., 512MiB, 2GiB)
-    #[arg(long = "limit-mem", env = "RSRAR_LIMIT_MEM")]
+    #[arg(long = "limit-mem", env = "RSRAR_LIMIT_MEM", value_parser = validate_size_arg)]
     pub limit_mem: Option<String>,
 
     /// I/O bandwidth limit (e.g., 50MiB, 100M)
-    #[arg(long = "limit-io", env = "RSRAR_LIMIT_IO")]
+    #[arg(long = "limit-io", env = "RSRAR_LIMIT_IO", value_parser = validate_size_arg)]
     pub limit_io: Option<String>,
 
     /// Legacy filename encoding (`utf-8`, `cp866`, `windows-1251`, `shift-jis`, `gbk`)
     #[arg(short = 'E', long = "encoding", env = "RSRAR_ENCODING")]
     pub encoding: Option<String>,
 
-    /// Read password from stdin
-    #[arg(long = "password-stdin")]
-    pub password_stdin: bool,
-
-    /// Read password from open Unix file descriptor
-    #[arg(long = "password-fd")]
-    pub password_fd: Option<u32>,
-
-    /// Read password from file
-    #[arg(long = "password-file", env = "RSRAR_PASSWORD_FILE")]
-    pub password_file: Option<PathBuf>,
-
-    /// Optional 2FA keyfile for `.rsrar` containers
-    #[arg(short = 'k', long = "keyfile", env = "RSRAR_KEYFILE")]
-    pub keyfile: Option<PathBuf>,
+    #[command(flatten)]
+    pub secrets: SecretInputArgs,
 
     /// Worker sandbox mode
     #[arg(long = "sandbox", value_enum, default_value_t = CliSandbox::Auto, env = "RSRAR_SANDBOX")]
@@ -149,15 +154,6 @@ impl ExtractArgs {
         } else {
             self.overwrite.map_or(OverwritePolicy::Prompt, Into::into)
         };
-        let secret_source = if self.password_stdin {
-            SecretSource::Stdin
-        } else if let Some(fd) = self.password_fd {
-            SecretSource::Fd(fd)
-        } else if let Some(p) = &self.password_file {
-            SecretSource::File(p.clone())
-        } else {
-            SecretSource::None
-        };
         ExtractOpts {
             output_dir: self.output_dir.clone(),
             smart_extract,
@@ -169,8 +165,8 @@ impl ExtractArgs {
             limit_mem_bytes: self.limit_mem.as_deref().and_then(parse_size_flag),
             limit_io_bps: self.limit_io.as_deref().and_then(parse_size_flag),
             encoding: self.encoding.clone(),
-            secret_source,
-            keyfile: self.keyfile.clone(),
+            secret_source: self.secrets.to_secret_source(),
+            keyfile: self.secrets.keyfile.clone(),
             sandbox: self.sandbox.into(),
             preserve_motw: !self.no_preserve_motw,
             trash_source: self.trash_source,
@@ -184,27 +180,27 @@ impl ExtractArgs {
 #[derive(Debug, Args)]
 pub struct CompressArgs {
     /// Explicit archive format (`7z`, `zip`, `tar.zst`, `tar.xz`, `tar.gz`, `tar.zst.rsrar`, ...)
-    #[arg(short = 'f', long = "format")]
+    #[arg(short = 'f', long = "format", value_parser = validate_format_arg)]
     pub format: Option<String>,
 
     /// Compression level (0 = Store, 1..22)
-    #[arg(short = 'l', long = "level", env = "RSRAR_LEVEL")]
+    #[arg(short = 'l', long = "level", env = "RSRAR_LEVEL", value_parser = clap::value_parser!(u8).range(0..=22))]
     pub level: Option<u8>,
 
     /// Explicit compression method (`store`, `deflate`, `bzip2`, `lzma`, `lzma2`, `zstd`, `lz4`, `brotli`, `ppmd`)
-    #[arg(short = 'm', long = "method")]
+    #[arg(short = 'm', long = "method", value_parser = validate_method_arg)]
     pub method: Option<String>,
 
     /// Dictionary size (`64MiB`)
-    #[arg(long = "dict")]
+    #[arg(long = "dict", value_parser = validate_size_arg)]
     pub dict: Option<String>,
 
     /// Solid block size (`64MiB`, `4GiB`)
-    #[arg(long = "solid")]
+    #[arg(long = "solid", value_parser = validate_size_arg)]
     pub solid: Option<String>,
 
     /// Multi-volume split size (`100M`, `4G`)
-    #[arg(long = "split")]
+    #[arg(long = "split", value_parser = validate_size_arg)]
     pub split: Option<String>,
 
     /// Disable Smart Compression (do not auto-store compressed media/high-entropy blobs)
@@ -232,11 +228,11 @@ pub struct CompressArgs {
     pub threads: u32,
 
     /// Memory quota (e.g., 512MiB, 2GiB)
-    #[arg(long = "limit-mem", env = "RSRAR_LIMIT_MEM")]
+    #[arg(long = "limit-mem", env = "RSRAR_LIMIT_MEM", value_parser = validate_size_arg)]
     pub limit_mem: Option<String>,
 
     /// I/O bandwidth limit (e.g., 50MiB, 100M)
-    #[arg(long = "limit-io", env = "RSRAR_LIMIT_IO")]
+    #[arg(long = "limit-io", env = "RSRAR_LIMIT_IO", value_parser = validate_size_arg)]
     pub limit_io: Option<String>,
 
     /// Enable archive encryption
@@ -251,21 +247,8 @@ pub struct CompressArgs {
     #[arg(long = "no-encrypt-headers")]
     pub no_encrypt_headers: bool,
 
-    /// Read password from stdin
-    #[arg(long = "password-stdin")]
-    pub password_stdin: bool,
-
-    /// Read password from open Unix file descriptor
-    #[arg(long = "password-fd")]
-    pub password_fd: Option<u32>,
-
-    /// Read password from file
-    #[arg(long = "password-file", env = "RSRAR_PASSWORD_FILE")]
-    pub password_file: Option<PathBuf>,
-
-    /// Optional 2FA keyfile for `.rsrar` containers
-    #[arg(short = 'k', long = "keyfile", env = "RSRAR_KEYFILE")]
-    pub keyfile: Option<PathBuf>,
+    #[command(flatten)]
+    pub secrets: SecretInputArgs,
 
     /// Store symlinks as symlink entries instead of dereferencing
     #[arg(long = "preserve-symlinks")]
@@ -297,15 +280,6 @@ pub struct CompressArgs {
 
 impl CompressArgs {
     pub fn into_opts(&self) -> CompressOpts {
-        let secret_source = if self.password_stdin {
-            SecretSource::Stdin
-        } else if let Some(fd) = self.password_fd {
-            SecretSource::Fd(fd)
-        } else if let Some(p) = &self.password_file {
-            SecretSource::File(p.clone())
-        } else {
-            SecretSource::None
-        };
         CompressOpts {
             format: self.format.as_deref().and_then(parse_format_flag),
             level: self.level,
@@ -323,8 +297,8 @@ impl CompressArgs {
             limit_io_bps: self.limit_io.as_deref().and_then(parse_size_flag),
             encrypt: self.encrypt,
             encrypt_headers: !self.no_encrypt_headers || self.encrypt_headers,
-            secret_source,
-            keyfile: self.keyfile.clone(),
+            secret_source: self.secrets.to_secret_source(),
+            keyfile: self.secrets.keyfile.clone(),
             preserve_symlinks: self.preserve_symlinks,
             preserve_permissions: !self.no_preserve_permissions,
             trash_source: self.trash_source,

@@ -11,7 +11,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://perlyer.github.io/rsrar/" />
   <meta property="og:title" content="rsrar — Pure-Rust, Zero-Trust Archive Manager &amp; AEAD Vault" />
-  <meta property="og:description" content="2M+ entry 48B SoA VFS, OS-jailed RAR4/5/7 worker (Seatbelt, Landlock+seccomp, AppContainer), cap-std safe extraction, HTTP/S3 Range streaming, and ~70 KiB gzipped Tauri v2 + SolidJS desktop UI." />
+  <meta property="og:description" content="2M+ entry 48B SoA VFS, OS-jailed RAR4/5/7 worker (Seatbelt, Landlock+seccomp, JobObject), cap-std safe extraction, HTTP/S3 Range streaming, and ~70 KiB gzipped Tauri v2 + SolidJS desktop UI." />
   <meta property="og:image" content="https://perlyer.github.io/rsrar/og-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
@@ -391,6 +391,28 @@
     /* Sections */
     section {
       padding: 64px 0 0;
+    }
+
+    section[id] {
+      scroll-margin-top: 76px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      z-index: 100;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-accent);
+      color: var(--text-primary);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .skip-link:focus {
+      left: 16px;
     }
 
     .sec-head {
@@ -984,9 +1006,21 @@
         justify-content: space-between;
       }
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#top" data-i18n="skip_content">Skip to main content</a>
   <header class="site-header">
     <div class="wrap nav-inner">
       <a class="brand" href="#top" aria-label="rsrar home">
@@ -1067,10 +1101,10 @@
         </div>
 
         <div class="tour-tabs" role="tablist" aria-label="Visual tour">
-          <button type="button" class="tour-tab" role="tab" id="tab-explorer" aria-selected="true" aria-controls="tour-panel" data-slide="explorer" data-i18n="tab_explorer">Explorer &amp; Quick Look</button>
-          <button type="button" class="tour-tab" role="tab" id="tab-queue" aria-selected="false" aria-controls="tour-panel" data-slide="queue" data-i18n="tab_queue">"RSRQ" Queue Telemetry</button>
-          <button type="button" class="tour-tab" role="tab" id="tab-vault" aria-selected="false" aria-controls="tour-panel" data-slide="vault" data-i18n="tab_vault">.rsrar AEAD Vaults</button>
-          <button type="button" class="tour-tab" role="tab" id="tab-settings" aria-selected="false" aria-controls="tour-panel" data-slide="settings" data-i18n="tab_settings">Sandbox &amp; OS Integration</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-explorer" tabindex="0" aria-selected="true" aria-controls="tour-panel" data-slide="explorer" data-i18n="tab_explorer">Explorer &amp; Quick Look</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-queue" tabindex="-1" aria-selected="false" aria-controls="tour-panel" data-slide="queue" data-i18n="tab_queue">"RSRQ" Queue Telemetry</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-vault" tabindex="-1" aria-selected="false" aria-controls="tour-panel" data-slide="vault" data-i18n="tab_vault">.rsrar AEAD Vaults</button>
+          <button type="button" class="tour-tab" role="tab" id="tab-settings" tabindex="-1" aria-selected="false" aria-controls="tour-panel" data-slide="settings" data-i18n="tab_settings">Sandbox &amp; OS Integration</button>
         </div>
 
         <div class="tour-panel" id="tour-panel" role="tabpanel" aria-labelledby="tab-explorer">
@@ -1118,7 +1152,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             </div>
             <h3 data-i18n="f3_t">OS-Jailed RAR Sandbox</h3>
-            <p data-i18n-html="f3_d">RAR4/5/7 decoding runs out-of-process in <code>rsrar-worker</code>, which self-jails via <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong>, or <strong>Windows AppContainer</strong> before reading byte zero.</p>
+            <p data-i18n-html="f3_d">RAR4/5/7 decoding runs out-of-process in <code>rsrar-worker</code>, which applies <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong>, or <strong>Windows JobObject limits</strong> before reading byte zero.</p>
           </article>
 
           <article class="card">
@@ -1134,7 +1168,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8Zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
             </div>
             <h3 data-i18n="f5_t">.rsrar STREAM AEAD Vault</h3>
-            <p data-i18n-html="f5_d">Chunked <code>ChaCha20-Poly1305</code> or <code>AES-256-GCM</code> with <code>Argon2id</code> (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile, full header encryption, <code>Zeroizing</code> + <code>mlock</code>, and OS Keychain integration.</p>
+            <p data-i18n-html="f5_d">Chunked <code>ChaCha20-Poly1305</code> or <code>AES-256-GCM</code> with <code>Argon2id</code> (256 MiB, t=3, p=4), keyed BLAKE3 KDF, optional BLAKE3 2FA keyfile, full header encryption, <code>Zeroizing</code> + <code>mlock</code>, and OS Keychain integration.</p>
           </article>
 
           <article class="card">
@@ -1201,7 +1235,7 @@
               <span class="ext">.squashfs</span>
               <span class="ext">.AppImage</span>
             </div>
-            <p class="fmt-note" data-i18n="fmt_ro_note">RAR runs through pure-Rust rar-rs strictly inside the OS-jailed rsrar-worker process, with an optional bridge to a user-installed external unrar/rar binary.</p>
+            <p class="fmt-note" data-i18n="fmt_ro_note">RAR runs through pure-Rust rar-rs strictly inside the OS-jailed rsrar-worker process, with diagnostic-only discovery of any user-installed external unrar/rar binary.</p>
           </div>
         </div>
       </div>
@@ -1212,7 +1246,7 @@
         <div class="sec-head">
           <div class="sec-eyebrow" data-i18n="cli_eyebrow">CLI Quickstart</div>
           <h2 data-i18n="cli_title">Scriptable rsrar &amp; short rr alias</h2>
-          <p data-i18n="cli_sub">1:1 parity with the desktop UI via CommandSerializer, NDJSON event streaming, and standardized exit codes.</p>
+          <p data-i18n="cli_sub">1:1 parity with the desktop UI via rsrar_cli::serializer, --ndjson streaming, --json summary output, and standardized exit codes.</p>
         </div>
 
         <div class="terminal">
@@ -1306,7 +1340,7 @@ printf '%s\n' "$VAULT_SECRET" \
         </div>
 
         <p class="checksum-row">
-          <span data-i18n="checksum_pre">SHA-256 / BLAKE3 checksums and Ed25519 <code>.sig</code> files are published on</span>
+          <span data-i18n-html="checksum_pre">SHA-256 / BLAKE3 checksums and Ed25519 <code>.sig</code> files are published on</span>
           <a href="https://github.com/perlyer/rsrar/releases/latest" rel="noopener">GitHub Releases (v0.1.2)</a>.
         </p>
       </div>
@@ -1326,7 +1360,7 @@ printf '%s\n' "$VAULT_SECRET" \
           </details>
           <details>
             <summary data-i18n="q2">How does the isolated RAR sandbox work?</summary>
-            <p data-i18n="a2">RAR4/RAR5/RAR7 archives are decoded in a separate rsrar-worker binary that talks over postcard RPC. Before reading the first archive byte, it applies OS self-jail restrictions: Seatbelt on macOS, Landlock + seccomp-bpf on Linux, and AppContainer + JobObject on Windows.</p>
+            <p data-i18n="a2">RAR4/RAR5/RAR7 archives are decoded in a separate rsrar-worker binary that talks over postcard RPC. Before reading the first archive byte, it applies OS isolation: Seatbelt on macOS, Landlock + seccomp-bpf on Linux, and JobObject limits on Windows.</p>
           </details>
           <details>
             <summary data-i18n="q3">Why does macOS show a Gatekeeper warning on first launch?</summary>
@@ -1334,11 +1368,11 @@ printf '%s\n' "$VAULT_SECRET" \
           </details>
           <details>
             <summary data-i18n="q4">How is .rsrar STREAM AEAD different from ZIP or 7z encryption?</summary>
-            <p data-i18n="a4">.rsrar v1 uses chunked authenticated encryption (ChaCha20-Poly1305 or AES-256-GCM) with Argon2id (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile binding, full header/filename encryption, and mlock/VirtualLock secret hygiene — rejecting tampered chunks immediately.</p>
+            <p data-i18n="a4">.rsrar v1 uses chunked authenticated encryption (ChaCha20-Poly1305 or AES-256-GCM) with Argon2id (256 MiB, t=3, p=4), keyed BLAKE3 subkey derivation, optional BLAKE3 2FA keyfile binding, full header/filename encryption, and mlock secret hygiene — rejecting tampered chunks immediately.</p>
           </details>
           <details>
             <summary data-i18n="q5">Can I automate rsrar in CI pipelines and shell scripts?</summary>
-            <p data-i18n="a5">Yes. Both rsrar and the short rr alias support --json NDJSON event streaming, standardized exit codes (0–7, 130), shell completions, and secret input strictly via TTY prompt, --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD (never plaintext --password flags).</p>
+            <p data-i18n="a5">Yes. Both rsrar and the short rr alias support --ndjson event streaming, --json summary output, standardized exit codes (0–7, 130), shell completions, and secret input strictly via TTY prompt, --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD (never plaintext --password flags).</p>
           </details>
         </div>
       </div>
@@ -1384,7 +1418,7 @@ printf '%s\n' "$VAULT_SECRET" \
           altRu: "Диалог создания архива и зашифрованного сейфа .rsrar",
           titleEn: ".rsrar AEAD Vaults",
           titleRu: "Сейфы .rsrar AEAD",
-          descEn: "One-click presets, live RAM estimator, Smart Compression (auto-Store for high-entropy media), .gitignore filtering, and exact 1:1 CommandSerializer CLI preview.",
+          descEn: "One-click presets, live RAM estimator, Smart Compression (auto-Store for high-entropy media), .gitignore filtering, and exact 1:1 rsrar_cli::serializer CLI preview.",
           descRu: "Пресеты в один клик, оценка потребления ОЗУ, Smart Compression (авто-Store для медиа), учёт .gitignore и точный предпросмотр CLI-команды."
         },
         settings: {
@@ -1400,6 +1434,7 @@ printf '%s\n' "$VAULT_SECRET" \
 
       var i18n = {
         en: {
+          skip_content: "Skip to main content",
           nav_features: "Features",
           nav_tour: "Tour",
           nav_formats: "Formats",
@@ -1429,11 +1464,11 @@ printf '%s\n' "$VAULT_SECRET" \
           f2_t: "Zip-Bomb Defense & MOTW",
           f2_d: 'Overlapping-extent detection (<code>zbsm.zip</code>), 1000:1 dynamic ratio ceilings after 64 MiB, free-space reserves, and atomic Mark-of-the-Web / <code>com.apple.quarantine</code> stamping before <code>chmod</code> and <code>rename</code>.',
           f3_t: "OS-Jailed RAR Sandbox",
-          f3_d: 'RAR4/5/7 decoding runs out-of-process in <code>rsrar-worker</code>, which self-jails via <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong>, or <strong>Windows AppContainer</strong> before reading byte zero.',
+          f3_d: 'RAR4/5/7 decoding runs out-of-process in <code>rsrar-worker</code>, which applies <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong>, or <strong>Windows JobObject limits</strong> before reading byte zero.',
           f4_t: "2M+ Entry 48B SoA VFS",
           f4_d: 'Flat Structure-of-Arrays arena with parallel <code>rayon</code> sorting and cascade charset detection (UTF-8, CP866, Windows-1251, Shift-JIS, GBK). Only visible rows stream via binary <code>"RSRV"</code> frames.',
           f5_t: ".rsrar STREAM AEAD Vault",
-          f5_d: 'Chunked <code>ChaCha20-Poly1305</code> or <code>AES-256-GCM</code> with <code>Argon2id</code> (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile, full header encryption, <code>Zeroizing</code> + <code>mlock</code>, and OS Keychain integration.',
+          f5_d: 'Chunked <code>ChaCha20-Poly1305</code> or <code>AES-256-GCM</code> with <code>Argon2id</code> (256 MiB, t=3, p=4), keyed BLAKE3 KDF, optional BLAKE3 2FA keyfile, full header encryption, <code>Zeroizing</code> + <code>mlock</code>, and OS Keychain integration.',
           f6_t: "Remote HTTP & S3 Byte-Range",
           f6_d: 'Browse, search, preview, and extract single files from multi-gigabyte remote <code>.zip</code> archives over HTTP/HTTPS Byte-Range and S3 SigV4 with sparse page caching and ETag mutation checks.',
           fmt_eyebrow: "Formats",
@@ -1444,10 +1479,10 @@ printf '%s\n' "$VAULT_SECRET" \
           fmt_rw_note: "Zstd, LZMA/LZMA2 (7z AES-256 + encrypted headers), Deflate (zlib-rs), BZip2, LZ4, Brotli, WinZip AE-2, and .rsrar v1 STREAM AEAD.",
           fmt_ro_t: "Read-Only & Sandboxed",
           fmt_ro_tag: "Inspect & Extract",
-          fmt_ro_note: "RAR runs through pure-Rust rar-rs strictly inside the OS-jailed rsrar-worker process, with an optional bridge to a user-installed external unrar/rar binary.",
+          fmt_ro_note: "RAR runs through pure-Rust rar-rs strictly inside the OS-jailed rsrar-worker process, with diagnostic-only discovery of any user-installed external unrar/rar binary.",
           cli_eyebrow: "CLI Quickstart",
           cli_title: "Scriptable rsrar & short rr alias",
-          cli_sub: "1:1 parity with the desktop UI via CommandSerializer, NDJSON event streaming, and standardized exit codes.",
+          cli_sub: "1:1 parity with the desktop UI via rsrar_cli::serializer, --ndjson streaming, --json summary output, and standardized exit codes.",
           copy_btn: "Copy",
           copied_btn: "Copied",
           dl_eyebrow: "Download · v0.1.2",
@@ -1455,19 +1490,19 @@ printf '%s\n' "$VAULT_SECRET" \
           dl_sub: "Prebuilt desktop installers and standalone CLI binaries verified with SHA-256, BLAKE3, and Ed25519 minisign signatures.",
           dl_win_btn: "Setup (.exe)",
           gk_note: '<strong>macOS Gatekeeper (ad-hoc signed open-source build):</strong> After dragging <code>rsrar.app</code> into <code>/Applications</code>, clear the browser quarantine attribute once if macOS says it cannot be opened:',
-          checksum_pre: "SHA-256 / BLAKE3 checksums and Ed25519 .sig files are published on",
+          checksum_pre: "SHA-256 / BLAKE3 checksums and Ed25519 <code>.sig</code> files are published on",
           faq_eyebrow: "FAQ",
           faq_title: "Frequently asked questions",
           q1: "Why 100% Pure Rust instead of C/C++ libraries like libarchive or unrar?",
           a1: "Archive parsers routinely process untrusted files from the internet. Eliminating C/C++ -sys bindings removes entire classes of memory-corruption bugs, simplifies reproducible cross-compilation, and keeps licensing strictly MIT OR Apache-2.0.",
           q2: "How does the isolated RAR sandbox work?",
-          a2: "RAR4/RAR5/RAR7 archives are decoded in a separate rsrar-worker binary that talks over postcard RPC. Before reading the first archive byte, it applies OS self-jail restrictions: Seatbelt on macOS, Landlock + seccomp-bpf on Linux, and AppContainer + JobObject on Windows.",
+          a2: "RAR4/RAR5/RAR7 archives are decoded in a separate rsrar-worker binary that talks over postcard RPC. Before reading the first archive byte, it applies OS isolation: Seatbelt on macOS, Landlock + seccomp-bpf on Linux, and JobObject limits on Windows.",
           q3: "Why does macOS show a Gatekeeper warning on first launch?",
           a3: "Open-source builds are currently ad-hoc signed without a paid Apple Developer ID notarization certificate. Drag rsrar.app to /Applications and run xattr -cr /Applications/rsrar.app once to remove the quarantine flag.",
           q4: "How is .rsrar STREAM AEAD different from ZIP or 7z encryption?",
-          a4: ".rsrar v1 uses chunked authenticated encryption (ChaCha20-Poly1305 or AES-256-GCM) with Argon2id (256 MiB, t=3, p=4), optional BLAKE3 2FA keyfile binding, full header/filename encryption, and mlock/VirtualLock secret hygiene — rejecting tampered chunks immediately.",
+          a4: ".rsrar v1 uses chunked authenticated encryption (ChaCha20-Poly1305 or AES-256-GCM) with Argon2id (256 MiB, t=3, p=4), keyed BLAKE3 subkey derivation, optional BLAKE3 2FA keyfile binding, full header/filename encryption, and mlock secret hygiene — rejecting tampered chunks immediately.",
           q5: "Can I automate rsrar in CI pipelines and shell scripts?",
-          a5: "Yes. Both rsrar and the short rr alias support --json NDJSON event streaming, standardized exit codes (0–7, 130), shell completions, and secret input strictly via TTY prompt, --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD (never plaintext --password flags).",
+          a5: "Yes. Both rsrar and the short rr alias support --ndjson event streaming, --json summary output, standardized exit codes (0–7, 130), shell completions, and secret input strictly via TTY prompt, --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD (never plaintext --password flags).",
           footer_built: "Built by",
           footer_releases: "Releases",
           footer_security: "Security",
@@ -1479,6 +1514,7 @@ printf '%s\n' "$VAULT_SECRET" \
           dl_linux_smart: "Download for Linux AppImage (v0.1.2)"
         },
         ru: {
+          skip_content: "Перейти к основному содержимому",
           nav_features: "Возможности",
           nav_tour: "Обзор",
           nav_formats: "Форматы",
@@ -1508,11 +1544,11 @@ printf '%s\n' "$VAULT_SECRET" \
           f2_t: "Защита от Zip-бомб и MOTW",
           f2_d: 'Детектор перекрывающихся экстентов (<code>zbsm.zip</code>), лимит коэффициента сжатия 1000:1 после 64 МиБ, резерв свободного места и атомарная запись карантина MOTW / <code>com.apple.quarantine</code> до <code>chmod</code> и <code>rename</code>.',
           f3_t: "Изолированная песочница RAR",
-          f3_d: 'Архивы RAR4/5/7 читаются в отдельном процессе <code>rsrar-worker</code>, который самоизолируется через <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong> или <strong>Windows AppContainer</strong> до чтения первого байта.',
+          f3_d: 'Архивы RAR4/5/7 читаются в отдельном процессе <code>rsrar-worker</code>, который применяет <strong>macOS Seatbelt</strong>, <strong>Linux Landlock + seccomp-bpf</strong> или <strong>лимиты Windows JobObject</strong> до чтения первого байта.',
           f4_t: "VFS на 2M+ записей (48Б SoA)",
           f4_d: 'Плоская арена Structure-of-Arrays с параллельной сортировкой <code>rayon</code> и автоопределением кодировок (UTF-8, CP866, Windows-1251, Shift-JIS, GBK). В UI передаются только видимые строки бинарными кадрами <code>"RSRV"</code>.',
           f5_t: "Сейф .rsrar STREAM AEAD",
-          f5_d: 'Потоковое шифрование <code>ChaCha20-Poly1305</code> / <code>AES-256-GCM</code> с <code>Argon2id</code> (256 МиБ, t=3, p=4), опциональным 2FA ключ-файлом BLAKE3, шифрованием заголовков, <code>Zeroizing</code> + <code>mlock</code> и связкой ключей ОС.',
+          f5_d: 'Потоковое шифрование <code>ChaCha20-Poly1305</code> / <code>AES-256-GCM</code> с <code>Argon2id</code> (256 МиБ, t=3, p=4), ключевым KDF BLAKE3, опциональным 2FA ключ-файлом BLAKE3, шифрованием заголовков, <code>Zeroizing</code> + <code>mlock</code> и связкой ключей ОС.',
           f6_t: "Удалённые архивы HTTP / S3",
           f6_d: 'Просмотр, поиск, превью и извлечение отдельных файлов из многогигабайтных удалённых <code>.zip</code> по HTTP/HTTPS Byte-Range и S3 SigV4 со страничным кэшем и проверкой ETag.',
           fmt_eyebrow: "Форматы",
@@ -1523,10 +1559,10 @@ printf '%s\n' "$VAULT_SECRET" \
           fmt_rw_note: "Zstd, LZMA/LZMA2 (7z AES-256 + шифрование заголовков), Deflate (zlib-rs), BZip2, LZ4, Brotli, WinZip AE-2 и .rsrar v1 STREAM AEAD.",
           fmt_ro_t: "Только чтение и песочница",
           fmt_ro_tag: "Просмотр и распаковка",
-          fmt_ro_note: "RAR читается через pure-Rust rar-rs строго внутри изолированного rsrar-worker, плюс опциональный мост к внешнему unrar/rar, если он установлен.",
+          fmt_ro_note: "RAR читается через pure-Rust rar-rs строго внутри изолированного rsrar-worker, а обнаружение внешнего unrar/rar используется только для диагностики.",
           cli_eyebrow: "Быстрый старт CLI",
           cli_title: "Скриптовый rsrar и короткий алиас rr",
-          cli_sub: "Полный паритет с GUI через CommandSerializer, вывод событий в NDJSON и стандартизованные коды возврата.",
+          cli_sub: "Полный паритет с GUI через rsrar_cli::serializer, потоковый --ndjson, сводку --json и стандартизованные коды возврата.",
           copy_btn: "Копировать",
           copied_btn: "Скопировано",
           dl_eyebrow: "Загрузка · v0.1.2",
@@ -1534,19 +1570,19 @@ printf '%s\n' "$VAULT_SECRET" \
           dl_sub: "Готовые установщики и консольные бинарники с контрольными суммами SHA-256, BLAKE3 и подписями Ed25519 minisign.",
           dl_win_btn: "Setup (.exe)",
           gk_note: '<strong>macOS Gatekeeper (ad-hoc подпись open-source сборки):</strong> после переноса <code>rsrar.app</code> в <code>/Applications</code> один раз снимите флаг карантина, если macOS не даёт открыть приложение:',
-          checksum_pre: "Контрольные суммы SHA-256 / BLAKE3 и подписи Ed25519 .sig опубликованы на",
+          checksum_pre: "Контрольные суммы SHA-256 / BLAKE3 и подписи Ed25519 <code>.sig</code> опубликованы на",
           faq_eyebrow: "Вопросы и ответы",
           faq_title: "Частые вопросы",
           q1: "Почему 100% чистый Rust вместо C/C++ библиотек вроде libarchive или unrar?",
           a1: "Архиваторы постоянно разбирают недоверенные файлы из интернета. Отказ от C/C++ -sys зависимостей убирает целые классы уязвимостей памяти, упрощает кросс-компиляцию и сохраняет чистую лицензию MIT OR Apache-2.0.",
           q2: "Как устроена изолированная песочница для RAR?",
-          a2: "Архивы RAR4/RAR5/RAR7 декодируются в отдельном процессе rsrar-worker по протоколу postcard RPC. До чтения первого байта архива включается самоизоляция ОС: Seatbelt на macOS, Landlock + seccomp-bpf на Linux и AppContainer + JobObject на Windows.",
+          a2: "Архивы RAR4/RAR5/RAR7 декодируются в отдельном процессе rsrar-worker по протоколу postcard RPC. До чтения первого байта архива включается изоляция ОС: Seatbelt на macOS, Landlock + seccomp-bpf на Linux и лимиты JobObject на Windows.",
           q3: "Почему macOS показывает предупреждение Gatekeeper при первом запуске?",
           a3: "Open-source сборки сейчас подписываются ad-hoc подписью без платного сертификата нотаризации Apple Developer ID. Перетащите rsrar.app в /Applications и выполните xattr -cr /Applications/rsrar.app один раз.",
           q4: "Чем .rsrar STREAM AEAD лучше шифрования ZIP или 7z?",
-          a4: ".rsrar v1 использует чанковое аутентифицированное шифрование (ChaCha20-Poly1305 или AES-256-GCM) с Argon2id (256 МиБ, t=3, p=4), опциональным 2FA ключ-файлом BLAKE3, полным шифрованием имён/заголовков и защитой памяти mlock/VirtualLock — любая подмена блока мгновенно отклоняется.",
+          a4: ".rsrar v1 использует чанковое аутентифицированное шифрование (ChaCha20-Poly1305 или AES-256-GCM) с Argon2id (256 МиБ, t=3, p=4), ключевой деривацией BLAKE3, опциональным 2FA ключ-файлом BLAKE3, полным шифрованием имён/заголовков и защитой памяти mlock — любая подмена блока мгновенно отклоняется.",
           q5: "Можно ли использовать rsrar в CI и скриптах?",
-          a5: "Да. И rsrar, и короткий алиас rr поддерживают NDJSON (--json), стандартизованные коды возврата (0–7, 130), автодополнение оболочек и ввод паролей только через TTY, --password-stdin, --password-fd, --password-file или RSRAR_PASSWORD (флаг --password в открытом виде запрещён).",
+          a5: "Да. И rsrar, и короткий алиас rr поддерживают потоковый NDJSON (--ndjson), JSON-сводку (--json), стандартизованные коды возврата (0–7, 130), автодополнение оболочек и ввод паролей только через TTY, --password-stdin, --password-fd, --password-file или RSRAR_PASSWORD (флаг --password в открытом виде запрещён).",
           footer_built: "Сделал",
           footer_releases: "Релизы",
           footer_security: "Безопасность",
@@ -1614,7 +1650,9 @@ printf '%s\n' "$VAULT_SECRET" \
         d.textContent = currentLang === "ru" ? s.descRu : s.descEn;
         panel.setAttribute("aria-labelledby", "tab-" + id);
         document.querySelectorAll(".tour-tab").forEach(function (btn) {
-          btn.setAttribute("aria-selected", btn.getAttribute("data-slide") === id ? "true" : "false");
+          var active = btn.getAttribute("data-slide") === id;
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.setAttribute("tabindex", active ? "0" : "-1");
         });
       }
 
@@ -1653,9 +1691,23 @@ printf '%s\n' "$VAULT_SECRET" \
         });
       });
 
-      document.querySelectorAll(".tour-tab").forEach(function (btn) {
+      var tourTabs = Array.prototype.slice.call(document.querySelectorAll(".tour-tab"));
+      tourTabs.forEach(function (btn, idx) {
         btn.addEventListener("click", function () {
           applySlide(btn.getAttribute("data-slide"));
+        });
+        btn.addEventListener("keydown", function (e) {
+          var next = -1;
+          if (e.key === "ArrowRight") next = (idx + 1) % tourTabs.length;
+          else if (e.key === "ArrowLeft") next = (idx - 1 + tourTabs.length) % tourTabs.length;
+          else if (e.key === "Home") next = 0;
+          else if (e.key === "End") next = tourTabs.length - 1;
+          if (next >= 0) {
+            e.preventDefault();
+            var target = tourTabs[next];
+            applySlide(target.getAttribute("data-slide"));
+            target.focus();
+          }
         });
       });
 

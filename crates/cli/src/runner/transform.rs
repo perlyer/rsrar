@@ -29,8 +29,10 @@ pub(super) fn cmd_convert(
             inp,
             out_dir,
             target_fmt,
+            None,
             env_pw,
             None,
+            false,
             args.trash_source,
             &rsrar_core::NullProgressSink,
             cancel,
@@ -48,10 +50,20 @@ pub(super) fn cmd_diff(
     env_pw: Option<SecretPassword>,
     cancel: &CancelToken,
 ) -> Result<ExitCode, CoreError> {
-    let (backend_a, hint_a, _) = open_source_backend(&args.archive_a.to_string_lossy())?;
-    let reader_a = open_archive(backend_a, hint_a.as_deref(), env_pw.clone(), None)?;
-    let (backend_b, hint_b, _) = open_source_backend(&args.archive_b.to_string_lossy())?;
-    let reader_b = open_archive(backend_b, hint_b.as_deref(), env_pw, None)?;
+    let opened_a = open_source_backend(&args.archive_a.to_string_lossy())?;
+    let reader_a = open_archive(
+        opened_a.backend,
+        opened_a.open_hint.as_deref(),
+        env_pw.clone(),
+        None,
+    )?;
+    let opened_b = open_source_backend(&args.archive_b.to_string_lossy())?;
+    let reader_b = open_archive(
+        opened_b.backend,
+        opened_b.open_hint.as_deref(),
+        env_pw,
+        None,
+    )?;
     let report = diff_archive_readers(&*reader_a, &*reader_b, args.deep, cancel)?;
 
     if cli.json {

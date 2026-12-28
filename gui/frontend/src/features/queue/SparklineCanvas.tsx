@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 
 export interface SparklineCanvasProps {
   speeds: number[];
@@ -9,8 +9,17 @@ export interface SparklineCanvasProps {
 export function SparklineCanvas(props: SparklineCanvasProps) {
   let canvasRef: HTMLCanvasElement | undefined;
   const [hoverIdx, setHoverIdx] = createSignal<number | null>(null);
+  const [themeTick, setThemeTick] = createSignal(0);
+
+  onMount(() => {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+    const mo = new MutationObserver(() => setThemeTick((t) => t + 1));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    onCleanup(() => mo.disconnect());
+  });
 
   createEffect(() => {
+    void themeTick();
     const canvas = canvasRef;
     if (!canvas) return;
     const w = props.width ?? 220;

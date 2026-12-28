@@ -1,4 +1,5 @@
 import { Show, createSignal } from "solid-js";
+import { basename } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { LockIcon } from "../../ui/icons";
 import { Badge, Button, Dialog, Field } from "../../ui/primitives";
@@ -14,7 +15,7 @@ export function PasswordPromptDialog(props: PasswordPromptDialogProps) {
   const [pw, setPw] = createSignal("");
   const [saveToVault, setSaveToVault] = createSignal(false);
 
-  const fileName = () => props.source.split(/[/\\]/).pop() || props.source;
+  const fileName = () => basename(props.source);
 
   const submit = () => {
     const val = pw();

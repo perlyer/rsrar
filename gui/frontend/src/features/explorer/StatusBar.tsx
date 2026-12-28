@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { SessionMeta } from "../../ipc/client";
 import { ENCODINGS, formatBytes } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
@@ -53,7 +53,7 @@ export function StatusBar(props: StatusBarProps) {
                 value={s().activeEncoding}
                 onChange={(e) => props.onEncodingChange(e.currentTarget.value)}
               >
-                {ENCODINGS.map(([v, l]) => <option value={v}>{l}</option>)}
+                <For each={ENCODINGS}>{([v, l]) => <option value={v}>{l}</option>}</For>
               </select>
             </>
           )}

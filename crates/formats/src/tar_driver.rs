@@ -3,6 +3,7 @@
 //! `tar::Archive::unpack` is NEVER called anywhere in `rsrar` — all extraction routes
 //! through `rsrar_core::SafeEntrySink`.
 
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 
 use bytes::Bytes;
@@ -91,13 +92,15 @@ pub fn extract_tar_stream<R: Read>(
     cancel: &CancelToken,
 ) -> Result<ExtractionReport, CoreError> {
     progress.on_phase_change(OperationPhase::Extracting);
+    let wanted: Option<HashSet<u32>> =
+        (!indices.is_empty()).then(|| indices.iter().copied().collect());
     let mut archive = tar::Archive::new(reader);
     let mut idx = 0u32;
 
     for item in archive.entries()? {
         cancel.check_or_wait()?;
         let mut entry = item?;
-        let selected = indices.is_empty() || indices.contains(&idx);
+        let selected = wanted.as_ref().is_none_or(|s| s.contains(&idx));
         if selected {
             let raw_path_bytes = entry.path_bytes().to_vec();
             let decoded = String::from_utf8_lossy(&raw_path_bytes).into_owned();

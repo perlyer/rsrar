@@ -599,3 +599,177 @@ fn multivolume_split_writer_and_repack_roundtrip() {
         assert_eq!(std::fs::read(dest.join("keep.txt")).unwrap(), b"stay");
     }
 }
+
+struct CancellingReader {
+    token: CancelToken,
+}
+
+impl std::io::Read for CancellingReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.token.cancel();
+        buf[0] = 0;
+        Ok(1)
+    }
+}
+
+#[test]
+fn sevenz_roundtrips_symlinks_force_store_and_cancellation() {
+    use rsrar_core::{EntryKind, LocalFileBackend};
+
+    let td = tempfile::tempdir().unwrap();
+    let arc_path = td.path().join("sym_store.7z");
+    let cancel = CancelToken::new();
+
+    // High-entropy payload for `force_store = true` (stored via COPY instead of LZMA2).
+    let mut state = 0x1234_5678_9ABC_DEF0u64;
+    let mut media = Vec::with_capacity(4096);
+    for _ in 0..512 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z ^= z >> 31;
+        media.extend_from_slice(&z.to_le_bytes());
+    }
+
+    {
+        let file = std::fs::File::create(&arc_path).unwrap();
+        let mut writer = create_archive(
+            file,
+            &CreateArchiveParams {
+                format: ArchiveFormatId::SevenZ,
+                method: None,
+                level: Some(5),
+                password: None,
+                keyfile: None,
+                encrypt_headers: false,
+                argon2: Argon2Params::default(),
+            },
+        )
+        .unwrap();
+        writer
+            .add_entry(
+                WriteEntryMeta {
+                    archive_path: "dir/target.txt".to_owned(),
+                    is_dir: false,
+                    size_hint: Some(11),
+                    mtime_unix_sec: None,
+                    unix_mode: Some(0o644),
+                    symlink_target: None,
+                    force_store: false,
+                },
+                &mut &b"hello world"[..],
+                &NullProgressSink,
+                &cancel,
+            )
+            .unwrap();
+        writer
+            .add_entry(
+                WriteEntryMeta {
+                    archive_path: "dir/media.bin".to_owned(),
+                    is_dir: false,
+                    size_hint: Some(media.len() as u64),
+                    mtime_unix_sec: None,
+                    unix_mode: Some(0o644),
+                    symlink_target: None,
+                    force_store: true,
+                },
+                &mut &media[..],
+                &NullProgressSink,
+                &cancel,
+            )
+            .unwrap();
+        writer
+            .add_entry(
+                WriteEntryMeta {
+                    archive_path: "dir/link.txt".to_owned(),
+                    is_dir: false,
+                    size_hint: Some(0),
+                    mtime_unix_sec: None,
+                    unix_mode: Some(0o120_777),
+                    symlink_target: Some("target.txt".to_owned()),
+                    force_store: false,
+                },
+                &mut &[][..],
+                &NullProgressSink,
+                &cancel,
+            )
+            .unwrap();
+        writer.finish(&cancel).unwrap();
+    }
+
+    let backend = Arc::new(LocalFileBackend::open(&arc_path).unwrap());
+    let reader = open_archive(backend, Some(&arc_path), None, None).unwrap();
+    let mut scanned = Vec::new();
+    reader
+        .scan_entries(
+            &mut |e| {
+                scanned.push(e);
+                Ok(())
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert!(
+        scanned
+            .iter()
+            .any(|e| e.raw_path.as_ref() == b"dir/link.txt"
+                && matches!(e.kind, EntryKind::Symlink { .. }))
+    );
+
+    let out_dir = td.path().join("extracted");
+    let sink = CapStdExtractionSink::new(&out_dir, ExtractionOptions::default()).unwrap();
+    let report = reader
+        .extract_entries(&[], &sink, &NullProgressSink, &cancel)
+        .unwrap();
+    assert_eq!(report.files_extracted, 2);
+    assert_eq!(
+        std::fs::read(out_dir.join("dir/target.txt")).unwrap(),
+        b"hello world"
+    );
+    assert_eq!(std::fs::read(out_dir.join("dir/media.bin")).unwrap(), media);
+    #[cfg(unix)]
+    {
+        let link_path = out_dir.join("dir/link.txt");
+        assert!(std::fs::symlink_metadata(&link_path).unwrap().is_symlink());
+        assert_eq!(
+            std::fs::read_link(&link_path).unwrap(),
+            std::path::PathBuf::from("target.txt")
+        );
+    }
+
+    // Mid-stream cancellation during 7z creation must return CoreError::Cancelled.
+    let cancel_token = CancelToken::new();
+    let cancel_path = td.path().join("cancelled.7z");
+    let mut cancel_writer = create_archive(
+        std::fs::File::create(&cancel_path).unwrap(),
+        &CreateArchiveParams {
+            format: ArchiveFormatId::SevenZ,
+            method: None,
+            level: Some(1),
+            password: None,
+            keyfile: None,
+            encrypt_headers: false,
+            argon2: Argon2Params::default(),
+        },
+    )
+    .unwrap();
+    let err = cancel_writer
+        .add_entry(
+            WriteEntryMeta {
+                archive_path: "abort.bin".to_owned(),
+                is_dir: false,
+                size_hint: Some(64),
+                mtime_unix_sec: None,
+                unix_mode: Some(0o644),
+                symlink_target: None,
+                force_store: false,
+            },
+            &mut CancellingReader {
+                token: cancel_token.clone(),
+            },
+            &NullProgressSink,
+            &cancel_token,
+        )
+        .unwrap_err();
+    assert!(matches!(err, rsrar_core::CoreError::Cancelled));
+}

@@ -67,6 +67,10 @@ pub struct CliExtractPayload {
     pub trash_source: bool,
     #[serde(default)]
     pub inner_paths: Vec<String>,
+    #[serde(default)]
+    pub session_id: Option<u32>,
+    #[serde(default)]
+    pub node_ids: Vec<u32>,
 }
 
 /// Conflict comparison record shown side-by-side before overwriting existing files.
@@ -84,11 +88,7 @@ pub struct ConflictItemDto {
 pub(crate) fn session_to_dto(session_id: u32, sess: &ArchiveSession) -> SessionMetaDto {
     let total_bytes = sess.backend.len();
     let transferred = sess.backend.bytes_transferred();
-    let saved_pct = if total_bytes > 0 && sess.backend.is_remote() {
-        (total_bytes.saturating_sub(transferred) as f64 / total_bytes as f64) * 100.0
-    } else {
-        0.0
-    };
+    let saved_pct = sess.backend.traffic_saved_pct();
     SessionMetaDto {
         session_id,
         source: sess.source.clone(),

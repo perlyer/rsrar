@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 import {
   type AppSettingsDto,
   type RowDensity,
@@ -6,6 +6,7 @@ import {
   isTauri,
   pickDirectoryDialog,
 } from "../../../ipc/client";
+import { ENCODINGS } from "../../../ipc/formatters";
 import type { LanguageMode } from "../../../ipc/types";
 import { tr } from "../../../stores/i18n";
 import { FolderInputIcon } from "../../../ui/icons";
@@ -98,13 +99,7 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
             onChange={(e) => props.onPatch({ defaultEncoding: e.currentTarget.value })}
           >
             <option value="auto">{tr("Auto-detect", "Автоопределение")}</option>
-            <option value="utf-8">UTF-8</option>
-            <option value="cp866">CP866 (DOS)</option>
-            <option value="windows-1251">Windows-1251</option>
-            <option value="windows-1252">Windows-1252</option>
-            <option value="cp437">CP437 (DOS)</option>
-            <option value="shift-jis">Shift-JIS</option>
-            <option value="gbk">GBK</option>
+            <For each={ENCODINGS}>{([v, l]) => <option value={v}>{l}</option>}</For>
           </select>
         </div>
       </section>
@@ -143,8 +138,12 @@ export function GeneralSettingsSection(props: SettingsSectionProps) {
 export function ExtractionSettingsSection(props: SettingsSectionProps) {
   const browseCustomDir = async () => {
     if (!isTauri()) return;
-    const picked = await pickDirectoryDialog();
-    if (picked) props.onPatch({ customExtractDir: picked });
+    try {
+      const picked = await pickDirectoryDialog();
+      if (picked) props.onPatch({ customExtractDir: picked });
+    } catch {
+      // Ignore canceled or unavailable directory dialog.
+    }
   };
 
   return (
@@ -194,6 +193,7 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
               <option value="skip">{tr("Skip", "Пропускать")}</option>
               <option value="rename">{tr("Auto-rename", "Авто-переименование")}</option>
               <option value="newer">{tr("Only newer", "Только новее")}</option>
+              <option value="fail">{tr("Fail on conflict", "Ошибка при конфликте")}</option>
             </select>
           </Field>
         </div>
@@ -215,6 +215,7 @@ export function ExtractionSettingsSection(props: SettingsSectionProps) {
           <div class="ui-input-row">
             <input
               class="ui-input"
+              aria-label={tr("Custom destination folder", "Папка извлечения по умолчанию")}
               value={props.settings.customExtractDir}
               placeholder="~/Downloads"
               onInput={(e) => props.onPatch({ customExtractDir: e.currentTarget.value })}

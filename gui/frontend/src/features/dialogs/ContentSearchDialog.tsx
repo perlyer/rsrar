@@ -13,18 +13,22 @@ export function ContentSearchDialog(props: {
   const [searching, setSearching] = createSignal(false);
   const [searched, setSearched] = createSignal(false);
   const [errMsg, setErrMsg] = createSignal<string | null>(null);
+  let reqSeq = 0;
 
   const run = async () => {
-    if (!isTauri() || !pattern().trim()) return;
+    if (!isTauri() || searching() || !pattern().trim()) return;
+    const seq = ++reqSeq;
     setSearching(true);
     setErrMsg(null);
     try {
-      setHits(await searchInsideContents(props.sessionId, pattern()));
+      const found = await searchInsideContents(props.sessionId, pattern());
+      if (seq !== reqSeq) return;
+      setHits(found);
       setSearched(true);
     } catch (e) {
-      setErrMsg(String(e));
+      if (seq === reqSeq) setErrMsg(String(e));
     } finally {
-      setSearching(false);
+      if (seq === reqSeq) setSearching(false);
     }
   };
 
@@ -37,6 +41,7 @@ export function ContentSearchDialog(props: {
         <input
           class="ui-input"
           autofocus
+          aria-label={tr("Search pattern", "Поисковый запрос")}
           placeholder={tr("Regex or substring…", "Regex или подстрока…")}
           value={pattern()}
           onInput={(e) => setPattern(e.currentTarget.value)}
@@ -59,9 +64,10 @@ export function ContentSearchDialog(props: {
         >
           <For each={hits()}>
             {(h) => (
-              <div
-                class="search-hit"
-                style={{ cursor: props.onSelectHit ? "pointer" : "default" }}
+              <button
+                type="button"
+                class={`search-hit ${props.onSelectHit ? "search-hit--interactive" : ""}`.trim()}
+                disabled={!props.onSelectHit}
                 onClick={() => {
                   if (props.onSelectHit) {
                     props.onSelectHit(h);
@@ -74,7 +80,7 @@ export function ContentSearchDialog(props: {
                   <Badge>{tr(`ln ${h.line_number}`, `стр. ${h.line_number}`)}</Badge>
                 </div>
                 <div class="search-hit-snippet">{h.snippet}</div>
-              </div>
+              </button>
             )}
           </For>
         </Show>

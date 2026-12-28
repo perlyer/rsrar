@@ -7,21 +7,54 @@ use rsrar_core::{
 
 /// Escapes a single argument safely for the target shell dialect.
 pub fn quote_arg(arg: &str, dialect: ShellDialect) -> String {
-    if !arg.is_empty()
+    let is_safe = !arg.is_empty()
         && arg.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '=' | '+')
-        })
-    {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | '/' | ':' | '+')
+                || (c == '=' && dialect != ShellDialect::Cmd)
+        });
+    if is_safe {
         return arg.to_owned();
     }
     match dialect {
         ShellDialect::Posix => format!("'{}'", arg.replace('\'', "'\\''")),
         ShellDialect::PowerShell => format!("'{}'", arg.replace('\'', "''")),
-        ShellDialect::Cmd => {
-            let escaped = arg.replace('%', "%%").replace('"', "\"\"");
-            format!("\"{escaped}\"")
+        ShellDialect::Cmd => quote_cmd_arg(arg),
+    }
+}
+
+fn quote_cmd_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 4);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            // CommandLineToArgvW: double all preceding backslashes and escape the quote.
+            for _ in 0..=(backslashes * 2) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            if ch == '%' {
+                out.push_str("%%");
+            } else {
+                out.push(ch);
+            }
         }
     }
+    // Trailing backslashes before the closing quote must be doubled.
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
 }
 
 /// Formats a byte count into compact human-friendly units (`100M`, `4G`, `64K`).
@@ -88,7 +121,12 @@ pub fn serialize_plan_to_tokens(plan: &OperationPlan) -> Vec<String> {
             t.push("extract".to_owned());
             push_extract_opts(&mut t, options);
             for a in archives {
-                t.push(a.to_string_lossy().into_owned());
+                let s = a.to_string_lossy();
+                if s.starts_with('-') && s != "-" {
+                    t.push(format!("./{s}"));
+                } else {
+                    t.push(s.into_owned());
+                }
             }
             if !inner_paths.is_empty() {
                 t.push("--".to_owned());
@@ -125,7 +163,12 @@ pub fn serialize_plan_to_tokens(plan: &OperationPlan) -> Vec<String> {
                 t.push("--".to_owned());
             }
             for a in archives {
-                t.push(a.to_string_lossy().into_owned());
+                let s = a.to_string_lossy();
+                if s.starts_with('-') && s != "-" {
+                    t.push(format!("./{s}"));
+                } else {
+                    t.push(s.into_owned());
+                }
             }
         }
     }

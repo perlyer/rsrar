@@ -164,14 +164,14 @@ impl CapStdExtractionSink {
     fn ensure_no_symlink_ancestors(
         &self,
         components: &[String],
-        created_symlinks: &HashSet<PathBuf>,
+        known_symlinks: &HashSet<PathBuf>,
         link_display: &str,
         target_display: &str,
     ) -> Result<(), CoreError> {
         let mut prefix = PathBuf::new();
         for seg in components {
             prefix.push(seg);
-            if created_symlinks.contains(&prefix) {
+            if contains_symlink_path(known_symlinks, &prefix) {
                 return Err(SecurityViolation::SymlinkEscape {
                     link_path: link_display.to_owned(),
                     target: target_display.to_owned(),
@@ -195,7 +195,7 @@ impl CapStdExtractionSink {
         &self,
         link_path: &SafeRelativePath,
         target: &str,
-        created_symlinks: &HashSet<PathBuf>,
+        known_symlinks: &HashSet<PathBuf>,
     ) -> bool {
         let mut stack: Vec<String> = link_path
             .split_parent_and_name()
@@ -215,7 +215,7 @@ impl CapStdExtractionSink {
             for s in &stack {
                 prefix.push(s);
             }
-            if created_symlinks.contains(&prefix) {
+            if contains_symlink_path(known_symlinks, &prefix) {
                 return true;
             }
             if let Ok(md) = self.root_dir.symlink_metadata(&prefix)
@@ -443,18 +443,23 @@ impl SafeEntrySink for CapStdExtractionSink {
             drop(guard);
             let _ = self.root_dir.remove_file(&temp_rel);
             self.tx.lock().temp_files.retain(|p| p != &temp_rel);
-            // Preserve CoreError::Security wrapped inside QuotaGuardWriter's io::Error.
+            // Preserve CoreError::Security wrapped inside QuotaGuardWriter's io::Error,
+            // while keeping genuine OS io::Error kind/errno intact.
             if let CoreError::Io(io_err) = err {
-                if let Some(inner) = io_err.into_inner() {
-                    if let Ok(core_err) = inner.downcast::<CoreError>() {
-                        return Err(*core_err);
+                if io_err
+                    .get_ref()
+                    .is_some_and(<dyn std::error::Error + Send + Sync + 'static>::is::<CoreError>)
+                {
+                    let kind = io_err.kind();
+                    if let Some(inner) = io_err.into_inner() {
+                        match inner.downcast::<CoreError>() {
+                            Ok(core_err) => return Err(*core_err),
+                            Err(other) => return Err(CoreError::Io(io::Error::new(kind, other))),
+                        }
                     }
-                    return Err(CoreError::Io(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "write failed",
-                    )));
+                    return Err(CoreError::Io(io::Error::from(kind)));
                 }
-                return Err(CoreError::Io(io::Error::other("write failed")));
+                return Err(CoreError::Io(io_err));
             }
             return Err(err);
         }
@@ -563,8 +568,12 @@ impl SafeEntrySink for CapStdExtractionSink {
             let mut tx = self.tx.lock();
             std::mem::take(&mut tx.pending_links)
         };
-        #[cfg_attr(not(unix), allow(unused_mut))]
-        let mut created_symlinks: HashSet<PathBuf> = HashSet::new();
+        let mut known_symlinks: HashSet<PathBuf> = HashSet::new();
+        for link in &pending {
+            if let PendingLink::Symlink { link_path, .. } = link {
+                insert_symlink_path(&mut known_symlinks, &link_path.to_path_buf());
+            }
+        }
 
         for link in pending {
             match link {
@@ -580,12 +589,12 @@ impl SafeEntrySink for CapStdExtractionSink {
                         if let Some((parent, _)) = link_path.split_parent_and_name() {
                             self.ensure_no_symlink_ancestors(
                                 parent,
-                                &created_symlinks,
+                                &known_symlinks,
                                 &link_path.as_posix(),
                                 &target,
                             )?;
                         }
-                        if self.target_touches_symlink(&link_path, &target, &created_symlinks) {
+                        if self.target_touches_symlink(&link_path, &target, &known_symlinks) {
                             return Err(SecurityViolation::SymlinkEscape {
                                 link_path: link_path.as_posix(),
                                 target,
@@ -608,7 +617,7 @@ impl SafeEntrySink for CapStdExtractionSink {
                     #[cfg(unix)]
                     {
                         self.root_dir.symlink(&target, &link_buf)?;
-                        created_symlinks.insert(link_buf.clone());
+                        insert_symlink_path(&mut known_symlinks, &link_buf);
                         let mut tx = self.tx.lock();
                         tx.created_files.push(link_buf);
                         tx.links_created += 1;
@@ -626,11 +635,12 @@ impl SafeEntrySink for CapStdExtractionSink {
                     link_path,
                     target_path,
                 } => {
+                    let target_buf = target_path.to_path_buf();
                     if !self.options.allow_unsafe_links {
                         if let Some((parent, _)) = link_path.split_parent_and_name() {
                             self.ensure_no_symlink_ancestors(
                                 parent,
-                                &created_symlinks,
+                                &known_symlinks,
                                 &link_path.as_posix(),
                                 &target_path.as_posix(),
                             )?;
@@ -638,13 +648,19 @@ impl SafeEntrySink for CapStdExtractionSink {
                         if let Some((tparent, _)) = target_path.split_parent_and_name() {
                             self.ensure_no_symlink_ancestors(
                                 tparent,
-                                &created_symlinks,
+                                &known_symlinks,
                                 &link_path.as_posix(),
                                 &target_path.as_posix(),
                             )?;
                         }
+                        if contains_symlink_path(&known_symlinks, &target_buf) {
+                            return Err(SecurityViolation::SymlinkEscape {
+                                link_path: link_path.as_posix(),
+                                target: target_path.as_posix(),
+                            }
+                            .into());
+                        }
                     }
-                    let target_buf = target_path.to_path_buf();
                     let Ok(target_md) = self.root_dir.symlink_metadata(&target_buf) else {
                         return Err(SecurityViolation::SymlinkEscape {
                             link_path: link_path.as_posix(),
@@ -717,6 +733,27 @@ impl SafeEntrySink for CapStdExtractionSink {
         }
         tx.pending_links.clear();
     }
+}
+
+fn insert_symlink_path(set: &mut HashSet<PathBuf>, path: &Path) {
+    set.insert(path.to_path_buf());
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        set.insert(PathBuf::from(path.to_string_lossy().to_lowercase()));
+    }
+}
+
+fn contains_symlink_path(set: &HashSet<PathBuf>, path: &Path) -> bool {
+    if set.contains(path) {
+        return true;
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        if set.contains(&PathBuf::from(path.to_string_lossy().to_lowercase())) {
+            return true;
+        }
+    }
+    false
 }
 
 fn system_time_to_unix_ns(st: std::time::SystemTime) -> Option<i128> {
@@ -867,6 +904,44 @@ mod tests {
             err2,
             CoreError::Security(SecurityViolation::SymlinkEscape { .. })
         ));
+
+        // Vector 3 (reverse order): `a/b/escape -> c/../../etc/passwd` BEFORE `a/b/c -> ../..`
+        let td3 = tempfile::tempdir().unwrap();
+        let sink3 = CapStdExtractionSink::new(td3.path(), ExtractionOptions::default()).unwrap();
+        sink3
+            .queue_symlink("a/b/escape", "c/../../etc/passwd")
+            .unwrap();
+        sink3.queue_symlink("a/b/c", "../..").unwrap();
+        let err3 = sink3.finalize_links().unwrap_err();
+        assert!(matches!(
+            err3,
+            CoreError::Security(SecurityViolation::SymlinkEscape { .. })
+        ));
+    }
+
+    #[test]
+    fn write_file_preserves_original_io_error_kind() {
+        struct FailingReader;
+        impl Read for FailingReader {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "synthetic disk/stream error",
+                ))
+            }
+        }
+
+        let td = tempfile::tempdir().unwrap();
+        let sink = CapStdExtractionSink::new(td.path(), ExtractionOptions::default()).unwrap();
+        let entry = make_entry("fail.bin", b"");
+        let err = sink
+            .write_file(&entry, "fail.bin", &mut FailingReader, &CancelToken::new())
+            .unwrap_err();
+        let CoreError::Io(io_err) = err else {
+            unreachable!("expected CoreError::Io(BrokenPipe), got {err:?}");
+        };
+        assert_eq!(io_err.kind(), io::ErrorKind::BrokenPipe);
+        assert!(io_err.to_string().contains("synthetic disk/stream error"));
     }
 
     #[test]

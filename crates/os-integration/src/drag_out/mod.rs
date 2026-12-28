@@ -14,10 +14,9 @@ mod windows;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use rsrar_core::CoreError;
-use uuid::Uuid;
 
 pub use descriptors::{build_cf_hdrop_payload, build_file_group_descriptor_w};
 #[cfg(target_os = "linux")]
@@ -99,44 +98,13 @@ pub fn drag_staging_root() -> PathBuf {
 
 /// Creates a new isolated `0700` staging directory for a single drag session.
 pub fn create_drag_session_dir() -> Result<PathBuf, CoreError> {
-    let dir = drag_staging_root().join(Uuid::new_v4().simple().to_string());
-    std::fs::create_dir_all(&dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
-    Ok(dir)
+    crate::create_private_session_dir(&drag_staging_root())
 }
 
 /// Removes orphaned drag session folders older than `max_age`.
 pub fn sweep_stale_drag_sessions(max_age: Duration) -> usize {
-    let root = drag_staging_root();
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return 0;
-    };
-    let now = SystemTime::now();
-    let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        // Never sweep active or stale FUSE mountpoint directories directly via `remove_dir_all`.
-        if name.to_string_lossy().starts_with("fuse-") {
-            continue;
-        }
-        let path: PathBuf = entry.path();
-        if is_older_than(&path, now, max_age) && std::fs::remove_dir_all(&path).is_ok() {
-            removed += 1;
-        }
-    }
-    removed
-}
-
-fn is_older_than(path: &Path, now: SystemTime, max_age: Duration) -> bool {
-    path.metadata()
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|modified| now.duration_since(modified).ok())
-        .is_some_and(|age| age >= max_age)
+    // Never sweep active or stale FUSE mountpoint directories directly via `remove_dir_all`.
+    crate::sweep_stale_session_dirs(&drag_staging_root(), max_age, Some("fuse-"))
 }
 
 #[cfg(test)]

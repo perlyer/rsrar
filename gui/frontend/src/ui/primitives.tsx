@@ -1,8 +1,52 @@
 /* OpenUI declarative primitive library for SolidJS 1.9 (never destructure props). */
 import { For, type JSX, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { Portal } from "solid-js/web";
 import { MAC_KEY_SYMBOLS, splitKeyCombo } from "../ipc/client";
+import { getUiScale } from "../ipc/formatters";
 import { tr } from "../stores/i18n";
 import { XIcon } from "./icons";
+
+export function useCopyFeedback(): [() => boolean, (text: string) => void] {
+  const [copied, setCopied] = createSignal(false);
+  let timer: number | undefined;
+  onCleanup(() => {
+    if (timer !== undefined) window.clearTimeout(timer);
+  });
+  const copy = (text: string) => {
+    try {
+      void navigator.clipboard?.writeText(text);
+    } catch {
+      // Ignore clipboard failures.
+    }
+    setCopied(true);
+    if (timer !== undefined) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      setCopied(false);
+    }, 1200);
+  };
+  return [copied, copy];
+}
+
+export function clampPopover(
+  el: HTMLElement,
+  x: number,
+  y: number,
+  flipTop?: number,
+): { left: number; top: number } {
+  const s = getUiScale();
+  const vw = window.innerWidth / s;
+  const vh = window.innerHeight / s;
+  const w = el.offsetWidth || 240;
+  const h = el.offsetHeight || 200;
+  const left = Math.max(8, Math.min(vw - w - 8, x));
+  let top = y;
+  if (top + h + 8 > vh) {
+    const alt = (flipTop ?? y) - h;
+    top = alt >= 8 ? alt : Math.max(8, vh - h - 8);
+  }
+  return { left, top };
+}
 
 export interface ButtonProps {
   variant?: "default" | "primary" | "ghost" | "danger";
@@ -10,6 +54,7 @@ export interface ButtonProps {
   disabled?: boolean;
   type?: "button" | "submit";
   title?: string;
+  ariaLabel?: string;
   onClick?: (e: MouseEvent) => void;
   children: JSX.Element;
 }
@@ -26,6 +71,7 @@ export function Button(props: ButtonProps) {
       class={cls()}
       disabled={props.disabled}
       title={props.title}
+      aria-label={props.ariaLabel}
       onClick={(e) => props.onClick?.(e)}
     >
       {props.children}
@@ -194,12 +240,23 @@ export interface DialogProps {
   children: JSX.Element;
 }
 
+const DIALOG_FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function Dialog(props: DialogProps) {
   let dialogRef: HTMLDivElement | undefined;
   let prevFocused: HTMLElement | null = null;
 
   onMount(() => {
     prevFocused = document.activeElement as HTMLElement | null;
+    queueMicrotask(() => {
+      if (!dialogRef) return;
+      const target =
+        dialogRef.querySelector<HTMLElement>("[autofocus]:not([disabled])") ??
+        dialogRef.querySelector<HTMLElement>(DIALOG_FOCUSABLE) ??
+        dialogRef;
+      target.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -208,18 +265,22 @@ export function Dialog(props: DialogProps) {
         return;
       }
       if (e.key === "Tab" && dialogRef) {
-        const focusables = Array.from(
-          dialogRef.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
+        const focusables = Array.from(dialogRef.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialogRef.focus();
+          return;
+        }
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        if (!dialogRef.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && (active === first || active === dialogRef)) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first.focus();
         }
@@ -233,30 +294,33 @@ export function Dialog(props: DialogProps) {
   });
 
   return (
-    <div class="ui-dialog-backdrop" onClick={() => props.onClose()}>
-      <div
-        ref={dialogRef}
-        class="ui-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={props.title}
-        style={props.width ? { width: props.width } : undefined}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div class="ui-dialog-header">
-          <h2 class="ui-dialog-title">{props.title}</h2>
-          <div style={{ display: "flex", "align-items": "center", gap: "6px" }}>
-            <Show when={props.headerExtra}>{props.headerExtra}</Show>
-            <IconButton label={tr("Close", "Закрыть")} size="sm" onClick={() => props.onClose()}>
-              <XIcon size={14} />
-            </IconButton>
+    <Portal>
+      <div class="ui-dialog-backdrop" onClick={() => props.onClose()}>
+        <div
+          ref={dialogRef}
+          tabIndex={-1}
+          class="ui-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label={props.title}
+          style={props.width ? { width: props.width } : undefined}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div class="ui-dialog-header">
+            <h2 class="ui-dialog-title" title={props.title}>{props.title}</h2>
+            <div style={{ display: "flex", "align-items": "center", gap: "6px", "flex-shrink": 0 }}>
+              <Show when={props.headerExtra}>{props.headerExtra}</Show>
+              <IconButton label={tr("Close", "Закрыть")} size="sm" onClick={() => props.onClose()}>
+                <XIcon size={14} />
+              </IconButton>
+            </div>
           </div>
+          <div class={`ui-dialog-body ${props.bodyClass ?? ""}`.trim()}>{props.children}</div>
+          <Show when={props.footer}>
+            <div class="ui-dialog-footer">{props.footer}</div>
+          </Show>
         </div>
-        <div class={`ui-dialog-body ${props.bodyClass ?? ""}`.trim()}>{props.children}</div>
-        <Show when={props.footer}>
-          <div class="ui-dialog-footer">{props.footer}</div>
-        </Show>
       </div>
-    </div>
+    </Portal>
   );
 }

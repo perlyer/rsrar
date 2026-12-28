@@ -159,6 +159,7 @@ impl ArchiveReader for SquashFsArchiveReader {
         let cursor = io::BufReader::new(BackendReadSeek::new(Arc::clone(&self.backend)));
         let fs = backhand::FilesystemReader::from_reader_with_offset(cursor, self.offset)
             .map_err(|e| CoreError::CorruptData(format!("SquashFS parse: {e}")))?;
+        let method = squashfs_codec(&*self.backend, self.offset);
         for (i, node) in fs.files().enumerate() {
             cancel.check_or_wait()?;
             let idx = u32::try_from(i).unwrap_or(u32::MAX);
@@ -192,7 +193,7 @@ impl ArchiveReader for SquashFsArchiveReader {
                         unix_mode: Some(u32::from(node.header.permissions)),
                         win_attrs: None,
                         checksum: None,
-                        method: CompressionMethod::Zstd,
+                        method,
                         is_encrypted: false,
                         solid_block_id: None,
                         header_offset: 0,

@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_SAFE_SCROLL_PX,
   RSRQ_HEADER_LEN,
   RSRQ_MAGIC,
   RSRQ_TASK_FIXED_LEN,
+  decodeQueuePacket,
+} from "../ipc/binaryQueue";
+import {
+  MAX_SAFE_SCROLL_PX,
   RSRV_HEADER_LEN,
   RSRV_MAGIC,
   RSRV_ROW_FIXED_LEN,
   computeScrollMetrics,
-  decodeQueuePacket,
   decodeViewportPacket,
   rowToScrollTop,
   scrollTopToRow,
@@ -79,7 +81,8 @@ function buildRsrvPacket(name: string): ArrayBuffer {
 }
 
 import { IS_MAC, modKey, previewProtocolUrl, splitKeyCombo } from "../ipc/client";
-import { basename } from "../ipc/formatters";
+import { ENCODINGS, basename, describeFileType } from "../ipc/formatters";
+import { ARCHIVE_DROP_RE, classifyPreviewBuffer } from "../ipc/previewHelper";
 import { parseCsv } from "../features/quicklook/HexAndCsvView";
 import { applyLanguageMode, languageMode, locale, tr } from "../stores/i18n";
 
@@ -183,5 +186,36 @@ describe("Shared helpers and CSV parsing", () => {
     const full = buildRsrqPacket();
     const truncated = full.slice(0, RSRQ_HEADER_LEN + RSRQ_TASK_FIXED_LEN + 2);
     expect(decodeQueuePacket(truncated)).toEqual([]);
+  });
+
+  it("exposes all 11 VFS encodings and unified archive/code extension catalogs", () => {
+    const ids = ENCODINGS.map(([id]) => id);
+    expect(ids).toEqual(
+      expect.arrayContaining(["utf-8", "cp866", "windows-1251", "windows-1252", "cp437", "cp850", "cp852", "shift-jis", "gbk", "big5", "euc-kr"]),
+    );
+    for (const sample of ["a.esd", "b.tbz", "c.lzma", "d.cbz", "e.cbr", "f.tar.zst.rsrar"]) {
+      expect(ARCHIVE_DROP_RE.test(sample)).toBe(true);
+    }
+    expect(describeFileType("main.rs", false, false)).toBe("Rust Source");
+    expect(describeFileType("Cargo.toml", false, false)).toBe("TOML Config");
+  });
+
+  it("classifies preview buffers consistently across hex, markdown, json, csv, and text", async () => {
+    const enc = new TextEncoder();
+    const ctx = { sessionId: 1, nodeId: 1, darkMode: true };
+    const hexRes = await classifyPreviewBuffer(new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00]), "bin.elf", ctx);
+    expect(hexRes.mode).toBe("hex");
+    expect(hexRes.hexText).toContain("7f 45 4c 46 00");
+
+    const jsonRes = await classifyPreviewBuffer(enc.encode('{"ok":true}'), "data.json", ctx);
+    expect(jsonRes.mode).toBe("json");
+    expect(jsonRes.jsonData).toEqual({ ok: true });
+
+    const csvRes = await classifyPreviewBuffer(enc.encode("a,b\n1,2"), "table.csv", ctx);
+    expect(csvRes.mode).toBe("csv");
+    expect(csvRes.csvRows).toEqual([["a", "b"], ["1", "2"]]);
+
+    const mdRes = await classifyPreviewBuffer(enc.encode("# Hi"), "readme.md", ctx);
+    expect(mdRes.mode).toBe("markdown");
   });
 });

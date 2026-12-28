@@ -8,8 +8,7 @@ use std::sync::Arc;
 use ignore::WalkBuilder;
 use rsrar_cli::parse_format_flag;
 use rsrar_core::{
-    ArchiveFormatId, CompressOpts, ExtractOpts, IoPriority, OverwritePolicy, ProgressSink,
-    SmartExtractMode,
+    CompressOpts, ExtractOpts, IoPriority, OverwritePolicy, ProgressSink, SmartExtractMode,
 };
 use rsrar_crypto::{Argon2Params, SecretPassword};
 use rsrar_formats::{CreateArchiveParams, create_archive, open_archive};
@@ -20,13 +19,6 @@ use rsrar_scheduler::{
 };
 
 use crate::state::AppState;
-
-const fn requires_password(fmt: ArchiveFormatId) -> bool {
-    matches!(
-        fmt,
-        ArchiveFormatId::RsrarVault | ArchiveFormatId::TarZstdRsrar | ArchiveFormatId::TarGzipRsrar
-    )
-}
 
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 #[tauri::command]
@@ -44,6 +36,7 @@ pub fn task_enqueue_extract(
     let (
         local_path,
         name_hint,
+        volume_paths,
         backend,
         session_pw,
         taint,
@@ -80,6 +73,7 @@ pub fn task_enqueue_extract(
         (
             sess.local_path.clone(),
             sess.name_hint.clone(),
+            sess.volume_paths.clone(),
             Arc::clone(&sess.backend),
             sess.password.clone(),
             sess.taint.clone(),
@@ -137,10 +131,12 @@ pub fn task_enqueue_extract(
     std::thread::spawn(move || {
         let _ = apply_current_thread_io_priority(prio);
         let res: Result<(), rsrar_core::CoreError> = (|| {
-            let reader = open_archive(backend, name_hint.as_deref(), session_pw, None)?;
+            let open_hint = name_hint.as_deref().or(local_path.as_deref());
+            let reader = open_archive(backend, open_hint, session_pw, None)?;
             let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
             let arc_path = name_hint
                 .clone()
+                .or_else(|| local_path.clone())
                 .unwrap_or_else(|| PathBuf::from("archive.zip"));
             let raw_out = expand_user_path(&output_dir);
             let resolved_out = if raw_out.is_relative()
@@ -189,11 +185,12 @@ pub fn task_enqueue_extract(
             } else {
                 None
             };
-            if trash_source
-                && let Some(p) = &local_path
-                && p.symlink_metadata().is_ok()
-            {
-                let _ = rsrar_os_integration::move_to_trash(p);
+            if trash_source {
+                for p in &volume_paths {
+                    if p.symlink_metadata().is_ok() {
+                        let _ = rsrar_os_integration::move_to_trash(p);
+                    }
+                }
             }
             if cfg.open_folder_after_extract
                 && let Some(dest) = dest_dir
@@ -225,7 +222,7 @@ pub fn task_enqueue_compress(
     password: Option<String>,
 ) -> Result<String, String> {
     let fmt = parse_format_flag(&format).ok_or_else(|| format!("unsupported format: {format}"))?;
-    let need_pw = encrypt || requires_password(fmt);
+    let need_pw = encrypt || fmt.requires_password();
     let secret = if need_pw {
         let pw = password
             .filter(|s| !s.is_empty())
@@ -336,7 +333,7 @@ pub fn task_enqueue_test(
     state: tauri::State<'_, AppState>,
     session_id: u32,
 ) -> Result<String, String> {
-    let (local_path, backend, session_pw, total_bytes) = {
+    let (local_path, name_hint, backend, session_pw, total_bytes) = {
         let guard = state.sessions.lock();
         let sess = guard
             .get(&session_id)
@@ -350,14 +347,16 @@ pub fn task_enqueue_test(
             .fold(0u64, |acc, n| acc.saturating_add(n.uncompressed_size));
         (
             sess.local_path.clone(),
+            sess.name_hint.clone(),
             Arc::clone(&sess.backend),
             sess.password.clone(),
             total,
         )
     };
     let ru = super::settings::is_russian_locale(&super::settings::settings_get());
-    let name = local_path
+    let name = name_hint
         .as_deref()
+        .or(local_path.as_deref())
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
         .unwrap_or(if ru { "архива" } else { "archive" });
@@ -375,7 +374,8 @@ pub fn task_enqueue_test(
     std::thread::spawn(move || {
         let _ = apply_current_thread_io_priority(IoPriority::Low);
         let res: Result<(), rsrar_core::CoreError> = (|| {
-            let reader = open_archive(backend, local_path.as_deref(), session_pw, None)?;
+            let open_hint = name_hint.as_deref().or(local_path.as_deref());
+            let reader = open_archive(backend, open_hint, session_pw, None)?;
             let _ = verify_archive_reader(&*reader, &*handle.telemetry, &handle.cancel)?;
             Ok(())
         })();
@@ -395,7 +395,7 @@ pub fn task_enqueue_batch_convert(
     archives: Vec<String>,
     target_format: String,
     output_dir: String,
-    _level: u8,
+    level: u8,
     verify_after: bool,
     trash_originals: bool,
     password: Option<String>,
@@ -405,7 +405,7 @@ pub fn task_enqueue_batch_convert(
     let secret = password
         .filter(|s| !s.is_empty())
         .map(SecretPassword::from_string);
-    if requires_password(fmt) && secret.is_none() {
+    if fmt.requires_password() && secret.is_none() {
         return Err("password is required for encrypted .rsrar conversion".to_owned());
     }
     let cfg_now = super::settings::settings_get();
@@ -440,32 +440,18 @@ pub fn task_enqueue_batch_convert(
                 handle
                     .telemetry
                     .on_entry_start(u32::try_from(idx).unwrap_or(0), src_str, 0);
-                let dst_path = convert_archive_file(
+                let _dst_path = convert_archive_file(
                     &src_path,
                     &out_base,
                     fmt,
+                    Some(level),
                     secret.as_ref(),
                     None,
-                    false,
+                    verify_after,
+                    trash_originals,
                     &rsrar_core::NullProgressSink,
                     &handle.cancel,
                 )?;
-                if verify_after {
-                    let vb: Arc<dyn rsrar_core::StorageBackend> =
-                        Arc::new(rsrar_core::LocalFileBackend::open(&dst_path)?);
-                    let vr = open_archive(vb, Some(&dst_path), secret.clone(), None)?;
-                    let _ =
-                        verify_archive_reader(&*vr, &rsrar_core::NullProgressSink, &handle.cancel)?;
-                }
-                if trash_originals {
-                    let same = match (src_path.canonicalize(), dst_path.canonicalize()) {
-                        (Ok(a), Ok(b)) => a == b,
-                        _ => src_path == dst_path,
-                    };
-                    if !same && src_path.symlink_metadata().is_ok() {
-                        let _ = rsrar_os_integration::move_to_trash(&src_path);
-                    }
-                }
                 handle.telemetry.on_bytes_processed(1, 0);
             }
             Ok(())

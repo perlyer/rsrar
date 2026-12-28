@@ -133,9 +133,11 @@ mod macos_drag {
                     .ivars()
                     .item
                     .file_name
+                    .trim_end_matches(['/', '\\'])
                     .rsplit(['/', '\\'])
                     .next()
-                    .unwrap_or(&self.ivars().item.file_name);
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("item");
                 NSString::from_str(safe)
             }
 
@@ -157,9 +159,11 @@ mod macos_drag {
                             .ivars()
                             .item
                             .file_name
+                            .trim_end_matches(['/', '\\'])
                             .rsplit(['/', '\\'])
                             .next()
-                            .unwrap_or(&self.ivars().item.file_name);
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("item");
                         let expected = dir.join(base);
                         if exact_url == expected {
                             (self.ivars().item.fulfill_to_dir)(&dir)

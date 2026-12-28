@@ -11,7 +11,7 @@ import {
 } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { CheckIcon, CopyIcon, FolderInputIcon, TerminalIcon } from "../../ui/icons";
-import { Badge, Button, Dialog, Field } from "../../ui/primitives";
+import { Badge, Button, Dialog, Field, useCopyFeedback } from "../../ui/primitives";
 import { ConflictDialog } from "./ConflictDialog";
 
 export interface ExtractDialogProps {
@@ -35,7 +35,8 @@ export function ExtractDialog(props: ExtractDialogProps) {
   const [trashSource, setTrashSource] = createSignal(false);
   const [conflicts, setConflicts] = createSignal<ConflictItemDto[] | null>(null);
   const [cliPreview, setCliPreview] = createSignal("");
-  const [copiedCli, setCopiedCli] = createSignal(false);
+  const [copiedCli, copyText] = useCopyFeedback();
+  const [submitting, setSubmitting] = createSignal(false);
   const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   createEffect(() => {
@@ -47,6 +48,8 @@ export function ExtractDialog(props: ExtractDialogProps) {
       preserveMotw: preserveMotw(),
       trashSource: trashSource(),
       innerPaths: [],
+      sessionId: props.sessionId,
+      nodeIds: props.selectedNodeIds,
     };
     if (isTauri()) {
       void cliSerializeCommand("extract", payload, "posix").then(setCliPreview).catch(() => {});
@@ -55,24 +58,26 @@ export function ExtractDialog(props: ExtractDialogProps) {
     }
   });
 
-  const copyCli = () => {
-    void navigator.clipboard?.writeText(cliPreview());
-    setCopiedCli(true);
-    window.setTimeout(() => setCopiedCli(false), 1200);
-  };
+  const copyCli = () => copyText(cliPreview());
 
   const browseDir = async () => {
     if (!isTauri()) return;
-    const picked = await pickDirectoryDialog();
-    if (picked) {
-      setConflicts(null);
-      setOutputDir(picked);
+    try {
+      const picked = await pickDirectoryDialog();
+      if (picked) {
+        setConflicts(null);
+        setOutputDir(picked);
+      }
+    } catch (e) {
+      setErrMsg(String(e));
     }
   };
 
   const enqueue = async (policy: string) => {
+    if (submitting()) return;
     setErrMsg(null);
     if (isTauri()) {
+      setSubmitting(true);
       try {
         const id = await taskEnqueueExtract(
           props.sessionId,
@@ -87,27 +92,34 @@ export function ExtractDialog(props: ExtractDialogProps) {
       } catch (e) {
         setErrMsg(String(e));
         return;
+      } finally {
+        setSubmitting(false);
       }
     }
     props.onClose();
   };
 
   const start = async () => {
+    if (submitting()) return;
     setErrMsg(null);
     if (isTauri() && overwrite() === "prompt") {
+      setSubmitting(true);
+      let found: ConflictItemDto[];
       try {
-        const found = await checkExtractConflicts(
+        found = await checkExtractConflicts(
           props.sessionId,
           props.selectedNodeIds,
           outputDir(),
           smartExtract(),
         );
-        if (found.length > 0) {
-          setConflicts(found);
-          return;
-        }
       } catch (e) {
         setErrMsg(String(e));
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+      if (found.length > 0) {
+        setConflicts(found);
         return;
       }
       await enqueue("always");
@@ -130,7 +142,9 @@ export function ExtractDialog(props: ExtractDialogProps) {
           footer={
             <>
               <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
-              <Button variant="primary" onClick={() => void start()}>{tr("Extract", "Извлечь")}</Button>
+              <Button variant="primary" disabled={submitting()} onClick={() => void start()}>
+                {submitting() ? tr("Extracting…", "Извлечение…") : tr("Extract", "Извлечь")}
+              </Button>
             </>
           }
         >

@@ -50,11 +50,24 @@
   letter-spacing: -0.006em;
   cursor: pointer;
   flex-shrink: 0;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
+}
+
+.tab-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  text-align: left;
 }
 
 .tab-item:hover {
@@ -94,8 +107,6 @@
   cursor: pointer;
   transition:
     opacity var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-press);
 }
 
@@ -144,11 +155,7 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .cmd-trigger .keycap,
@@ -237,9 +244,6 @@
   cursor: pointer;
   flex-shrink: 0;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
     opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-press);
 }
@@ -366,9 +370,6 @@
   background: var(--bg-input);
   overflow: hidden;
   cursor: text;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .breadcrumb-box:focus-within {
@@ -397,9 +398,6 @@
   font-weight: 450;
   white-space: nowrap;
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
 }
 
 .crumb-btn:hover {
@@ -463,9 +461,6 @@
   font-family: inherit;
   font-size: var(--text-sm);
   outline: none;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .filter-input::placeholder {
@@ -558,9 +553,23 @@
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+}
+
+.tree-row-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .tree-row:hover {
@@ -626,7 +635,7 @@
   background: var(--bg-canvas);
 }
 
-@container (max-width: 840px) {
+@container (max-width: 990px) {
   .table-pane .vt-header,
   .table-pane .vt-row {
     --vt-cols: minmax(156px, 1.7fr) 82px 82px 80px minmax(96px, 0.85fr) 122px;
@@ -636,7 +645,7 @@
   }
 }
 
-@container (max-width: 640px) {
+@container (max-width: 720px) {
   .table-pane .vt-header,
   .table-pane .vt-row {
     --vt-cols: minmax(145px, 1.9fr) 84px minmax(94px, 0.9fr) 122px;
@@ -646,7 +655,7 @@
   }
 }
 
-@container (max-width: 500px) {
+@container (max-width: 520px) {
   .table-pane .vt-header,
   .table-pane .vt-row {
     --vt-cols: minmax(112px, 1fr) 74px 124px;
@@ -663,6 +672,11 @@
   position: relative;
   overflow: auto;
   outline: none;
+}
+
+.vt-viewport:focus-visible {
+  outline: 1.5px solid var(--border-strong);
+  outline-offset: -2px;
 }
 
 .vt-header {
@@ -699,7 +713,6 @@
   cursor: pointer;
   text-align: left;
   padding: 2px 0;
-  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .vt-header button:not(:last-child)::after {
@@ -712,8 +725,14 @@
   background: var(--border-hairline);
 }
 
-@container (max-width: 840px) {
+@container (max-width: 990px) {
   .vt-header button:nth-child(6)::after {
+    display: none;
+  }
+}
+
+@container (max-width: 720px) {
+  .vt-header button:nth-child(4)::after {
     display: none;
   }
 }
@@ -781,9 +800,6 @@
   border-radius: 6px;
   pointer-events: none;
   z-index: 0;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .vt-row > * {
@@ -843,18 +859,8 @@
   color: var(--text-secondary);
 }
 
-.vt-cell-mono {
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
 .vt-icon-dir,
 .vt-icon-archive,
-.vt-icon-code,
-.vt-icon-image,
 .vt-icon-file {
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -1063,6 +1069,7 @@
 
 .insp-preview-stage {
   flex: 1;
+  width: 100%;
   min-height: 150px;
   display: flex;
   flex-direction: column;
@@ -1070,6 +1077,10 @@
   justify-content: center;
   gap: 8px;
   padding: 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   overflow: hidden;
   cursor: zoom-in;
 }
@@ -1118,7 +1129,6 @@
   font-size: var(--text-xs);
   text-align: left;
   cursor: default;
-  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .insp-preview-item:hover {
@@ -1174,7 +1184,6 @@
   font: inherit;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .insp-preview-link:hover {
@@ -1333,10 +1342,7 @@
   font-weight: 450;
   text-align: left;
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .settings-nav-btn:hover {
@@ -1385,10 +1391,7 @@
   font-size: var(--text-xs);
   font-weight: 480;
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .sidebar-github-btn:hover {
@@ -1464,7 +1467,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.settings-row .ui-select {
+  max-width: 100%;
 }
 
 .insp-badges {
@@ -1476,16 +1484,19 @@
 /* Welcome Dropzone — sculpted Apple launch surface */
 .welcome {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 28px;
+  padding: 16px;
   background: var(--bg-canvas);
 }
 
 .welcome-surface {
-  width: min(596px, 92vw);
+  width: min(596px, 100%);
+  margin: auto;
+  flex-shrink: 0;
   padding: 40px 40px 30px;
   border-radius: 16px;
   border: 1px solid var(--border-subtle);
@@ -1496,11 +1507,7 @@
   align-items: center;
   text-align: center;
   gap: 14px;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out),
-    transform var(--dur-norm) var(--ease-spring),
-    box-shadow var(--dur-fast) var(--ease-out);
+  transition: transform var(--dur-norm) var(--ease-spring);
 }
 
 .welcome-surface.dragover {
@@ -1614,9 +1621,7 @@
   font-family: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .recent-item:hover {
@@ -1716,6 +1721,8 @@
   justify-content: space-between;
   gap: 10px;
   height: 27px;
+  flex-shrink: 0;
+  overflow: hidden;
   padding: 0 10px;
   background: var(--bg-surface);
   border-top: 1px solid var(--border-hairline);
@@ -1727,6 +1734,21 @@
   display: flex;
   align-items: center;
   gap: 7px;
+}
+
+.status-group:first-child {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.status-group:first-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-group:last-child {
+  flex-shrink: 0;
 }
 
 .status-select {
@@ -1792,10 +1814,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .preset-card:hover {
@@ -1838,13 +1857,26 @@
 }
 
 .search-hit {
+  width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--bg-input);
+  color: inherit;
+  font: inherit;
+  text-align: left;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.search-hit--interactive {
+  cursor: pointer;
+}
+
+.search-hit--interactive:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
 }
 
 .search-hit-head {
@@ -1976,10 +2008,7 @@
   font-size: 10.5px;
   font-weight: 500;
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-press);
+  transition: transform var(--dur-press) var(--ease-press);
 }
 
 .json-tool-btn:hover {
@@ -2039,7 +2068,6 @@
   cursor: pointer;
   width: fit-content;
   max-width: 100%;
-  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .json-row--toggle:hover {
@@ -2181,5 +2209,11 @@
   .settings-layout {
     height: min(480px, calc(70vh / var(--ui-scale, 1)));
     min-height: 260px;
+  }
+  .insp-preview {
+    min-height: 0;
+  }
+  .queue-drawer {
+    max-height: min(204px, 35vh);
   }
 }

@@ -4,6 +4,7 @@ use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::mpsc;
 
+use bytes::Bytes;
 use rsrar_core::{ArchiveFormatId, CompressionMethod, CoreError, StorageBackend};
 use rsrar_crypto::{KeyfileDigest, RsrarDecryptReader, SecretPassword};
 
@@ -28,31 +29,27 @@ pub(super) fn brotli_quality(level: Option<u8>) -> mbrotli::Quality {
 
 fn spawn_decoder_pump<F>(f: F) -> Box<dyn Read + Send>
 where
-    F: FnOnce(&mpsc::SyncSender<Result<Vec<u8>, String>>) + Send + 'static,
+    F: FnOnce(&mpsc::SyncSender<Result<Bytes, CoreError>>) + Send + 'static,
 {
-    let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(4);
+    let (tx, rx) = mpsc::sync_channel::<Result<Bytes, CoreError>>(4);
     std::thread::spawn(move || f(&tx));
-    Box::new(ResultChannelReader {
-        rx,
-        cur: Vec::new(),
-        pos: 0,
-    })
+    Box::new(ResultChannelReader::new(rx))
 }
 
-fn pump_reader(r: &mut dyn Read, tx: &mpsc::SyncSender<Result<Vec<u8>, String>>) {
+fn pump_reader(r: &mut dyn Read, tx: &mpsc::SyncSender<Result<Bytes, CoreError>>) {
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         match r.read(&mut chunk) {
             Ok(0) => break,
             Ok(k) => {
                 if let Some(s) = chunk.get(..k)
-                    && tx.send(Ok(s.to_vec())).is_err()
+                    && tx.send(Ok(Bytes::copy_from_slice(s))).is_err()
                 {
                     break;
                 }
             }
             Err(e) => {
-                let _ = tx.send(Err(e.to_string()));
+                let _ = tx.send(Err(CoreError::CorruptData(e.to_string())));
                 break;
             }
         }
@@ -106,13 +103,15 @@ pub fn open_zstd_decoder<R: Read + Send + 'static>(
 pub fn open_brotli_decoder<R: Read + Send + 'static>(reader: R) -> Box<dyn Read + Send> {
     spawn_decoder_pump(move |tx| {
         let Ok(mut dec) = mbrotli::Decompressor::new(mbrotli::DecoderConfig::default()) else {
-            let _ = tx.send(Err("mbrotli init failed".to_owned()));
+            let _ = tx.send(Err(CoreError::CorruptData(
+                "mbrotli init failed".to_owned(),
+            )));
             return;
         };
         let mut r = match dec.reader(reader, mbrotli::DecodeStreamConfig::default()) {
             Ok(r) => r,
             Err(e) => {
-                let _ = tx.send(Err(e.to_string()));
+                let _ = tx.send(Err(CoreError::CorruptData(e.to_string())));
                 return;
             }
         };

@@ -33,10 +33,62 @@ pub use env_hygiene::{
     is_distro_packaged, resolve_secret_from_source, user_home_dir,
 };
 pub use live_edit::{
-    LiveEditChangeEvent, LiveEditWatchHandle, open_path_in_default_app, start_live_edit_watch,
-    sweep_stale_live_edit_dirs,
+    LiveEditChangeEvent, LiveEditWatchHandle, create_live_edit_sandbox_dir,
+    open_path_in_default_app, start_live_edit_watch, sweep_stale_live_edit_dirs,
+    watch_live_edit_file,
 };
 #[cfg(target_os = "macos")]
 pub use power::current_thread_io_policy_macos;
 pub use power::{PostQueuePowerAction, PowerCountdownHandle, apply_current_thread_io_priority};
 pub use trash::{encode_double_nul_utf16, format_freedesktop_trashinfo, move_to_trash};
+
+/// Creates `root` (with `0700` on Unix) and a fresh `0700` UUID child session directory.
+pub(crate) fn create_private_session_dir(
+    root: &std::path::Path,
+) -> Result<std::path::PathBuf, rsrar_core::CoreError> {
+    std::fs::create_dir_all(root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = root.join(uuid::Uuid::new_v4().simple().to_string());
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(dir)
+}
+
+/// Removes session subdirectories under `root` whose mtime is at least `max_age` old.
+pub(crate) fn sweep_stale_session_dirs(
+    root: &std::path::Path,
+    max_age: std::time::Duration,
+    skip_prefix: Option<&str>,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        if let Some(prefix) = skip_prefix
+            && entry.file_name().to_string_lossy().starts_with(prefix)
+        {
+            continue;
+        }
+        let path = entry.path();
+        let older = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= max_age);
+        if older && std::fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}

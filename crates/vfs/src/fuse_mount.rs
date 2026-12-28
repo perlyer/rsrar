@@ -1,6 +1,7 @@
 //! Ephemeral read-only FUSE virtual drag-out table, grace tracker, and Linux `fuser 0.23.0`
 //! mount support (ADR 0004).
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -116,13 +117,58 @@ pub fn is_fuse_available() -> bool {
     }
 }
 
+/// Deterministically normalizes and deduplicates dragged virtual entry filenames for both
+/// `text/uri-list` generation and ephemeral FUSE directory entries.
+#[must_use]
+pub fn normalize_drag_entry_names(entries: &[VirtualDragEntry]) -> Vec<String> {
+    let mut used_lower: HashSet<String> = HashSet::with_capacity(entries.len());
+    let mut out = Vec::with_capacity(entries.len());
+
+    for (idx, entry) in entries.iter().enumerate() {
+        let fallback_inode = if entry.inode < 2 {
+            (idx as u64) + 2
+        } else {
+            entry.inode
+        };
+        let trimmed = entry.name.trim_end_matches(['/', '\\']);
+        let raw_leaf = trimmed.rsplit(['/', '\\']).next().unwrap_or("");
+        let clean_leaf = raw_leaf.replace('\0', "");
+        let base = if clean_leaf.is_empty() || clean_leaf == "." || clean_leaf == ".." {
+            format!("entry_{fallback_inode}")
+        } else {
+            clean_leaf
+        };
+
+        let base_lower = base.to_lowercase();
+        let chosen = if used_lower.insert(base_lower) {
+            base
+        } else {
+            let (stem, ext) = match base.rsplit_once('.') {
+                Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+                _ => (base.as_str(), String::new()),
+            };
+            let mut n = 2u64;
+            loop {
+                let candidate = format!("{stem} ({n}){ext}");
+                if used_lower.insert(candidate.to_lowercase()) {
+                    break candidate;
+                }
+                n = n.saturating_add(1);
+            }
+        };
+        out.push(chosen);
+    }
+
+    out
+}
+
 /// Builds an RFC 2483 `\r\n`-terminated `text/uri-list` payload for dragged entries.
 pub fn build_uri_list(mount_point: &Path, entries: &[VirtualDragEntry]) -> String {
     let base = mount_point.to_string_lossy();
     let base_trimmed = base.trim_end_matches('/');
+    let names = normalize_drag_entry_names(entries);
     let mut out = String::new();
-    for entry in entries {
-        let safe_name = entry.name.rsplit(['/', '\\']).next().unwrap_or(&entry.name);
+    for safe_name in names {
         let full = format!("{base_trimmed}/{safe_name}");
         out.push_str("file://");
         percent_encode_uri_path(&full, &mut out);
@@ -144,8 +190,14 @@ pub(crate) fn percent_encode_uri_path(input: &str, out: &mut String) {
 #[cfg(target_os = "linux")]
 pub mod linux_mount {
     use std::collections::HashMap;
+    use std::collections::hash_map::RandomState;
     use std::ffi::OsStr;
+    use std::fs::{File, OpenOptions};
+    use std::hash::BuildHasher;
+    use std::io::Write as _;
+    use std::os::unix::fs::{FileExt, OpenOptionsExt};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use bytes::Bytes;
@@ -158,10 +210,41 @@ pub mod linux_mount {
     use parking_lot::Mutex;
     use rsrar_core::CoreError;
 
-    use super::{FuseGraceTracker, FuseMountConfig, VirtualDragEntry};
+    use super::{FuseGraceTracker, FuseMountConfig, VirtualDragEntry, normalize_drag_entry_names};
 
     const TTL: Duration = Duration::from_secs(1);
     const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+    static SPILL_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn create_unlinked_spill_file(data: &[u8]) -> std::io::Result<File> {
+        let tmp_dir = std::env::temp_dir();
+        for _ in 0..8 {
+            let seq = SPILL_SEQ.fetch_add(1, Ordering::Relaxed);
+            let r1 = RandomState::new().hash_one(seq);
+            let r2 = RandomState::new().hash_one(std::process::id());
+            let path = tmp_dir.join(format!(".rsrar-fuse-spill-{r1:016x}{r2:016x}"));
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    // Unlink immediately so kernel reclaims the backing file on close/crash.
+                    let _ = std::fs::remove_file(&path);
+                    file.write_all(data)?;
+                    return Ok(file);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "failed to create private FUSE spill file",
+        ))
+    }
 
     struct ByteBoundedCache {
         lru: LruCache<u64, Bytes>,
@@ -208,6 +291,7 @@ pub mod linux_mount {
         ordered: Vec<VirtualDragEntry>,
         reader: LazyEntryReader,
         cache: Mutex<ByteBoundedCache>,
+        large_files: Mutex<HashMap<u64, Arc<File>>>,
         tracker: Arc<FuseGraceTracker>,
         uid: u32,
         gid: u32,
@@ -372,11 +456,25 @@ pub mod linux_mount {
                 reply.error(Errno::ENOENT);
                 return;
             };
+            if let Some(file) = self.large_files.lock().get(&ino_num).cloned() {
+                let mut buf = vec![0u8; size as usize];
+                match file.read_at(&mut buf, offset) {
+                    Ok(n) => reply.data(buf.get(..n).unwrap_or(&[])),
+                    Err(_) => reply.error(Errno::EIO),
+                }
+                return;
+            }
             let cached = self.cache.lock().get(&ino_num);
             let data = if let Some(hit) = cached {
                 hit
             } else if let Ok(bytes) = (self.reader)(entry.entry_index) {
-                self.cache.lock().put(ino_num, bytes.clone());
+                if bytes.len() > MAX_CACHE_BYTES {
+                    if let Ok(spill) = create_unlinked_spill_file(&bytes) {
+                        self.large_files.lock().insert(ino_num, Arc::new(spill));
+                    }
+                } else {
+                    self.cache.lock().put(ino_num, bytes.clone());
+                }
                 bytes
             } else {
                 reply.error(Errno::EIO);
@@ -431,16 +529,15 @@ pub mod linux_mount {
         reader: LazyEntryReader,
     ) -> Result<FuseDragSession, CoreError> {
         std::fs::create_dir_all(&config.mount_point)?;
+        let normalized_names = normalize_drag_entry_names(&entries);
         let mut by_inode = HashMap::with_capacity(entries.len());
         let mut by_name = HashMap::with_capacity(entries.len());
         let mut ordered = Vec::with_capacity(entries.len());
-        for (i, mut e) in entries.into_iter().enumerate() {
+        for ((i, mut e), norm_name) in entries.into_iter().enumerate().zip(normalized_names) {
             if e.inode < 2 {
                 e.inode = (i as u64) + 2;
             }
-            if let Some(pos) = e.name.rfind(['/', '\\']) {
-                e.name.drain(..=pos);
-            }
+            e.name = norm_name;
             by_name.insert(e.name.clone(), e.inode);
             by_inode.insert(e.inode, e.clone());
             ordered.push(e);
@@ -457,6 +554,7 @@ pub mod linux_mount {
             ordered,
             reader,
             cache: Mutex::new(ByteBoundedCache::new()),
+            large_files: Mutex::new(HashMap::new()),
             tracker: Arc::clone(&tracker),
             uid,
             gid,
@@ -521,5 +619,66 @@ mod tests {
         assert_eq!(tracker.open_count(), 0);
         assert!(!tracker.should_unmount(t0 + Duration::from_secs(31)));
         assert!(tracker.should_unmount(t0 + Duration::from_secs(32)));
+    }
+
+    #[test]
+    fn normalize_drag_entry_names_dedups_collisions_and_sanitizes_invalid_names() {
+        let entries = vec![
+            VirtualDragEntry {
+                inode: 2,
+                name: "a/index.ts".to_owned(),
+                entry_index: 0,
+                size: 1,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+            VirtualDragEntry {
+                inode: 3,
+                name: "b/index.ts".to_owned(),
+                entry_index: 1,
+                size: 1,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+            VirtualDragEntry {
+                inode: 4,
+                name: "c/INDEX.TS".to_owned(),
+                entry_index: 2,
+                size: 1,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+            VirtualDragEntry {
+                inode: 5,
+                name: "..".to_owned(),
+                entry_index: 3,
+                size: 1,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+            VirtualDragEntry {
+                inode: 0,
+                name: "/".to_owned(),
+                entry_index: 4,
+                size: 1,
+                mtime_unix: 0,
+                mode: 0o444,
+            },
+        ];
+        let names = normalize_drag_entry_names(&entries);
+        assert_eq!(
+            names,
+            vec![
+                "index.ts",
+                "index (2).ts",
+                "INDEX (3).TS",
+                "entry_5",
+                "entry_6"
+            ]
+        );
+        let uri_list = build_uri_list(Path::new("/tmp/dnd"), &entries);
+        assert!(uri_list.contains("/tmp/dnd/index.ts\r\n"));
+        assert!(uri_list.contains("/tmp/dnd/index%20%282%29.ts\r\n"));
+        assert!(uri_list.contains("/tmp/dnd/entry_5\r\n"));
     }
 }

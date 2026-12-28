@@ -81,6 +81,7 @@ export function NavigationBar(props: NavigationBarProps) {
                 props.addressInputRef?.(el);
               }}
               class="address-input"
+              aria-label={tr("Archive path or URL", "Путь к архиву или URL")}
               placeholder={tr("Archive path or https:// / s3:// (Enter)", "Путь к архиву или https:// / s3:// (Enter)")}
               value={draft()}
               onInput={(e) => setDraft(e.currentTarget.value)}

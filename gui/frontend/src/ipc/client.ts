@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { decodeQueuePacket } from "./binaryQueue";
+import { isTauri } from "./formatters";
 import type {
   AppSettingsDto,
   BinaryHeaderInfo,
@@ -7,11 +8,11 @@ import type {
   ConflictItemDto,
   ContentSearchHit,
   DiffReport,
-  EncodingPreviewItem,
   ExifTagDto,
   FolderTreeNode,
   HighlightedCodeDto,
   PasswordProfile,
+  PendingShellActionDto,
   SessionMeta,
   SystemDiagnosticsDto,
   TaskSnapshot,
@@ -19,10 +20,7 @@ import type {
 } from "./types";
 
 export * from "./types";
-
-export function isTauri(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
+export { isTauri };
 
 export const IS_MAC =
   typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
@@ -62,7 +60,7 @@ export function splitKeyCombo(raw: string): string[] {
   return parts.length > 0 ? parts : [trimmed];
 }
 
-export async function archiveOpen(
+export function archiveOpen(
   source: string,
   encoding?: string,
   password?: string,
@@ -74,15 +72,15 @@ export async function archiveOpen(
   });
 }
 
-export async function archiveClose(sessionId: number): Promise<void> {
+export function archiveClose(sessionId: number): Promise<void> {
   return invoke<void>("archive_close", { sessionId });
 }
 
-export async function appSetWindowTitle(title: string): Promise<void> {
+export function appSetWindowTitle(title: string): Promise<void> {
   return invoke<void>("app_set_window_title", { title });
 }
 
-export async function vfsGetViewport(
+export function vfsGetViewport(
   sessionId: number,
   dirNode: number,
   sortField: string,
@@ -102,25 +100,25 @@ export async function vfsGetViewport(
   });
 }
 
-export async function vfsGetFolderTree(sessionId: number): Promise<FolderTreeNode[]> {
+export function vfsGetFolderTree(sessionId: number): Promise<FolderTreeNode[]> {
   return invoke<FolderTreeNode[]>("vfs_get_folder_tree", { sessionId });
 }
 
-export async function vfsGetBreadcrumbs(
+export function vfsGetBreadcrumbs(
   sessionId: number,
   dirNode: number,
 ): Promise<BreadcrumbNode[]> {
   return invoke<BreadcrumbNode[]>("vfs_get_breadcrumbs", { sessionId, dirNode });
 }
 
-export async function vfsSetEncoding(
+export function vfsSetEncoding(
   sessionId: number,
   encodingLabel: string,
-): Promise<EncodingPreviewItem[]> {
-  return invoke<EncodingPreviewItem[]>("vfs_set_encoding", { sessionId, encodingLabel });
+): Promise<void> {
+  return invoke<void>("vfs_set_encoding", { sessionId, encodingLabel });
 }
 
-export async function taskEnqueueExtract(
+export function taskEnqueueExtract(
   sessionId: number,
   nodeIds: number[],
   outputDir: string,
@@ -140,7 +138,7 @@ export async function taskEnqueueExtract(
   });
 }
 
-export async function taskEnqueueCompress(
+export function taskEnqueueCompress(
   inputs: string[],
   output: string,
   format: string,
@@ -164,11 +162,11 @@ export async function taskEnqueueCompress(
   });
 }
 
-export async function taskEnqueueTest(sessionId: number): Promise<string> {
+export function taskEnqueueTest(sessionId: number): Promise<string> {
   return invoke<string>("task_enqueue_test", { sessionId });
 }
 
-export async function taskEnqueueBatchConvert(
+export function taskEnqueueBatchConvert(
   archives: string[],
   targetFormat: string,
   outputDir: string,
@@ -188,11 +186,11 @@ export async function taskEnqueueBatchConvert(
   });
 }
 
-export async function taskControl(taskId: string, action: string): Promise<void> {
+export function taskControl(taskId: string, action: string): Promise<void> {
   return invoke<void>("task_control", { taskId, action });
 }
 
-export async function openQuickProgressWindow(): Promise<void> {
+export function openQuickProgressWindow(): Promise<void> {
   return invoke<void>("open_quick_progress_window");
 }
 
@@ -210,7 +208,7 @@ export async function subscribeQueueChannel(
   await invoke<void>("subscribe_queue_channel", { channel: ch });
 }
 
-export async function cliSerializeCommand(
+export function cliSerializeCommand(
   mode: "compress" | "extract",
   payload: Record<string, unknown>,
   shell: "posix" | "powershell" | "cmd",
@@ -218,25 +216,25 @@ export async function cliSerializeCommand(
   return invoke<string>("cli_serialize_command", { mode, payload, shell });
 }
 
-export async function startNativeDragOut(sessionId: number, nodeIds: number[]): Promise<void> {
+export function startNativeDragOut(sessionId: number, nodeIds: number[]): Promise<void> {
   return invoke<void>("start_native_drag_out", { sessionId, nodeIds });
 }
 
-export async function searchInsideContents(
+export function searchInsideContents(
   sessionId: number,
   pattern: string,
 ): Promise<ContentSearchHit[]> {
   return invoke<ContentSearchHit[]>("search_inside_contents", { sessionId, pattern });
 }
 
-export async function previewInspectHeader(
+export function previewInspectHeader(
   sessionId: number,
   nodeId: number,
 ): Promise<BinaryHeaderInfo> {
   return invoke<BinaryHeaderInfo>("preview_inspect_header", { sessionId, nodeId });
 }
 
-export async function previewHighlightCode(
+export function previewHighlightCode(
   sessionId: number,
   nodeId: number,
   darkMode: boolean,
@@ -250,14 +248,14 @@ export async function previewHighlightCode(
   });
 }
 
-export async function previewInspectExif(
+export function previewInspectExif(
   sessionId: number,
   nodeId: number,
 ): Promise<ExifTagDto[]> {
   return invoke<ExifTagDto[]>("preview_inspect_exif", { sessionId, nodeId });
 }
 
-export async function checkExtractConflicts(
+export function checkExtractConflicts(
   sessionId: number,
   nodeIds: number[],
   outputDir: string,
@@ -273,86 +271,100 @@ export async function checkExtractConflicts(
   });
 }
 
-export async function schedulePostQueuePower(action: string, delaySecs = 30): Promise<void> {
+export function schedulePostQueuePower(action: string, delaySecs = 30): Promise<void> {
   return invoke<void>("schedule_post_queue_power", { action, delaySecs });
 }
 
-export async function cancelPostQueuePower(): Promise<void> {
+export function cancelPostQueuePower(): Promise<void> {
   return invoke<void>("cancel_post_queue_power");
 }
 
-export async function archiveDiff(pathA: string, pathB: string): Promise<DiffReport> {
+export function archiveDiff(pathA: string, pathB: string): Promise<DiffReport> {
   return invoke<DiffReport>("archive_diff", { pathA, pathB });
 }
 
-export async function vaultListProfiles(): Promise<PasswordProfile[]> {
+export function vaultListProfiles(): Promise<PasswordProfile[]> {
   return invoke<PasswordProfile[]>("vault_list_profiles");
 }
 
-export async function vaultSaveProfile(label: string, hint: string, secret: string): Promise<void> {
-  return invoke<void>("vault_save_profile", { label, hint: hint || null, secret });
+export function vaultSaveProfile(
+  label: string,
+  hint: string,
+  secret: string,
+  keyfilePath?: string | null,
+): Promise<void> {
+  return invoke<void>("vault_save_profile", {
+    label,
+    hint: hint || null,
+    secret,
+    keyfilePath: keyfilePath || null,
+  });
 }
 
-export async function vaultDeleteProfile(id: string): Promise<void> {
+export function vaultDeleteProfile(id: string): Promise<void> {
   return invoke<void>("vault_delete_profile", { id });
 }
 
-export async function liveEditOpen(sessionId: number, nodeId: number): Promise<string> {
+export function liveEditOpen(sessionId: number, nodeId: number): Promise<string> {
   return invoke<string>("live_edit_open", { sessionId, nodeId });
 }
 
-export async function liveEditCommit(sessionId: number, nodeId: number): Promise<SessionMeta> {
+export function liveEditCommit(sessionId: number, nodeId: number): Promise<SessionMeta> {
   return invoke<SessionMeta>("live_edit_commit", { sessionId, nodeId });
 }
 
-export async function takePendingOpenPaths(): Promise<string[]> {
+export function takePendingOpenPaths(): Promise<string[]> {
   return invoke<string[]>("take_pending_open_paths");
 }
 
-export async function pickArchiveFileDialog(): Promise<string | null> {
+export function takePendingShellAction(): Promise<PendingShellActionDto | null> {
+  return invoke<PendingShellActionDto | null>("take_pending_shell_action").catch(() => null);
+}
+
+export function pickArchiveFileDialog(): Promise<string | null> {
   return invoke<string | null>("pick_archive_file_dialog");
 }
 
-export async function pickDirectoryDialog(): Promise<string | null> {
+export function pickDirectoryDialog(): Promise<string | null> {
   return invoke<string | null>("pick_directory_dialog");
 }
 
-export async function pickInputPathsDialog(archivesOnly: boolean): Promise<string[]> {
+export function pickInputPathsDialog(archivesOnly: boolean): Promise<string[]> {
   return invoke<string[]>("pick_input_paths_dialog", { archivesOnly });
 }
 
-export async function settingsGet(): Promise<AppSettingsDto> {
+export function settingsGet(): Promise<AppSettingsDto> {
   return invoke<AppSettingsDto>("settings_get");
 }
 
-export async function settingsSave(settings: AppSettingsDto): Promise<AppSettingsDto> {
+export function settingsSave(settings: AppSettingsDto): Promise<AppSettingsDto> {
   return invoke<AppSettingsDto>("settings_save", { settings });
 }
 
-export async function settingsGetDiagnostics(): Promise<SystemDiagnosticsDto> {
+export function settingsGetDiagnostics(): Promise<SystemDiagnosticsDto> {
   return invoke<SystemDiagnosticsDto>("settings_get_diagnostics");
 }
 
-export async function settingsClearCache(): Promise<number> {
+export function settingsClearCache(): Promise<number> {
   return invoke<number>("settings_clear_cache");
 }
 
-export async function appCheckUpdate(): Promise<UpdateStatusDto> {
+export function appCheckUpdate(): Promise<UpdateStatusDto> {
   return invoke<UpdateStatusDto>("app_check_update");
 }
 
-export async function appInstallUpdate(): Promise<string> {
+export function appInstallUpdate(): Promise<string> {
   return invoke<string>("app_install_update");
 }
 
-export async function appOpenUrl(url: string): Promise<void> {
+export function appOpenUrl(url: string): Promise<void> {
   return invoke<void>("app_open_url", { url });
 }
 
-export async function osRegisterFileAssociations(): Promise<number> {
+export function osRegisterFileAssociations(): Promise<number> {
   return invoke<number>("os_register_file_associations");
 }
 
-export async function osInstallContextMenu(): Promise<number> {
+export function osInstallContextMenu(): Promise<number> {
   return invoke<number>("os_install_context_menu");
 }

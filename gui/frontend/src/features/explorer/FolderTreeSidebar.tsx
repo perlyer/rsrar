@@ -5,6 +5,7 @@ import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ChevronRightIcon } from "../../ui/icons";
 
 export interface FolderTreeSidebarProps {
+  sessionId: number;
   nodes: FolderTreeNode[];
   activeDir: number;
   archiveName: string;
@@ -23,7 +24,7 @@ export function FolderTreeSidebar(props: FolderTreeSidebarProps) {
 
   createEffect(
     on(
-      () => props.archiveName,
+      () => props.sessionId,
       () => setCollapsed(new Set<number>()),
       { defer: true },
     ),
@@ -89,17 +90,8 @@ export function FolderTreeSidebar(props: FolderTreeSidebarProps) {
           const isOpen = () => !collapsed().has(n.node_id);
           return (
             <div
-              role="button"
-              tabIndex={0}
               class={`tree-row ${props.activeDir === n.node_id ? "active" : ""}`}
               style={{ "padding-left": `${Math.min(120, 6 + n.depth * 13)}px` }}
-              onClick={() => props.onSelectDir(n.node_id)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  props.onSelectDir(n.node_id);
-                }
-              }}
             >
               <Show
                 when={n.hasChildren}
@@ -117,10 +109,16 @@ export function FolderTreeSidebar(props: FolderTreeSidebarProps) {
                   </span>
                 </button>
               </Show>
-              <span class="vt-icon-dir">
-                <SystemFileIcon name={n.name} isDir size={15} />
-              </span>
-              <span class="tree-name">{n.name}</span>
+              <button
+                type="button"
+                class="tree-row-btn"
+                onClick={() => props.onSelectDir(n.node_id)}
+              >
+                <span class="vt-icon-dir">
+                  <SystemFileIcon name={n.name} isDir size={15} />
+                </span>
+                <span class="tree-name">{n.name}</span>
+              </button>
             </div>
           );
         }}

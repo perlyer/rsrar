@@ -5,6 +5,28 @@ All notable changes to `rsrar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Security & Sandbox:**
+  - Resolved chained planned symlinks in `CapStdExtractionSink::finalize_links()` (preventing reverse-ordered symlink escape chains), capped ZIP symlink targets to 4096 bytes, and enforced `CapStdExtractionSink`, MOTW/quarantine stamping, and extraction quotas inside `live_edit_open`.
+  - Streamed `SandboxedRarReader` extraction over bounded channels without full-file buffering, bounded `CachedRangeBackend` remote L2 disk cache with private `0700` storage, added WIM directory DAG cycle guards, and capped `check_extract_conflicts` BLAKE3 reads to `dst_size + 1`.
+  - Hardened `rsrar-preview://` with `X-Content-Type-Options: nosniff` and sandboxed `Content-Security-Policy`, served `HEAD` without decompressing entry bodies, and returned `416 Range Not Satisfiable` for suffix ranges on >64 MiB capped streams.
+  - Hardened Windows shell extension (`platform/windows-shell`): full-path `CreateProcessW` invocation, `CommandLineToArgvW`-compliant MSVCRT quoting (`quote_windows_arg`), COM `E_POINTER` null checks, and `CMF_DEFAULTONLY` handling.
+  - Wrapped `LockedKey` in 32-byte aligned `AlignedKey` for guaranteed single-page ref-counted `mlock`/`munlock` on Unix and implemented best-effort Windows `VirtualLock`/`VirtualUnlock`.
+- **Formats, VFS & Scheduler:**
+  - Replaced RAM-buffered extraction/repack paths with streaming adapters across DMG, ISO, DEB, WIM, ZIP-Zstd, and `repack_archive_with_updates`; added 7z symlink creation and `force_store` support; handled RAR5 `RedirectType` links cleanly.
+  - Added Linux FUSE >64 MiB streaming and basename collision deduplication, bounded `MultiVolumeBackend` open FD cache, and switched archive extraction filters from O(N×M) scans to O(1) `HashSet` lookups.
+  - Fixed `write_disk_inputs` to preserve empty directories, apply top-level globs, and dereference nested symlinks with cycle guards; wired `level`, `verify_after`, and OS-file preservation into `convert_archive_file` and `task_enqueue_batch_convert`; unified local/multi-volume/remote opening via `OpenedArchiveSource` (preserving remote `name_hint` in Test & Drag-Out, protecting multi-volume sessions in `live_edit_commit`, and trashing all split volumes on `trash_source`); fixed all 4 non-compiling fuzz targets (`fuzz_7z_reader`, `fuzz_zip_reader`, `fuzz_cab_deb_rpm`, `fuzz_iso_udf`).
+- **CLI & OS Integration:**
+  - Added Clap `value_parser` validators for sizes, formats, methods, and levels (`0..=22`); guarded leading-`-` extract archive paths (`./-...`) and fixed `ShellDialect::Cmd` quoting (`=`, `%%`, trailing backslashes) in `rsrar_cli::serializer` with expanded `proptest` coverage.
+  - Rewrote `rsrar list --tree` iteratively with an explicit stack, unified secret-input flags via `SecretInputArgs` (`--password-fd` and `RSRAR_KEYFILE` across `list`/`test`/`info`/`cat`), implemented `PowerCountdownHandle::Drop` + locked cancellation in `tools.rs`, bounded `AppState.icon_cache` to 512 entries, stopped idle `subscribe_queue_channel` loops on window close, added Windows `SetConsoleCtrlHandler` Ctrl+C hook, and aligned `xtask`/`compare_archivers.sh` benchmark corpora.
+- **Tauri Host & SolidJS UI:**
+  - Unified GUI shell argument parsing (`parse_gui_launch_args`) fixing `--quick-extract --smart-extract=always <path>`, multi-archive/multi-volume quick-extract, `--test`, `--extract-dialog`, and `--quick-compress` (`take_pending_shell_action` + `rsrar://shell-action`), and eliminated single-instance double tab opens (`rsrar://open-paths` only).
+  - Synced all 11 VFS encodings (`big5`, `euc-kr`, `cp850`, `cp852`) across backend/frontend, simplified `vfs_set_encoding` to `Result<(), String>`, added `"fail"` to default overwrite settings, wired selected-node `inner_paths` in `cli_serialize_command`, and exposed `keyfile_path` in `PasswordProfile`/`vault_save_profile`.
+  - Portaled dialogs, row context menu, and Tools popover via SolidJS `<Portal>` with dynamic `getBoundingClientRect()` viewport clamping; fixed `VirtualTable` tab-switch & empty-tab remount scroll restore, 0 px subfolder scroll jump, and pointer drag-selection; stabilized `InspectorPreviewPane` across scroll slices; locked encryption & preserved comma-containing paths in `CreateArchiveDialog`; lifted `QueueDrawer` `powerAction` state & paused badge; added `Dialog` focus trap & header ellipsis; added `1440×900` CRC32 container queries, `660×460` Welcome scroll, `390×844` `ConflictDialog` footer wrapping, `transform`/`opacity`-only transitions, ARIA/focus-visible polish, and `docs/index.html` sync.
+
 ## [0.1.2] - 2026-12-27
 
 ### Added & Changed

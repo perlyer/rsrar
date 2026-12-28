@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { CheckShieldIcon, CloudIcon, ExtractIcon, FolderOpenIcon, FolderInputIcon, GitCompareIcon, KeyIcon, LayersIcon, PlusIcon, SearchIcon, SlidersIcon } from "../../ui/icons";
@@ -28,13 +28,27 @@ export function CommandPaletteDialog(props: {
   const [q, setQ] = createSignal("");
   const [activeIdx, setActiveIdx] = createSignal(0);
 
-  const filtered = () => {
-    const list = getActions();
+  const actions = createMemo(() => getActions());
+  const filtered = createMemo(() => {
+    const list = actions();
     const query = q().trim().toLowerCase();
     return query ? list.filter((a) => a.label.toLowerCase().includes(query)) : list;
-  };
+  });
 
   const isDisabled = (a: { needsSession: boolean }) => a.needsSession && !props.hasSession;
+
+  const findNextEnabled = (start: number, delta: 1 | -1): number => {
+    const list = filtered();
+    for (let i = start + delta; i >= 0 && i < list.length; i += delta) {
+      if (!isDisabled(list[i]!)) return i;
+    }
+    return start;
+  };
+
+  const firstEnabled = (): number => {
+    const idx = filtered().findIndex((a) => !isDisabled(a));
+    return idx >= 0 ? idx : 0;
+  };
 
   const run = (id: string) => {
     const item = filtered().find((a) => a.id === id);
@@ -52,20 +66,21 @@ export function CommandPaletteDialog(props: {
         <input
           class="ui-input cmd-search-input"
           autofocus
+          aria-label={tr("Find a command", "Найти команду")}
           placeholder={tr("Find a command…", "Найти команду…")}
           value={q()}
           onInput={(e) => {
             setQ(e.currentTarget.value);
-            setActiveIdx(0);
+            setActiveIdx(firstEnabled());
           }}
           onKeyDown={(e) => {
             const list = filtered();
             if (e.key === "ArrowDown") {
               e.preventDefault();
-              setActiveIdx((i) => (list.length === 0 ? 0 : Math.min(list.length - 1, i + 1)));
+              setActiveIdx((i) => (list.length === 0 ? 0 : findNextEnabled(i, 1)));
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
-              setActiveIdx((i) => Math.max(0, i - 1));
+              setActiveIdx((i) => (list.length === 0 ? 0 : findNextEnabled(i, -1)));
             } else if (e.key === "Enter") {
               const target = list[Math.min(activeIdx(), Math.max(0, list.length - 1))];
               if (target && !isDisabled(target)) {
@@ -88,7 +103,9 @@ export function CommandPaletteDialog(props: {
                 class={`ui-menu-item ${idx() === activeIdx() ? "active" : ""}`}
                 disabled={isDisabled(a)}
                 style={isDisabled(a) ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
-                onMouseEnter={() => setActiveIdx(idx())}
+                onMouseEnter={() => {
+                  if (!isDisabled(a)) setActiveIdx(idx());
+                }}
                 onClick={() => run(a.id)}
               >
                 <span class="ui-menu-item-left">

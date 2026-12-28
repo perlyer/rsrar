@@ -88,6 +88,53 @@ impl ShellVerb {
     }
 }
 
+/// Escapes a single Windows argument according to `CommandLineToArgvW` / MSVCRT quoting rules,
+/// doubling backslashes immediately preceding embedded double quotes or the closing quote.
+#[must_use]
+pub fn quote_windows_arg(arg: &str) -> String {
+    let needs_quotes = arg.is_empty()
+        || arg
+            .chars()
+            .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"'));
+    if !needs_quotes {
+        return arg.to_owned();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+/// Builds a Windows `CreateProcessW` command line from argv tokens without shell interpolation.
+#[must_use]
+pub fn build_windows_cmdline(args: &[String]) -> String {
+    args.iter()
+        .map(|a| quote_windows_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +154,35 @@ mod tests {
         assert_eq!(dedup[0], r"C:\Downloads\game.part01.rar");
         assert_eq!(dedup[1], r"C:\Downloads\backup.7z.001");
         assert_eq!(dedup[2], r"C:\Downloads\photos.z01");
+    }
+
+    #[test]
+    fn quotes_windows_cmdline_args_per_msvcrt_rules() {
+        assert_eq!(quote_windows_arg(r"C:\plain\file.7z"), r"C:\plain\file.7z");
+        assert_eq!(quote_windows_arg(""), "\"\"");
+        assert_eq!(
+            quote_windows_arg(r"C:\Program Files\rsrar\rsrar-gui.exe"),
+            r#""C:\Program Files\rsrar\rsrar-gui.exe""#
+        );
+        // Trailing backslash before closing quote must be doubled so it doesn't escape the quote.
+        assert_eq!(quote_windows_arg(r"C:\My Folder\"), r#""C:\My Folder\\""#);
+        assert_eq!(
+            quote_windows_arg(r"C:\My Folder\\"),
+            r#""C:\My Folder\\\\""#
+        );
+        // Embedded quote and backslashes preceding an embedded quote.
+        assert_eq!(quote_windows_arg(r#"a"b"#), r#""a\"b""#);
+        assert_eq!(quote_windows_arg(r#"a\"b"#), r#""a\\\"b""#);
+
+        let cmd = build_windows_cmdline(&[
+            r"C:\Program Files\rsrar\rsrar-gui.exe".to_owned(),
+            "--quick-extract".to_owned(),
+            r"D:\My Archives\".to_owned(),
+        ]);
+        assert_eq!(
+            cmd,
+            r#""C:\Program Files\rsrar\rsrar-gui.exe" --quick-extract "D:\My Archives\\""#
+        );
     }
 
     #[test]

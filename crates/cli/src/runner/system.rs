@@ -16,7 +16,7 @@ use super::extract::cmd_extract;
 use super::inspect::{cmd_cat, cmd_info, cmd_list};
 use crate::args::{
     CatArgs, Cli, CompletionShell, CompletionsArgs, ConfigArgs, ExtractArgs, InfoArgs, ListArgs,
-    RemoteArgs, UpdateArgs,
+    RemoteArgs, SecretInputArgs, UpdateArgs,
 };
 use crate::updater::{DEFAULT_GITHUB_URL, check_for_updates};
 
@@ -32,18 +32,14 @@ pub(super) fn cmd_remote(
                 tree: false,
                 flat: false,
                 encoding: None,
-                password_stdin: false,
-                password_file: None,
-                keyfile: None,
+                secrets: SecretInputArgs::default(),
                 archive: args.url.clone(),
             };
             cmd_list(cli, &la, env_pw, cancel)
         }
         "i" | "info" => {
             let ia = InfoArgs {
-                password_stdin: false,
-                password_file: None,
-                keyfile: None,
+                secrets: SecretInputArgs::default(),
                 archive: args.url.clone(),
             };
             cmd_info(cli, &ia, env_pw, cancel)
@@ -64,10 +60,7 @@ pub(super) fn cmd_remote(
                 limit_mem: None,
                 limit_io: None,
                 encoding: None,
-                password_stdin: false,
-                password_fd: None,
-                password_file: None,
-                keyfile: None,
+                secrets: SecretInputArgs::default(),
                 sandbox: crate::args::CliSandbox::Auto,
                 no_preserve_motw: false,
                 trash_source: false,
@@ -82,9 +75,7 @@ pub(super) fn cmd_remote(
         "cat" => {
             let ca = CatArgs {
                 raw: false,
-                password_stdin: false,
-                password_file: None,
-                keyfile: None,
+                secrets: SecretInputArgs::default(),
                 archive: args.url.clone(),
                 paths: args.inner_paths.clone(),
             };

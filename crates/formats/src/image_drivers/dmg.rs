@@ -1,14 +1,19 @@
 //! Apple UDIF `.dmg` (`udif`) read-only archive driver.
 
-use bytes::Bytes;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::mpsc;
 
-use crate::tar_driver::copy_limited;
+use bytes::Bytes;
 use rsrar_core::{
     ArchiveEntry, ArchiveFormatId, ArchiveFormatInfo, ArchiveReader, ArchiveSummary, CancelToken,
     CompressionMethod, CoreError, EntryKind, ExtractionReport, OperationPhase, ProgressSink,
     SafeEntrySink,
+};
+
+use crate::stream_drivers::adapters::{
+    ChannelChunkWriter, LimitedStreamWriter, ResultChannelReader,
 };
 
 pub struct DmgArchiveReader {
@@ -88,24 +93,23 @@ impl ArchiveReader for DmgArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
         let mut dmg = udif::DmgArchive::open(&self.path)
             .map_err(|e| CoreError::CorruptData(format!("DMG open: {e}")))?;
         for (i, part) in dmg.partitions().into_iter().enumerate() {
             cancel.check_or_wait()?;
             let idx = u32::try_from(i).unwrap_or(u32::MAX);
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if wanted.as_ref().is_some_and(|s| !s.contains(&idx)) {
                 continue;
             }
             let name = format!("{}_{}.img", part.id, part.name.replace(['/', '\\'], "_"));
-            let mut buf = Vec::new();
-            dmg.extract_partition_to(part.id, &mut buf)
-                .map_err(|e| CoreError::CorruptData(format!("DMG extract: {e}")))?;
             let meta = ArchiveEntry {
                 index: idx,
                 raw_path: Bytes::copy_from_slice(name.as_bytes()),
                 is_utf8_flagged: true,
                 kind: EntryKind::File,
-                uncompressed_size: buf.len() as u64,
+                uncompressed_size: part.size,
                 compressed_size: 0,
                 mtime_unix_ns: None,
                 ctime_unix_ns: None,
@@ -118,7 +122,35 @@ impl ArchiveReader for DmgArchiveReader {
                 header_offset: 0,
             };
             progress.on_entry_start(idx, &name, meta.uncompressed_size);
-            let written = extractor.write_file(&meta, &name, &mut &buf[..], cancel)?;
+            let part_id = part.id;
+            let written = std::thread::scope(|scope| -> Result<u64, CoreError> {
+                let (tx, rx) = mpsc::sync_channel::<Result<Bytes, CoreError>>(8);
+                let dmg_ref = &mut dmg;
+                let producer = scope.spawn(move || -> Result<(), CoreError> {
+                    let mut chunk_w = ChannelChunkWriter::new(tx);
+                    let res = dmg_ref.extract_partition_to(part_id, &mut chunk_w);
+                    match res {
+                        Ok(_) => {
+                            let _ = chunk_w.flush();
+                            Ok(())
+                        }
+                        Err(e) => {
+                            let msg = format!("DMG extract: {e}");
+                            chunk_w.send_error(CoreError::CorruptData(msg.clone()));
+                            Err(CoreError::CorruptData(msg))
+                        }
+                    }
+                });
+                let mut reader = ResultChannelReader::new(rx);
+                let sink_res = extractor.write_file(&meta, &name, &mut reader, cancel);
+                drop(reader);
+                let prod_res = producer
+                    .join()
+                    .map_err(|_| CoreError::Internal("DMG streaming thread panicked".to_owned()))?;
+                let written = sink_res?;
+                prod_res?;
+                Ok(written)
+            })?;
             progress.on_bytes_processed(written, 0);
         }
         extractor.finalize_links()
@@ -137,9 +169,12 @@ impl ArchiveReader for DmgArchiveReader {
         let part = parts
             .get(index as usize)
             .ok_or_else(|| CoreError::NotFound(format!("DMG partition {index}")))?;
-        let mut buf = Vec::new();
-        dmg.extract_partition_to(part.id, &mut buf)
-            .map_err(|e| CoreError::CorruptData(format!("DMG extract: {e}")))?;
-        copy_limited(&mut &buf[..], writer, max_bytes, cancel)
+        let mut limited = LimitedStreamWriter::new(writer, max_bytes, cancel);
+        match dmg.extract_partition_to(part.id, &mut limited) {
+            Ok(_) => Ok(limited.written()),
+            Err(_) if limited.limit_reached() => Ok(limited.written()),
+            Err(_) if cancel.is_cancelled() => Err(CoreError::Cancelled),
+            Err(e) => Err(CoreError::CorruptData(format!("DMG extract: {e}"))),
+        }
     }
 }

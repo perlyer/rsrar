@@ -4,13 +4,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use notify::{Event, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 use rsrar_core::CoreError;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 /// Change event emitted when an externally edited file's `BLAKE3` digest changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,36 +46,34 @@ impl Drop for LiveEditWatchHandle {
     }
 }
 
-/// Writes `content` into a `0700` sandbox folder and watches its parent directory for atomic saves.
-pub fn start_live_edit_watch<F>(
+/// Creates an isolated `0700` Live Edit sandbox folder (`$TMPDIR/rsrar-edit/<uuid>`).
+pub fn create_live_edit_sandbox_dir() -> Result<PathBuf, CoreError> {
+    let root = std::env::temp_dir().join("rsrar-edit");
+    crate::create_private_session_dir(&root)
+}
+
+fn hash_file_blake3(path: &Path) -> std::io::Result<blake3::Hash> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let _ = hasher.update_reader(&mut file)?;
+    Ok(hasher.finalize())
+}
+
+/// Attaches a `notify` watcher to an existing `0700` `sandbox_dir` monitoring `temp_file`
+/// for content changes (including atomic save-via-rename in external editors).
+pub fn watch_live_edit_file<F>(
     session_id: u32,
     node_id: u32,
     archive_path: String,
-    file_name: &str,
-    content: &[u8],
+    sandbox_dir: PathBuf,
+    temp_file: PathBuf,
     on_change: F,
 ) -> Result<LiveEditWatchHandle, CoreError>
 where
     F: Fn(LiveEditChangeEvent) + Send + Sync + 'static,
 {
-    let sandbox_dir = std::env::temp_dir()
-        .join("rsrar-edit")
-        .join(Uuid::new_v4().simple().to_string());
-    std::fs::create_dir_all(&sandbox_dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&sandbox_dir, std::fs::Permissions::from_mode(0o700));
-    }
-
-    let safe_name = Path::new(file_name)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("edited.bin");
-    let temp_file = sandbox_dir.join(safe_name);
-    std::fs::write(&temp_file, content)?;
-
-    let last_hash = Arc::new(Mutex::new(*blake3::hash(content).as_bytes()));
+    let initial_hash = hash_file_blake3(&temp_file)?;
+    let last_hash = Arc::new(Mutex::new(*initial_hash.as_bytes()));
     let stop = Arc::new(AtomicBool::new(false));
 
     let watch_target = temp_file.clone();
@@ -90,10 +87,9 @@ where
         let Ok(_event) = res else {
             return;
         };
-        let Ok(bytes) = std::fs::read(&watch_target) else {
+        let Ok(digest) = hash_file_blake3(&watch_target) else {
             return;
         };
-        let digest = blake3::hash(&bytes);
         let new_bytes = *digest.as_bytes();
         let changed = {
             let mut prev = hash_ref.lock();
@@ -129,27 +125,39 @@ where
     })
 }
 
+/// Writes `content` into a `0700` sandbox folder and watches its parent directory for atomic saves.
+pub fn start_live_edit_watch<F>(
+    session_id: u32,
+    node_id: u32,
+    archive_path: String,
+    file_name: &str,
+    content: &[u8],
+    on_change: F,
+) -> Result<LiveEditWatchHandle, CoreError>
+where
+    F: Fn(LiveEditChangeEvent) + Send + Sync + 'static,
+{
+    let sandbox_dir = create_live_edit_sandbox_dir()?;
+    let safe_name = Path::new(file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("edited.bin");
+    let temp_file = sandbox_dir.join(safe_name);
+    std::fs::write(&temp_file, content)?;
+    watch_live_edit_file(
+        session_id,
+        node_id,
+        archive_path,
+        sandbox_dir,
+        temp_file,
+        on_change,
+    )
+}
+
 /// Removes orphaned Live Edit sandbox folders (`$TMPDIR/rsrar-edit/*`) older than `max_age`.
 pub fn sweep_stale_live_edit_dirs(max_age: Duration) -> usize {
     let root = std::env::temp_dir().join("rsrar-edit");
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return 0;
-    };
-    let now = SystemTime::now();
-    let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let older = path
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age >= max_age);
-        if older && std::fs::remove_dir_all(&path).is_ok() {
-            removed += 1;
-        }
-    }
-    removed
+    crate::sweep_stale_session_dirs(&root, max_age, None)
 }
 
 /// Opens a local file or directory in the user's default OS application / file manager

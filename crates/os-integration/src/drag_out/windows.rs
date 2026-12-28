@@ -49,6 +49,11 @@ mod windows_drag {
     const CF_HDROP: u16 = 15;
     const GMEM_MOVEABLE: u32 = 0x0002;
     const GMEM_ZEROINIT: u32 = 0x0040;
+    const STGM_READ: u32 = 0x0000_0000;
+    const STGM_SHARE_DENY_WRITE: u32 = 0x0000_0020;
+    const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x0000_0100;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const MEM_STREAM_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
     #[repr(C)]
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -299,8 +304,8 @@ mod windows_drag {
             && obj.cf_contents != 0
             && (f.tymed & TYMED_ISTREAM) != 0
             && !obj.promises.is_empty()
-            && f.lindex >= 0
-            && usize::try_from(f.lindex).is_ok_and(|idx| idx < obj.promises.len())
+            && (f.lindex == -1
+                || usize::try_from(f.lindex).is_ok_and(|idx| idx < obj.promises.len()))
         {
             return true;
         }
@@ -390,38 +395,54 @@ mod windows_drag {
                 }
                 return S_OK;
             }
-            let data = if let Some(ref read_fn) = promise.read_bytes {
-                match read_fn() {
+            if promise.uncompressed_size <= MEM_STREAM_MAX_BYTES
+                && let Some(ref read_fn) = promise.read_bytes
+            {
+                let data = match read_fn() {
                     Ok(bytes) => bytes,
                     Err(_) => return E_FAIL,
-                }
-            } else {
-                let mut buf = Vec::new();
-                let Ok(td) = tempfile::tempdir() else {
-                    return E_FAIL;
                 };
-                if (promise.fulfill_to_dir)(td.path()).is_err() {
-                    return E_FAIL;
+                if let Ok(len_u32) = u32::try_from(data.len()) {
+                    let st = unsafe { SHCreateMemStream(data.as_ptr(), len_u32) };
+                    if st.is_null() {
+                        return E_FAIL;
+                    }
+                    unsafe {
+                        *med = STGMEDIUM {
+                            tymed: TYMED_ISTREAM,
+                            data: st,
+                            punk_for_release: ptr::null_mut(),
+                        };
+                    }
+                    return S_OK;
                 }
-                let base = promise
-                    .file_name
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or(&promise.file_name);
-                let target = td.path().join(base);
-                let Ok(mut file) = std::fs::File::open(target) else {
-                    return E_FAIL;
-                };
-                if file.read_to_end(&mut buf).is_err() {
-                    return E_FAIL;
-                }
-                buf
-            };
-            let Ok(len_u32) = u32::try_from(data.len()) else {
+            }
+            // Stream larger files (including >4 GiB) from a disk-backed `IStream` so RAM stays bounded.
+            let Ok(stage_dir) = super::super::create_drag_session_dir() else {
                 return E_FAIL;
             };
-            let st = unsafe { SHCreateMemStream(data.as_ptr(), len_u32) };
-            if st.is_null() {
+            if (promise.fulfill_to_dir)(&stage_dir).is_err() {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return E_FAIL;
+            }
+            let Some(materialized) = find_materialized_file(&stage_dir, &promise.file_name) else {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return E_FAIL;
+            };
+            let path_w = utf16_nul(&materialized.to_string_lossy());
+            let mut st: *mut c_void = ptr::null_mut();
+            let hr = unsafe {
+                SHCreateStreamOnFileEx(
+                    path_w.as_ptr(),
+                    STGM_READ | STGM_SHARE_DENY_WRITE,
+                    FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+                    0,
+                    ptr::null_mut(),
+                    &raw mut st,
+                )
+            };
+            if hr < 0 || st.is_null() {
+                let _ = std::fs::remove_dir_all(&stage_dir);
                 return E_FAIL;
             }
             unsafe {
@@ -587,6 +608,46 @@ mod windows_drag {
     #[link(name = "shlwapi")]
     unsafe extern "system" {
         fn SHCreateMemStream(p_init: *const u8, cb_init: u32) -> *mut c_void;
+        fn SHCreateStreamOnFileEx(
+            psz_file: *const u16,
+            grf_mode: u32,
+            dw_attributes: u32,
+            f_create: i32,
+            pstm_template: *mut c_void,
+            ppstm: *mut *mut c_void,
+        ) -> HRESULT;
+    }
+
+    fn find_materialized_file(root: &std::path::Path, file_name: &str) -> Option<PathBuf> {
+        let rel = file_name.trim_matches(['/', '\\']);
+        if !rel.is_empty() {
+            let direct = root.join(rel);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            if let Some(base) = rel.rsplit(['/', '\\']).next() {
+                let by_base = root.join(base);
+                if by_base.is_file() {
+                    return Some(by_base);
+                }
+            }
+        }
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    return Some(p);
+                }
+                if p.is_dir() {
+                    stack.push(p);
+                }
+            }
+        }
+        None
     }
     #[link(name = "user32")]
     unsafe extern "system" {

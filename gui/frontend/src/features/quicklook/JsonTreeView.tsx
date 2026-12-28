@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
 import { tr } from "../../stores/i18n";
 import { CheckIcon, ChevronRightIcon, CopyIcon } from "../../ui/icons";
+import { useCopyFeedback } from "../../ui/primitives";
 
 export interface JsonTreeViewProps {
   value: unknown;
@@ -154,7 +155,7 @@ function JsonBranch(props: JsonBranchProps) {
 export function JsonTreeView(props: JsonTreeViewProps) {
   const [expandAllTick, setExpandAllTick] = createSignal(0);
   const [expandAllState, setExpandAllState] = createSignal(false);
-  const [copied, setCopied] = createSignal(false);
+  const [copied, copyText] = useCopyFeedback();
 
   const isContainer = () => props.value !== null && typeof props.value === "object";
   const isArr = () => Array.isArray(props.value);
@@ -172,15 +173,7 @@ export function JsonTreeView(props: JsonTreeViewProps) {
     setExpandAllTick((t) => t + 1);
   };
 
-  const copyJson = () => {
-    try {
-      void navigator.clipboard?.writeText(JSON.stringify(props.value, null, 2));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
-    } catch {
-      // Ignore clipboard failures.
-    }
-  };
+  const copyJson = () => copyText(JSON.stringify(props.value, null, 2));
 
   return (
     <div class={`json-viewer ${props.compact ? "json-viewer--compact" : ""}`.trim()}>

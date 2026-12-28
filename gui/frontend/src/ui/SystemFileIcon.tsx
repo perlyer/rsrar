@@ -1,5 +1,14 @@
 import { Show, createEffect, createSignal } from "solid-js";
 import { isTauri, previewProtocolUrl } from "../ipc/client";
+import {
+  ARCHIVE_EXTS,
+  AUDIO_EXTS,
+  CODE_EXTS,
+  EXEC_EXTS,
+  IMAGE_EXTS,
+  SHEET_EXTS,
+  VIDEO_EXTS,
+} from "../ipc/previewHelper";
 
 export interface SystemFileIconProps {
   name: string;
@@ -18,27 +27,6 @@ type FileIconKind =
   | "sheet"
   | "doc";
 
-const ARCHIVE_EXT = new Set([
-  "rsrar", "rar", "7z", "zip", "tar", "gz", "tgz", "zst", "tzst", "xz", "txz",
-  "bz2", "tbz2", "lz4", "br", "iso", "udf", "dmg", "wim", "cab", "deb", "rpm",
-  "squashfs", "001",
-]);
-const IMAGE_EXT = new Set([
-  "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico", "avif", "tif", "tiff", "tga",
-]);
-const CODE_EXT = new Set([
-  "rs", "ts", "tsx", "js", "jsx", "json", "mcmeta", "toml", "yaml", "yml", "xml",
-  "html", "css", "scss", "py", "go", "c", "h", "cpp", "hpp", "cs", "java", "kt",
-  "swift", "sh", "bash", "zsh", "bat", "cmd", "ps1", "sql", "ini", "cfg", "conf", "lock",
-]);
-const EXEC_EXT = new Set([
-  "exe", "msi", "dll", "sys", "jar", "apk", "appimage", "so", "dylib", "wasm", "bin",
-]);
-const MEDIA_EXT = new Set([
-  "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "mp4", "mkv", "webm", "mov", "avi",
-]);
-const SHEET_EXT = new Set(["csv", "tsv", "xls", "xlsx", "ods", "parquet"]);
-
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return "file";
@@ -46,13 +34,13 @@ function extensionOf(name: string): string {
 }
 
 function classifyExt(ext: string): FileIconKind {
-  if (ARCHIVE_EXT.has(ext)) return "archive";
-  if (IMAGE_EXT.has(ext)) return "image";
-  if (CODE_EXT.has(ext)) return "code";
-  if (EXEC_EXT.has(ext)) return "exec";
-  if (MEDIA_EXT.has(ext)) return "media";
+  if (ARCHIVE_EXTS.has(ext)) return "archive";
+  if (IMAGE_EXTS.has(ext)) return "image";
+  if (CODE_EXTS.has(ext)) return "code";
+  if (EXEC_EXTS.has(ext)) return "exec";
+  if (AUDIO_EXTS.has(ext) || VIDEO_EXTS.has(ext)) return "media";
   if (ext === "pdf") return "pdf";
-  if (SHEET_EXT.has(ext)) return "sheet";
+  if (SHEET_EXTS.has(ext)) return "sheet";
   return "doc";
 }
 

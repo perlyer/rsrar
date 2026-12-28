@@ -1,11 +1,12 @@
-//! Lock-free `Read + Seek` backend cursor and bounded channel pipe adapters.
+//! Lock-free `Read + Seek` backend cursor, bounded sub-slice views, and channel pipe adapters.
 
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use rsrar_core::{CoreError, StorageBackend};
+use bytes::Bytes;
+use rsrar_core::{CancelToken, CoreError, StorageBackend};
 
 /// Sequential `Read + Seek` cursor over a positional [`StorageBackend`] (lock-free & cloneable).
 #[derive(Clone)]
@@ -44,6 +45,120 @@ impl Read for BackendReadSeek {
 impl io::Seek for BackendReadSeek {
     fn seek(&mut self, style: io::SeekFrom) -> io::Result<u64> {
         let len = i128::from(self.backend.len());
+        let next = match style {
+            io::SeekFrom::Start(p) => i128::from(p),
+            io::SeekFrom::End(delta) => len.saturating_add(i128::from(delta)),
+            io::SeekFrom::Current(delta) => i128::from(self.pos).saturating_add(i128::from(delta)),
+        };
+        if next < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid seek to negative offset",
+            ));
+        }
+        self.pos = u64::try_from(next).unwrap_or(u64::MAX);
+        Ok(self.pos)
+    }
+}
+
+/// Bounded positional view `[start..start+len)` over an existing [`StorageBackend`].
+#[derive(Clone)]
+pub(crate) struct SubSliceBackend {
+    backend: Arc<dyn StorageBackend>,
+    start: u64,
+    len: u64,
+}
+
+impl std::fmt::Debug for SubSliceBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubSliceBackend")
+            .field("start", &self.start)
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SubSliceBackend {
+    pub(crate) fn new(backend: Arc<dyn StorageBackend>, start: u64, len: u64) -> Self {
+        let available = backend.len().saturating_sub(start);
+        Self {
+            backend,
+            start,
+            len: len.min(available),
+        }
+    }
+}
+
+impl StorageBackend for SubSliceBackend {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn is_remote(&self) -> bool {
+        self.backend.is_remote()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, CoreError> {
+        if offset >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        let rem = self.len - offset;
+        let cap = usize::try_from(rem).unwrap_or(buf.len()).min(buf.len());
+        let Some(slice) = buf.get_mut(..cap) else {
+            return Ok(0);
+        };
+        self.backend
+            .read_at(self.start.saturating_add(offset), slice)
+    }
+
+    fn bytes_transferred(&self) -> u64 {
+        self.backend.bytes_transferred()
+    }
+}
+
+/// Bounded sequential `Read + Seek` view `[start..start+len)` over a [`StorageBackend`].
+#[derive(Clone)]
+pub(crate) struct SubSliceReadSeek {
+    backend: Arc<dyn StorageBackend>,
+    start: u64,
+    len: u64,
+    pos: u64,
+}
+
+impl SubSliceReadSeek {
+    pub(crate) fn new(backend: Arc<dyn StorageBackend>, start: u64, len: u64) -> Self {
+        let available = backend.len().saturating_sub(start);
+        Self {
+            backend,
+            start,
+            len: len.min(available),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SubSliceReadSeek {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        let rem = self.len - self.pos;
+        let cap = usize::try_from(rem).unwrap_or(buf.len()).min(buf.len());
+        let Some(slice) = buf.get_mut(..cap) else {
+            return Ok(0);
+        };
+        let n = self
+            .backend
+            .read_at(self.start.saturating_add(self.pos), slice)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        self.pos = self.pos.saturating_add(n as u64);
+        Ok(n)
+    }
+}
+
+impl io::Seek for SubSliceReadSeek {
+    fn seek(&mut self, style: io::SeekFrom) -> io::Result<u64> {
+        let len = i128::from(self.len);
         let next = match style {
             io::SeekFrom::Start(p) => i128::from(p),
             io::SeekFrom::End(delta) => len.saturating_add(i128::from(delta)),
@@ -166,10 +281,21 @@ impl Write for ChannelPipeWriter {
     }
 }
 
-pub(super) struct ResultChannelReader {
-    pub(super) rx: mpsc::Receiver<Result<Vec<u8>, String>>,
-    pub(super) cur: Vec<u8>,
-    pub(super) pos: usize,
+/// Bounded-channel `Read` adapter propagating `CoreError` chunks directly into `SafeEntrySink`.
+pub(crate) struct ResultChannelReader {
+    rx: mpsc::Receiver<Result<Bytes, CoreError>>,
+    cur: Bytes,
+    pos: usize,
+}
+
+impl ResultChannelReader {
+    pub(crate) fn new(rx: mpsc::Receiver<Result<Bytes, CoreError>>) -> Self {
+        Self {
+            rx,
+            cur: Bytes::new(),
+            pos: 0,
+        }
+    }
 }
 
 impl Read for ResultChannelReader {
@@ -180,7 +306,7 @@ impl Read for ResultChannelReader {
                     self.cur = buf;
                     self.pos = 0;
                 }
-                Ok(Err(e)) => return Err(io::Error::new(io::ErrorKind::InvalidData, e)),
+                Ok(Err(e)) => return Err(io::Error::other(e)),
                 Err(_) => return Ok(0),
             }
         }
@@ -193,5 +319,131 @@ impl Read for ResultChannelReader {
         } else {
             Ok(0)
         }
+    }
+}
+
+/// Bounded-channel `Write` adapter feeding 64 KiB chunks into a [`ResultChannelReader`].
+pub(crate) struct ChannelChunkWriter {
+    tx: mpsc::SyncSender<Result<Bytes, CoreError>>,
+    buf: Vec<u8>,
+}
+
+impl ChannelChunkWriter {
+    pub(crate) fn new(tx: mpsc::SyncSender<Result<Bytes, CoreError>>) -> Self {
+        Self {
+            tx,
+            buf: Vec::with_capacity(64 * 1024),
+        }
+    }
+
+    pub(crate) fn send_error(self, err: CoreError) {
+        let _ = self.tx.send(Err(err));
+    }
+
+    fn flush_buf(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(64 * 1024));
+        self.tx
+            .send(Ok(Bytes::from(chunk)))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "stream consumer closed"))
+    }
+}
+
+impl Write for ChannelChunkWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let mut rest = data;
+        while !rest.is_empty() {
+            let room = (64 * 1024usize).saturating_sub(self.buf.len());
+            let take = room.min(rest.len());
+            let Some((head, tail)) = rest.split_at_checked(take) else {
+                break;
+            };
+            self.buf.extend_from_slice(head);
+            rest = tail;
+            if self.buf.len() >= 64 * 1024 {
+                self.flush_buf()?;
+            }
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_buf()
+    }
+}
+
+/// `Write` wrapper that enforces an optional `max_bytes` preview ceiling and [`CancelToken`].
+pub(crate) struct LimitedStreamWriter<'a> {
+    inner: &'a mut dyn Write,
+    max_bytes: Option<u64>,
+    written: u64,
+    limit_reached: bool,
+    cancel: &'a CancelToken,
+}
+
+impl<'a> LimitedStreamWriter<'a> {
+    pub(crate) fn new(
+        inner: &'a mut dyn Write,
+        max_bytes: Option<u64>,
+        cancel: &'a CancelToken,
+    ) -> Self {
+        Self {
+            inner,
+            max_bytes,
+            written: 0,
+            limit_reached: false,
+            cancel,
+        }
+    }
+
+    pub(crate) const fn written(&self) -> u64 {
+        self.written
+    }
+
+    pub(crate) const fn limit_reached(&self) -> bool {
+        self.limit_reached
+    }
+}
+
+impl Write for LimitedStreamWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Err(e) = self.cancel.check_or_wait() {
+            return Err(io::Error::other(e));
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let Some(limit) = self.max_bytes else {
+            self.inner.write_all(buf)?;
+            self.written = self.written.saturating_add(buf.len() as u64);
+            return Ok(buf.len());
+        };
+        let rem = limit.saturating_sub(self.written);
+        if rem == 0 {
+            self.limit_reached = true;
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "max_bytes limit reached",
+            ));
+        }
+        let take = usize::try_from(rem).unwrap_or(buf.len()).min(buf.len());
+        if let Some(slice) = buf.get(..take) {
+            self.inner.write_all(slice)?;
+            self.written = self.written.saturating_add(slice.len() as u64);
+        }
+        if self.written >= limit {
+            self.limit_reached = true;
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "max_bytes limit reached",
+            ));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
     }
 }

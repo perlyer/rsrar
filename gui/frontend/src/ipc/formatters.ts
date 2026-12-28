@@ -1,5 +1,21 @@
-// Human-readable size/date/method formatters and localized file-kind classifier.
+// Human-readable size/date/method formatters, theme/host utilities, and localized file-kind classifier.
 import { tr } from "../stores/i18n";
+import type { ThemeMode } from "./types";
+
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function applyThemeMode(mode: ThemeMode): void {
+  if (typeof document === "undefined") return;
+  const effective =
+    mode === "system"
+      ? typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
+        ? "light"
+        : "dark"
+      : mode;
+  document.documentElement.setAttribute("data-theme", effective);
+}
 
 export function formatBytes(n: bigint | number): string {
   const v = typeof n === "bigint" ? Number(n) : n;
@@ -17,15 +33,19 @@ export function formatDateTime(sec: bigint): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Shared encoding table for Inspector, StatusBar, and Settings selects. */
+/** Shared encoding table matching all 11 VFS EncodingId variants. */
 export const ENCODINGS: ReadonlyArray<readonly [string, string]> = [
   ["utf-8", "UTF-8"],
   ["cp866", "CP866 (DOS)"],
   ["windows-1251", "Windows-1251"],
   ["windows-1252", "Windows-1252"],
   ["cp437", "CP437 (DOS)"],
+  ["cp850", "CP850 (DOS)"],
+  ["cp852", "CP852 (DOS)"],
   ["shift-jis", "Shift-JIS"],
   ["gbk", "GBK"],
+  ["big5", "Big5"],
+  ["euc-kr", "EUC-KR"],
 ];
 
 export function basename(path: string): string {
@@ -60,11 +80,14 @@ const FILE_TYPE_LABELS: Record<string, [string, string]> = {
   env: ["Env Variables", "Переменные среды"],
 };
 
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "bmp", "avif"]);
-const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "zst", "xz", "bz2", "lz4", "br", "rsrar", "dmg", "iso", "wim", "cab", "deb", "rpm"]);
-const CODE_EXTS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "c", "cpp", "h", "hpp", "swift", "kt", "java", "sh", "bash", "zsh", "html", "css", "scss", "sql", "lua", "rb"]);
-const AUDIO_EXTS = new Set(["mp3", "wav", "flac", "ogg", "m4a", "aac"]);
-const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "mkv", "avi"]);
+const toSet = (s: string) => new Set(s.split(" "));
+export const IMAGE_EXTS = toSet("png jpg jpeg webp gif svg ico bmp avif tif tiff tga");
+export const ARCHIVE_EXTS = toSet("zip cbz cbr rar 7z tar gz tgz zst tzst xz txz bz2 tbz tbz2 lz4 lzma br rsrar dmg iso udf wim esd cab msi deb rpm squashfs appimage 001");
+export const CODE_EXTS = toSet("rs toml ts tsx js jsx mjs cjs json mcmeta yaml yml xml py go c cpp h hpp cs swift kt java sh bash zsh bat cmd ps1 html css scss sql ini cfg conf lock lua rb");
+export const AUDIO_EXTS = toSet("mp3 wav flac ogg m4a aac opus");
+export const VIDEO_EXTS = toSet("mp4 mov webm mkv avi");
+export const EXEC_EXTS = toSet("exe msi dll sys jar apk appimage so dylib wasm bin");
+export const SHEET_EXTS = toSet("csv tsv xls xlsx ods parquet");
 
 export function describeFileType(
   name: string,
@@ -104,26 +127,13 @@ export function formatPermissions(modeShort: number, isDir: boolean, isSymlink: 
   );
 }
 
+const METHODS = [
+  "Store", "Deflate", "Deflate64", "BZip2", "LZMA", "LZMA2", "Zstd", "LZ4",
+  "Brotli", "PPMd", "LZFSE", "XPRESS", "LZX", "RAR", "AEAD", "LZMS",
+];
+
 export function methodLabel(code: number): string {
-  const map: Record<number, string> = {
-    0: "Store",
-    1: "Deflate",
-    2: "Deflate64",
-    3: "BZip2",
-    4: "LZMA",
-    5: "LZMA2",
-    6: "Zstd",
-    7: "LZ4",
-    8: "Brotli",
-    9: "PPMd",
-    10: "LZFSE",
-    11: "XPRESS",
-    12: "LZX",
-    13: "RAR",
-    14: "AEAD",
-    15: "LZMS",
-  };
-  return map[code] ?? "—";
+  return METHODS[code] ?? "—";
 }
 
 export function defaultExtractDirFor(source: string): string {

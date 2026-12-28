@@ -73,13 +73,13 @@ export function SafeMarkdown(props: { text: string }) {
 }
 
 function renderInline(line: string) {
-  const parts = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g);
+  const parts = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https:\/\/[^)]+\))/g);
   return (
     <For each={parts}>
       {(seg) => {
         if (seg.startsWith("`") && seg.endsWith("`")) return <code>{seg.slice(1, -1)}</code>;
         if (seg.startsWith("**") && seg.endsWith("**")) return <strong>{seg.slice(2, -2)}</strong>;
-        const m = /^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/.exec(seg);
+        const m = /^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/.exec(seg);
         if (m) {
           const href = m[2];
           return (

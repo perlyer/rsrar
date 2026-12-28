@@ -35,6 +35,9 @@ unsafe extern "system" fn cm_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
+    if this.is_null() || riid.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     let id = unsafe { *riid };
     if id == IID_IUNKNOWN || id == IID_ISHELL_EXT_INIT {
         unsafe { *out = this };
@@ -55,6 +58,9 @@ unsafe extern "system" fn cm_menu_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
+    if this.is_null() || riid.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     let base = unsafe {
         this.cast::<u8>()
             .sub(std::mem::size_of::<*const c_void>())
@@ -163,7 +169,8 @@ unsafe extern "system" fn cm_init(
         punk_for_release: ptr::null_mut(),
     };
     let vtbl = unsafe { *(*(data_obj.cast::<*const IDataObjectGetVtbl>())) };
-    if unsafe { (vtbl.get_data)(data_obj, &raw const fmt, &raw mut med) } < 0 || med.data.is_null() {
+    if unsafe { (vtbl.get_data)(data_obj, &raw const fmt, &raw mut med) } < 0 || med.data.is_null()
+    {
         return E_FAIL;
     }
     let mut paths = Vec::new();
@@ -194,30 +201,44 @@ unsafe extern "system" fn cm_query_menu(
     hmenu: *mut c_void,
     index_menu: u32,
     id_cmd_first: u32,
-    _id_cmd_last: u32,
-    _flags: u32,
+    id_cmd_last: u32,
+    flags: u32,
 ) -> HRESULT {
-    for (i, verb) in ShellVerb::ALL.iter().enumerate() {
+    if hmenu.is_null() {
+        return E_POINTER;
+    }
+    if (flags & CMF_DEFAULTONLY) != 0 {
+        return 0;
+    }
+    if id_cmd_last < id_cmd_first {
+        return 0;
+    }
+    let max_slots = usize::try_from(id_cmd_last - id_cmd_first)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1);
+    let count = ShellVerb::ALL.len().min(max_slots);
+    for (i, verb) in ShellVerb::ALL.iter().take(count).enumerate() {
         let text: Vec<u16> = verb
             .title()
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
+        let offset = u32::try_from(i).unwrap_or(0);
         unsafe {
             InsertMenuW(
                 hmenu,
-                index_menu + u32::try_from(i).unwrap_or(0),
+                index_menu.saturating_add(offset),
                 MF_STRING,
-                (id_cmd_first + u32::try_from(i).unwrap_or(0)) as usize,
+                (id_cmd_first + offset) as usize,
                 text.as_ptr(),
             )
         };
     }
-    i32::try_from(ShellVerb::ALL.len()).unwrap_or(0)
+    i32::try_from(count).unwrap_or(0)
 }
 unsafe extern "system" fn cm_invoke(this: *mut c_void, ici: *const CMINVOKECOMMANDINFO) -> HRESULT {
-    if ici.is_null() {
-        return E_FAIL;
+    if this.is_null() || ici.is_null() {
+        return E_POINTER;
     }
     let base = unsafe {
         this.cast::<u8>()
@@ -269,6 +290,9 @@ unsafe extern "system" fn cf_qi(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
+    if this.is_null() || riid.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     let id = unsafe { *riid };
     if id == IID_IUNKNOWN || id == IID_ICLASS_FACTORY {
         unsafe { *out = this };
@@ -305,7 +329,11 @@ unsafe extern "system" fn cf_create(
     riid: *const GUID,
     out: *mut *mut c_void,
 ) -> HRESULT {
+    if riid.is_null() || out.is_null() {
+        return E_POINTER;
+    }
     if !outer.is_null() {
+        unsafe { *out = ptr::null_mut() };
         return E_CLASS_NO_AGGREGATION;
     }
     let id = unsafe { *riid };
@@ -350,7 +378,7 @@ pub unsafe extern "system" fn DllGetClassObject(
     ppv: *mut *mut c_void,
 ) -> HRESULT {
     if rclsid.is_null() || riid.is_null() || ppv.is_null() {
-        return E_FAIL;
+        return E_POINTER;
     }
     if unsafe { *rclsid } != CLSID_RSRAR_EXPLORER_CMD {
         unsafe { *ppv = ptr::null_mut() };

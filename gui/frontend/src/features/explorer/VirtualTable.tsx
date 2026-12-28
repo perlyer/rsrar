@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Portal } from "solid-js/web";
 import {
   FLAG_DIR,
   FLAG_ENCRYPTED,
@@ -15,13 +16,15 @@ import {
   methodLabel,
 } from "../../ipc/formatters";
 import { modKey } from "../../ipc/client";
-import { Button, Kbd } from "../../ui/primitives";
+import { Button, Kbd, clampPopover } from "../../ui/primitives";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { ChevronDownIcon, LinkIcon, LockIcon } from "../../ui/icons";
 
 export interface VirtualTableProps {
+  tabId: string;
   dirNode: number;
+  initialScrollTop: number;
   rows: ViewportRow[];
   totalRows: number;
   startRow: number;
@@ -34,6 +37,7 @@ export interface VirtualTableProps {
   onResetFilter: () => void;
   onSort: (field: string) => void;
   onRangeChange: (offset: number, limit: number) => void;
+  onScrollTopChange: (scrollTop: number) => void;
   onSelect: (ids: number[]) => void;
   onOpenRow: (row: ViewportRow) => void;
   onGoUp: () => void;
@@ -50,14 +54,39 @@ interface MarqueeRect {
   h: number;
 }
 
+const VT_COLUMNS: ReadonlyArray<readonly [string, string, string, string]> = [
+  ["name", "Name", "Имя", ""],
+  ["size", "Size", "Размер", "num"],
+  ["compressed", "Packed", "Сжатый", "num col-pack"],
+  ["ratio", "Ratio", "Сжатие", "num col-pack"],
+  ["kind", "Type", "Тип", "col-type"],
+  ["modified", "Modified", "Изменён", ""],
+  ["method", "Method", "Метод", "col-extra"],
+  ["crc32", "CRC32", "CRC32", "num col-extra"],
+];
+
 export function VirtualTable(props: VirtualTableProps) {
   let scroller: HTMLDivElement | undefined;
+  let ctxMenuRef: HTMLDivElement | undefined;
   const [viewportH, setViewportH] = createSignal(520);
   const [marquee, setMarquee] = createSignal<MarqueeRect | null>(null);
   const [anchorNodeId, setAnchorNodeId] = createSignal<number | null>(null);
   const [ctxMenu, setCtxMenu] = createSignal<{ x: number; y: number; row: ViewportRow } | null>(null);
   const rh = () => props.rowHeight ?? 28;
+  const parentShift = () => (props.showParentRow ? rh() : 0);
   const metrics = () => computeScrollMetrics(props.totalRows, rh(), viewportH());
+
+  createEffect(() => {
+    const m = ctxMenu();
+    if (!m) return;
+    queueMicrotask(() => {
+      if (!ctxMenuRef) return;
+      const pos = clampPopover(ctxMenuRef, m.x, m.y);
+      if (pos.left !== m.x || pos.top !== m.y) {
+        setCtxMenu((cur) => (cur ? { ...cur, x: pos.left, y: pos.top } : null));
+      }
+    });
+  });
 
   onMount(() => {
     const closeMenu = () => setCtxMenu(null);
@@ -78,6 +107,9 @@ export function VirtualTable(props: VirtualTableProps) {
       ro.observe(scroller);
       setViewportH(scroller.clientHeight || 520);
     }
+    if (scroller && props.initialScrollTop > 0) {
+      scroller.scrollTop = props.initialScrollTop;
+    }
     onCleanup(() => {
       window.removeEventListener("mousedown", closeMenu);
       window.removeEventListener("blur", closeMenu);
@@ -86,20 +118,21 @@ export function VirtualTable(props: VirtualTableProps) {
     });
   });
 
-  let dragStart: { x: number; y: number; ids: number[]; fired: boolean } | null = null;
+  let dragStart: { x: number; y: number; ids: number[]; fired: boolean; collapseToId?: number } | null = null;
   let marqueeStart: { x: number; y: number; additive: boolean; baseIds: Set<number> } | null = null;
   let lastRangeOffset = -1;
   let lastRangeLimit = -1;
 
   createEffect(
     on(
-      () => props.dirNode,
+      () => [props.tabId, props.dirNode] as const,
       () => {
-        if (scroller) scroller.scrollTop = 0;
+        if (scroller) scroller.scrollTop = props.initialScrollTop;
         lastRangeOffset = -1;
         lastRangeLimit = -1;
+        setAnchorNodeId(null);
+        setCtxMenu(null);
       },
-      { defer: true },
     ),
   );
 
@@ -117,12 +150,15 @@ export function VirtualTable(props: VirtualTableProps) {
   const handleScroll = () => {
     if (!scroller) return;
     if (ctxMenu()) setCtxMenu(null);
+    props.onScrollTopChange(scroller.scrollTop);
     const h = scroller.clientHeight || 520;
     setViewportH(h);
-    const first = scrollTopToRow(scroller.scrollTop, rh(), metrics(), props.totalRows);
+    const pShift = parentShift();
+    const effectiveTop = Math.max(0, scroller.scrollTop - pShift);
+    const first = scrollTopToRow(effectiveTop, rh(), metrics(), props.totalRows);
     const visibleCount = Math.max(1, Math.ceil(h / rh()));
     const maxOffset = Math.max(0, props.totalRows - visibleCount);
-    const maxScrollTop = Math.max(1, metrics().scrollHeight - h);
+    const maxScrollTop = Math.max(1, metrics().scrollHeight + pShift - h);
     // At the bottom of scaled spacers (>16M px), snap offset precisely so the final row is reachable.
     const isNearBottom = scroller.scrollTop >= maxScrollTop - 2;
     const offset = isNearBottom
@@ -155,6 +191,7 @@ export function VirtualTable(props: VirtualTableProps) {
     e.stopPropagation();
     const list = props.rows;
     let nextIds: number[];
+    let collapseToId: number | undefined;
     if (e.shiftKey && anchorNodeId() !== null) {
       const a = list.findIndex((r) => r.nodeId === anchorNodeId());
       const b = list.findIndex((r) => r.nodeId === row.nodeId);
@@ -172,13 +209,14 @@ export function VirtualTable(props: VirtualTableProps) {
       setAnchorNodeId(row.nodeId);
     } else if (props.selectedIds.has(row.nodeId)) {
       nextIds = Array.from(props.selectedIds);
+      if (props.selectedIds.size > 1) collapseToId = row.nodeId;
       setAnchorNodeId(row.nodeId);
     } else {
       nextIds = [row.nodeId];
       setAnchorNodeId(row.nodeId);
     }
     props.onSelect(nextIds);
-    dragStart = { x: e.clientX, y: e.clientY, ids: nextIds, fired: false };
+    dragStart = { x: e.clientX, y: e.clientY, ids: nextIds, fired: false, collapseToId };
   };
 
   const handleViewportPointerDown = (e: PointerEvent) => {
@@ -187,8 +225,12 @@ export function VirtualTable(props: VirtualTableProps) {
     if (target?.closest(".vt-header")) return;
     const s = getUiScale();
     const rect = scroller.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / s + scroller.scrollLeft;
-    const y = (e.clientY - rect.top) / s + scroller.scrollTop - 28;
+    const localX = (e.clientX - rect.left) / s;
+    const localY = (e.clientY - rect.top) / s;
+    // Ignore pointer-downs on scrollbar gutters so scrollbar drags never start a marquee box.
+    if (localX >= scroller.clientWidth || localY >= scroller.clientHeight) return;
+    const x = localX + scroller.scrollLeft;
+    const y = localY + scroller.scrollTop - 28;
     const additive = e.metaKey || e.ctrlKey || e.shiftKey;
     marqueeStart = { x, y, additive, baseIds: additive ? new Set(props.selectedIds) : new Set() };
     if (!additive) props.onSelect([]);
@@ -225,7 +267,10 @@ export function VirtualTable(props: VirtualTableProps) {
     }
   };
 
-  const handlePointerUp = () => {
+  const finishPointer = (isPointerUp: boolean) => {
+    if (isPointerUp && dragStart && !dragStart.fired && dragStart.collapseToId !== undefined) {
+      props.onSelect([dragStart.collapseToId]);
+    }
     dragStart = null;
     marqueeStart = null;
     setMarquee(null);
@@ -298,17 +343,21 @@ export function VirtualTable(props: VirtualTableProps) {
   );
   const sortCls = (field: string, extra = "") =>
     `${extra} ${props.sortField === field ? "sorted" : ""}`.trim();
+  const ariaSort = (field: string): "ascending" | "descending" | "none" =>
+    props.sortField === field ? (props.sortAsc ? "ascending" : "descending") : "none";
   const layerOffsetY = () => {
+    if (props.startRow === 0) return 0;
+    const pShift = parentShift();
     const m = metrics();
-    if (m.scale <= 1) return props.startRow * rh();
+    if (m.scale <= 1) return props.startRow * rh() + pShift;
     const visiblePx = props.rows.length * rh();
-    const totalScrollable = m.scrollHeight;
+    const totalScrollable = m.scrollHeight + pShift;
     const rawOffset = props.startRow * rh();
     // Anchor the final slice cleanly at the very bottom of the scaled spacer so the last row is always visible.
     if (props.startRow + props.rows.length >= props.totalRows) {
       return Math.max(0, totalScrollable - visiblePx);
     }
-    return Math.max(0, Math.min(totalScrollable - visiblePx, rawOffset / m.scale));
+    return Math.max(pShift, Math.min(totalScrollable - visiblePx, rawOffset / m.scale + pShift));
   };
   const ratioNum = (row: ViewportRow) => {
     if (row.uncompressedSize === 0n) return null;
@@ -319,9 +368,9 @@ export function VirtualTable(props: VirtualTableProps) {
     <div
       class="table-pane"
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerLeave={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerUp={() => finishPointer(true)}
+      onPointerLeave={() => finishPointer(false)}
+      onPointerCancel={() => finishPointer(false)}
     >
       <div
         class="vt-viewport"
@@ -335,14 +384,19 @@ export function VirtualTable(props: VirtualTableProps) {
         onKeyDown={handleKeyDown}
       >
         <div class="vt-header" role="row">
-          <button type="button" class={sortCls("name")} onClick={() => props.onSort("name")}>{tr("Name", "Имя")} {sortIcon("name")}</button>
-          <button type="button" class={sortCls("size", "num")} onClick={() => props.onSort("size")}>{tr("Size", "Размер")} {sortIcon("size")}</button>
-          <button type="button" class={sortCls("compressed", "num col-pack")} onClick={() => props.onSort("compressed")}>{tr("Packed", "Сжатый")} {sortIcon("compressed")}</button>
-          <button type="button" class={sortCls("ratio", "num col-pack")} onClick={() => props.onSort("ratio")}>{tr("Ratio", "Сжатие")} {sortIcon("ratio")}</button>
-          <button type="button" class={sortCls("kind", "col-type")} onClick={() => props.onSort("kind")}>{tr("Type", "Тип")} {sortIcon("kind")}</button>
-          <button type="button" class={sortCls("modified")} onClick={() => props.onSort("modified")}>{tr("Modified", "Изменён")} {sortIcon("modified")}</button>
-          <button type="button" class={sortCls("method", "col-extra")} onClick={() => props.onSort("method")}>{tr("Method", "Метод")} {sortIcon("method")}</button>
-          <button type="button" class={sortCls("crc32", "num col-extra")} onClick={() => props.onSort("crc32")}>CRC32 {sortIcon("crc32")}</button>
+          <For each={VT_COLUMNS}>
+            {([field, en, ru, extra]) => (
+              <button
+                type="button"
+                role="columnheader"
+                aria-sort={ariaSort(field)}
+                class={sortCls(field, extra)}
+                onClick={() => props.onSort(field)}
+              >
+                {tr(en, ru)} {sortIcon(field)}
+              </button>
+            )}
+          </For>
         </div>
 
         <Show
@@ -371,18 +425,23 @@ export function VirtualTable(props: VirtualTableProps) {
             </Show>
             <div class="vt-layer" style={{ transform: `translate3d(0, ${layerOffsetY()}px, 0)` }}>
               <Show when={props.showParentRow && props.startRow === 0}>
-                <div class="vt-row vt-row--parent" role="row" onDblClick={() => props.onGoUp()}>
-                  <div class="vt-name">
+                <div
+                  class="vt-row vt-row--parent"
+                  role="row"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onDblClick={() => props.onGoUp()}
+                >
+                  <div class="vt-name" role="gridcell">
                     <SystemFileIcon name=".." isDir isParent size={17} />
                     <span class="vt-name-text vt-name-text--dir">..</span>
                   </div>
-                  <div class="vt-num" />
-                  <div class="vt-num col-pack" />
-                  <div class="vt-num col-pack" />
-                  <div class="vt-cell-text col-type">{tr("File folder", "Папка с файлами")}</div>
-                  <div class="vt-cell-date" />
-                  <div class="vt-cell-text col-extra" />
-                  <div class="vt-num col-extra" />
+                  <div class="vt-num" role="gridcell" />
+                  <div class="vt-num col-pack" role="gridcell" />
+                  <div class="vt-num col-pack" role="gridcell" />
+                  <div class="vt-cell-text col-type" role="gridcell">{tr("File folder", "Папка с файлами")}</div>
+                  <div class="vt-cell-date" role="gridcell" />
+                  <div class="vt-cell-text col-extra" role="gridcell" />
+                  <div class="vt-num col-extra" role="gridcell" />
                 </div>
               </Show>
               <For each={props.rows}>
@@ -405,14 +464,10 @@ export function VirtualTable(props: VirtualTableProps) {
                           setAnchorNodeId(row.nodeId);
                         }
                         const s = getUiScale();
-                        const vw = window.innerWidth / s;
-                        const vh = window.innerHeight / s;
-                        const x = Math.min(vw - 236, Math.max(8, e.clientX / s));
-                        const y = Math.min(vh - 196, Math.max(8, e.clientY / s));
-                        setCtxMenu({ x, y, row });
+                        setCtxMenu({ x: Math.max(8, e.clientX / s), y: Math.max(8, e.clientY / s), row });
                       }}
                     >
-                      <div class="vt-name">
+                      <div class="vt-name" role="gridcell">
                         <Show
                           when={!isSymlink()}
                           fallback={<span class="vt-icon-file"><LinkIcon size={14} /></span>}
@@ -426,13 +481,13 @@ export function VirtualTable(props: VirtualTableProps) {
                           </span>
                         </Show>
                       </div>
-                      <div class="vt-num">
+                      <div class="vt-num" role="gridcell">
                         {row.uncompressedSize > 0n ? formatBytes(row.uncompressedSize) : isDir() ? "" : "0 B"}
                       </div>
-                      <div class="vt-num col-pack">
+                      <div class="vt-num col-pack" role="gridcell">
                         {row.compressedSize > 0n ? formatBytes(row.compressedSize) : isDir() ? "" : "0 B"}
                       </div>
-                      <div class="vt-num col-pack">
+                      <div class="vt-num col-pack" role="gridcell">
                         <Show when={r() !== null && (!isDir() || row.uncompressedSize > 0n)} fallback="">
                           <div class="ratio-cell">
                             <span>{r()!.toFixed(0)}%</span>
@@ -442,12 +497,12 @@ export function VirtualTable(props: VirtualTableProps) {
                           </div>
                         </Show>
                       </div>
-                      <div class="vt-cell-text col-type" title={describeFileType(row.name, isDir(), isSymlink(), row.childCount)}>
+                      <div class="vt-cell-text col-type" role="gridcell" title={describeFileType(row.name, isDir(), isSymlink(), row.childCount)}>
                         {describeFileType(row.name, isDir(), isSymlink(), row.childCount)}
                       </div>
-                      <div class="vt-cell-date">{formatDateTime(row.mtimeUnixSec)}</div>
-                      <div class="vt-cell-text col-extra">{isDir() ? "" : methodLabel(row.methodCode)}</div>
-                      <div class="vt-num vt-num--mono col-extra">
+                      <div class="vt-cell-date" role="gridcell">{formatDateTime(row.mtimeUnixSec)}</div>
+                      <div class="vt-cell-text col-extra" role="gridcell">{isDir() ? "" : methodLabel(row.methodCode)}</div>
+                      <div class="vt-num vt-num--mono col-extra" role="gridcell">
                         {row.crc32 ? row.crc32.toString(16).toUpperCase().padStart(8, "0") : ""}
                       </div>
                     </div>
@@ -463,80 +518,83 @@ export function VirtualTable(props: VirtualTableProps) {
         {(m) => {
           const isDir = () => (m().row.flags & FLAG_DIR) !== 0;
           return (
-            <div
-              class="ui-popover"
-              role="menu"
-              style={{ left: `${m().x}px`, top: `${m().y}px` }}
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                class="ui-menu-item"
-                onClick={() => {
-                  const r = m().row;
-                  setCtxMenu(null);
-                  props.onOpenRow(r);
-                }}
+            <Portal>
+              <div
+                ref={ctxMenuRef}
+                class="ui-popover"
+                role="menu"
+                style={{ left: `${m().x}px`, top: `${m().y}px` }}
+                onMouseDown={(e) => e.stopPropagation()}
               >
-                <span>{isDir() ? tr("Open Folder", "Открыть папку") : tr("Quick Look", "Быстрый просмотр")}</span>
-                <Kbd>{isDir() ? "Enter" : "Space"}</Kbd>
-              </button>
-              <Show when={props.onExtractSelection}>
                 <button
                   type="button"
                   role="menuitem"
                   class="ui-menu-item"
                   onClick={() => {
+                    const r = m().row;
                     setCtxMenu(null);
-                    props.onExtractSelection?.();
+                    props.onOpenRow(r);
                   }}
                 >
-                  <span>{tr("Extract Selected…", "Извлечь выделенное…")}</span>
-                  <Kbd>{modKey("E")}</Kbd>
+                  <span>{isDir() ? tr("Open Folder", "Открыть папку") : tr("Quick Look", "Быстрый просмотр")}</span>
+                  <Kbd>{isDir() ? "Enter" : "Space"}</Kbd>
                 </button>
-              </Show>
-              <Show when={!isDir() && props.onLiveEditSelection}>
+                <Show when={props.onExtractSelection}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="ui-menu-item"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      props.onExtractSelection?.();
+                    }}
+                  >
+                    <span>{tr("Extract Selected…", "Извлечь выделенное…")}</span>
+                    <Kbd>{modKey("E")}</Kbd>
+                  </button>
+                </Show>
+                <Show when={!isDir() && props.onLiveEditSelection}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="ui-menu-item"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      props.onLiveEditSelection?.();
+                    }}
+                  >
+                    <span>{tr("Live Edit Externally", "Правка во внешнем редакторе")}</span>
+                    <Kbd>F4</Kbd>
+                  </button>
+                </Show>
+                <div class="ui-menu-sep" role="separator" />
                 <button
                   type="button"
                   role="menuitem"
                   class="ui-menu-item"
                   onClick={() => {
-                    setCtxMenu(null);
-                    props.onLiveEditSelection?.();
-                  }}
-                >
-                  <span>{tr("Live Edit Externally", "Правка во внешнем редакторе")}</span>
-                  <Kbd>F4</Kbd>
-                </button>
-              </Show>
-              <div class="ui-menu-sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                class="ui-menu-item"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(m().row.name);
-                  setCtxMenu(null);
-                }}
-              >
-                <span>{tr("Copy Name", "Копировать имя")}</span>
-              </button>
-              <Show when={!isDir() && m().row.crc32 !== 0}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="ui-menu-item"
-                  onClick={() => {
-                    const hex = m().row.crc32.toString(16).toUpperCase().padStart(8, "0");
-                    void navigator.clipboard?.writeText(hex);
+                    void navigator.clipboard?.writeText(m().row.name);
                     setCtxMenu(null);
                   }}
                 >
-                  <span>{tr("Copy CRC32", "Копировать CRC32")}</span>
+                  <span>{tr("Copy Name", "Копировать имя")}</span>
                 </button>
-              </Show>
-            </div>
+                <Show when={!isDir() && m().row.crc32 !== 0}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="ui-menu-item"
+                    onClick={() => {
+                      const hex = m().row.crc32.toString(16).toUpperCase().padStart(8, "0");
+                      void navigator.clipboard?.writeText(hex);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <span>{tr("Copy CRC32", "Копировать CRC32")}</span>
+                  </button>
+                </Show>
+              </div>
+            </Portal>
           );
         }}
       </Show>

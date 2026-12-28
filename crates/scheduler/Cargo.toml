@@ -13,6 +13,7 @@ rsrar-core.workspace = true
 rsrar-security.workspace = true
 rsrar-crypto.workspace = true
 rsrar-formats.workspace = true
+rsrar-vfs.workspace = true
 rsrar-os-integration.workspace = true
 globset.workspace = true
 ignore.workspace = true

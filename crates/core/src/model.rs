@@ -119,6 +119,15 @@ impl ArchiveFormatId {
             Self::Unknown => "bin",
         }
     }
+
+    /// Returns `true` if this container format requires a password (e.g. `.rsrar` AEAD vaults).
+    #[must_use]
+    pub const fn requires_password(self) -> bool {
+        matches!(
+            self,
+            Self::RsrarVault | Self::TarZstdRsrar | Self::TarGzipRsrar
+        )
+    }
 }
 
 /// Compression codec descriptor stored per entry.

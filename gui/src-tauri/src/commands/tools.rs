@@ -22,6 +22,7 @@ use crate::state::{AppState, persist_vault_profiles};
 
 #[tauri::command]
 pub fn cli_serialize_command(
+    state: tauri::State<'_, AppState>,
     mode: String,
     payload: serde_json::Value,
     shell: String,
@@ -68,10 +69,25 @@ pub fn cli_serialize_command(
             "fail" => OverwritePolicy::Fail,
             _ => OverwritePolicy::Prompt,
         };
+        let mut inner_paths = p.inner_paths;
+        if inner_paths.is_empty()
+            && let Some(sid) = p.session_id
+            && !p.node_ids.is_empty()
+        {
+            let guard = state.sessions.lock();
+            if let Some(sess) = guard.get(&sid) {
+                inner_paths = p
+                    .node_ids
+                    .iter()
+                    .map(|&nid| sess.index.full_path(nid))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            }
+        }
         OperationPlan {
             operation: OperationKind::Extract {
                 archives: vec![PathBuf::from(p.archive)],
-                inner_paths: p.inner_paths,
+                inner_paths,
                 options: ExtractOpts {
                     output_dir: PathBuf::from(p.output_dir),
                     smart_extract,
@@ -183,26 +199,12 @@ pub async fn check_extract_conflicts(
             let Ok(sanitized) = rsrar_security::sanitize_archive_path(&rel) else {
                 continue;
             };
-            let stripped_rel = if strip > 0 {
-                let comps = sanitized.components();
-                let Some(rest) = comps.get(strip as usize..) else {
-                    continue;
-                };
-                if rest.is_empty() {
-                    continue;
-                }
-                let joined = rest.join("/");
-                let Ok(s) = rsrar_security::sanitize_archive_path(&joined) else {
-                    continue;
-                };
-                s
-            } else {
-                sanitized
+            let Some(safe) = sanitized.strip_prefix_components(strip as usize) else {
+                continue;
             };
-            if stripped_rel.is_empty() {
+            if safe.is_empty() {
                 continue;
             }
-            let safe = stripped_rel;
             let dst = safe.join_under(&plan.destination);
             let Ok(md) = dst.metadata() else {
                 continue;
@@ -224,8 +226,14 @@ pub async fn check_extract_conflicts(
                 && {
                     let mut src_bytes = Vec::new();
                     reader
-                        .read_entry_stream(entry_idx, &mut src_bytes, None, &CancelToken::new())
+                        .read_entry_stream(
+                            entry_idx,
+                            &mut src_bytes,
+                            Some(dst_size.saturating_add(1)),
+                            &CancelToken::new(),
+                        )
                         .is_ok()
+                        && (src_bytes.len() as u64) == dst_size
                         && std::fs::read(&dst).is_ok_and(|dst_bytes| {
                             blake3::hash(&src_bytes) == blake3::hash(&dst_bytes)
                         })
@@ -257,16 +265,22 @@ pub fn vault_save_profile(
     label: String,
     hint: Option<String>,
     secret: String,
+    keyfile_path: Option<String>,
 ) -> Result<(), String> {
     let id = Uuid::new_v4().simple().to_string();
     KeychainStore::store(&id, &SecretPassword::from_string(secret)).map_err(|e| e.to_string())?;
+    let cleaned_keyfile = keyfile_path
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let has_keyfile = cleaned_keyfile.is_some();
     let mut profiles = state.vault_profiles.lock();
     profiles.push(PasswordProfile {
         id,
         label,
         hint,
-        has_keyfile: false,
-        keyfile_path: None,
+        has_keyfile,
+        keyfile_path: cleaned_keyfile,
     });
     persist_vault_profiles(&profiles);
     Ok(())
@@ -290,20 +304,22 @@ pub fn schedule_post_queue_power(
     delay_secs: u32,
 ) {
     let parsed = PostQueuePowerAction::from_label(&action);
-    let my_gen = state.power_waiter_gen.fetch_add(1, Ordering::AcqRel) + 1;
-    let mut guard = state.power_countdown.lock();
-    if let Some(prev) = guard.take() {
-        prev.cancel();
-    }
-    drop(guard);
-    if parsed == PostQueuePowerAction::None {
-        return;
-    }
     let delay = std::time::Duration::from_secs(u64::from(delay_secs.max(5)));
-    if !state.queue.has_active_tasks() {
-        *state.power_countdown.lock() = Some(PowerCountdownHandle::start(parsed, delay, false));
-        return;
-    }
+    let my_gen = {
+        let mut guard = state.power_countdown.lock();
+        let next_gen = state.power_waiter_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Some(prev) = guard.take() {
+            prev.cancel();
+        }
+        if parsed == PostQueuePowerAction::None {
+            return;
+        }
+        if !state.queue.has_active_tasks() {
+            *guard = Some(PowerCountdownHandle::start(parsed, delay, false));
+            return;
+        }
+        next_gen
+    };
     let queue = Arc::clone(&state.queue);
     let waiter_gen = Arc::clone(&state.power_waiter_gen);
     let countdown_slot = Arc::clone(&state.power_countdown);
@@ -314,18 +330,23 @@ pub fn schedule_post_queue_power(
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
+        let mut guard = countdown_slot.lock();
         if waiter_gen.load(Ordering::Acquire) != my_gen {
             return;
         }
-        *countdown_slot.lock() = Some(PowerCountdownHandle::start(parsed, delay, false));
+        if let Some(prev) = guard.take() {
+            prev.cancel();
+        }
+        *guard = Some(PowerCountdownHandle::start(parsed, delay, false));
     });
 }
 
 /// Cancels any active post-queue power countdown or pending waiter.
 #[tauri::command]
 pub fn cancel_post_queue_power(state: tauri::State<'_, AppState>) {
+    let mut guard = state.power_countdown.lock();
     state.power_waiter_gen.fetch_add(1, Ordering::AcqRel);
-    if let Some(prev) = state.power_countdown.lock().take() {
+    if let Some(prev) = guard.take() {
         prev.cancel();
     }
 }

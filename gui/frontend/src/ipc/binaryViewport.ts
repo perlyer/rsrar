@@ -1,18 +1,4 @@
 // Zero-copy binary "RSRV" (0x52535256) viewport decoder & 2M+ row scroll coordinate scaler.
-export {
-  RSRQ_HEADER_LEN,
-  RSRQ_MAGIC,
-  RSRQ_TASK_FIXED_LEN,
-  decodeQueuePacket,
-  type DecodedTaskSnapshot,
-} from "./binaryQueue";
-export {
-  describeFileType,
-  formatBytes,
-  formatDateTime,
-  formatPermissions,
-  methodLabel,
-} from "./formatters";
 
 export const RSRV_MAGIC = 0x52535256;
 export const RSRV_HEADER_LEN = 24;

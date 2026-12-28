@@ -1,9 +1,10 @@
 //! Hybrid RAR driver: safe `winnow`-style signature inspector + sandboxed `rsrar-worker`
 //! bridge (strictly Read-Only inside `rsrar`) + external `rar` command discovery.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use bytes::Bytes;
 use rsrar_core::{
@@ -14,6 +15,8 @@ use rsrar_core::{
 use rsrar_worker_sandbox::{ExternalRarEngines, WorkerClient, WorkerEntryMeta, WorkerResponse};
 use winnow::Parser;
 use winnow::token::literal;
+
+use crate::stream_drivers::adapters::ResultChannelReader;
 
 /// Detects RAR container family from leading bytes using `winnow`.
 #[must_use]
@@ -89,7 +92,7 @@ fn worker_meta_to_archive_entry(meta: &WorkerEntryMeta) -> ArchiveEntry {
                 .as_deref()
                 .map_or_else(Bytes::new, |t| Bytes::copy_from_slice(t.as_bytes())),
         }
-    } else if meta.is_hardlink {
+    } else if meta.is_hardlink || meta.is_file_copy {
         EntryKind::Hardlink { target_index: 0 }
     } else {
         EntryKind::File
@@ -143,7 +146,7 @@ impl ArchiveReader for SandboxedRarReader {
             cancel.check_or_wait()?;
             if meta.is_dir {
                 summary.dir_count = summary.dir_count.saturating_add(1);
-            } else if !meta.is_symlink && !meta.is_hardlink {
+            } else if !meta.is_symlink && !meta.is_hardlink && !meta.is_file_copy {
                 summary.file_count = summary.file_count.saturating_add(1);
             }
             summary.total_uncompressed = summary
@@ -170,9 +173,11 @@ impl ArchiveReader for SandboxedRarReader {
         let entries = worker.inspect_rar_file(self.password.clone())?;
         let mut meta_map: HashMap<u32, WorkerEntryMeta> = HashMap::new();
         let mut target_ids: Vec<u32> = Vec::new();
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
 
         for meta in entries {
-            let selected = indices.is_empty() || indices.contains(&meta.index);
+            let selected = wanted.as_ref().is_none_or(|s| s.contains(&meta.index));
             if !selected {
                 continue;
             }
@@ -182,7 +187,7 @@ impl ArchiveReader for SandboxedRarReader {
                 if let Some(target) = &meta.link_target {
                     extractor.queue_symlink(&meta.path, target)?;
                 }
-            } else if meta.is_hardlink {
+            } else if meta.is_hardlink || meta.is_file_copy {
                 if let Some(target) = &meta.link_target {
                     extractor.queue_hardlink(&meta.path, target)?;
                 }
@@ -192,70 +197,156 @@ impl ArchiveReader for SandboxedRarReader {
             }
         }
 
-        // Reuse the same jailed worker process for streaming extraction (no double spawn!).
+        // Reuse the same jailed worker process for bounded-memory streaming extraction.
         if target_ids.is_empty() {
             worker.shutdown();
         } else {
-            let mut active_entry: Option<(u32, String, ArchiveEntry, Vec<u8>)> = None;
-            let flush_entry =
-                |pending: &mut Option<(u32, String, ArchiveEntry, Vec<u8>)>| -> Result<(), CoreError> {
-                    if let Some((_, path, meta, data)) = pending.take() {
-                        let written = extractor.write_file(&meta, &path, &mut &data[..], cancel)?;
-                        progress.on_bytes_processed(written, meta.compressed_size);
-                    }
-                    Ok(())
-                };
+            struct StartedRarEntry {
+                index: u32,
+                path: String,
+                uncompressed_size: u64,
+                chunk_rx: mpsc::Receiver<Result<Bytes, CoreError>>,
+            }
 
-            let stream_res = worker.extract_rar_stream(
-                target_ids,
-                self.password.clone(),
-                |frame| -> Result<(), CoreError> {
-                    cancel.check_or_wait()?;
-                    match frame {
-                        WorkerResponse::FileBegin {
-                            index,
-                            path: name,
-                            uncompressed_size,
-                        } => {
-                            flush_entry(&mut active_entry)?;
-                            progress.on_entry_start(index, &name, uncompressed_size);
-                            let entry = meta_map.get(&index).map_or_else(
-                                || ArchiveEntry {
+            let password = self.password.clone();
+            let stream_res: Result<(), CoreError> = std::thread::scope(|scope| {
+                let (entry_tx, entry_rx) =
+                    mpsc::sync_channel::<Result<StartedRarEntry, CoreError>>(1);
+                let producer = scope.spawn(move || -> Result<(), CoreError> {
+                    let mut active: Option<(u32, mpsc::SyncSender<Result<Bytes, CoreError>>)> =
+                        None;
+                    let res = worker.extract_rar_stream(
+                        target_ids,
+                        password,
+                        |frame| -> Result<(), CoreError> {
+                            cancel.check_or_wait()?;
+                            match frame {
+                                WorkerResponse::FileBegin {
                                     index,
-                                    raw_path: Bytes::copy_from_slice(name.as_bytes()),
-                                    is_utf8_flagged: true,
-                                    kind: EntryKind::File,
+                                    path,
                                     uncompressed_size,
-                                    compressed_size: 0,
-                                    mtime_unix_ns: None,
-                                    ctime_unix_ns: None,
-                                    unix_mode: None,
-                                    win_attrs: None,
-                                    checksum: None,
-                                    method: CompressionMethod::Rar,
-                                    is_encrypted: false,
-                                    solid_block_id: None,
-                                    header_offset: 0,
-                                },
-                                worker_meta_to_archive_entry,
-                            );
-                            active_entry = Some((index, name, entry, Vec::new()));
-                        }
-                        WorkerResponse::FileChunk { data, .. } => {
-                            if let Some((_, _, _, buf)) = active_entry.as_mut() {
-                                buf.extend_from_slice(&data);
+                                } => {
+                                    active = None;
+                                    let (chunk_tx, chunk_rx) =
+                                        mpsc::sync_channel::<Result<Bytes, CoreError>>(8);
+                                    if entry_tx
+                                        .send(Ok(StartedRarEntry {
+                                            index,
+                                            path,
+                                            uncompressed_size,
+                                            chunk_rx,
+                                        }))
+                                        .is_err()
+                                    {
+                                        return Err(CoreError::Cancelled);
+                                    }
+                                    active = Some((index, chunk_tx));
+                                }
+                                WorkerResponse::FileChunk { index, data } => {
+                                    let Some((active_idx, chunk_tx)) = active.as_ref() else {
+                                        return Err(CoreError::CorruptData(format!(
+                                            "unexpected RAR FileChunk for index {index} with no active FileBegin"
+                                        )));
+                                    };
+                                    if *active_idx != index {
+                                        let msg = format!(
+                                            "RAR FileChunk index mismatch: expected {active_idx}, got {index}"
+                                        );
+                                        let _ = chunk_tx.send(Err(CoreError::CorruptData(
+                                            msg.clone(),
+                                        )));
+                                        active = None;
+                                        return Err(CoreError::CorruptData(msg));
+                                    }
+                                    if chunk_tx.send(Ok(Bytes::from(data))).is_err() {
+                                        active = None;
+                                        return Err(CoreError::Cancelled);
+                                    }
+                                }
+                                WorkerResponse::FileEnd { index } => {
+                                    if let Some((active_idx, chunk_tx)) = active.take()
+                                        && active_idx != index
+                                    {
+                                        let msg = format!(
+                                            "RAR FileEnd index mismatch: expected {active_idx}, got {index}"
+                                        );
+                                        let _ = chunk_tx.send(Err(CoreError::CorruptData(
+                                            msg.clone(),
+                                        )));
+                                        return Err(CoreError::CorruptData(msg));
+                                    }
+                                }
+                                _ => {}
                             }
-                        }
-                        WorkerResponse::FileEnd { .. } => {
-                            flush_entry(&mut active_entry)?;
-                        }
-                        _ => {}
+                            Ok(())
+                        },
+                    );
+                    if let Err(ref err) = res
+                        && let Some((_, chunk_tx)) = active.take()
+                    {
+                        let _ = chunk_tx.send(Err(CoreError::Worker(err.to_string())));
                     }
-                    Ok(())
-                },
-            );
-            drop(active_entry);
-            worker.shutdown();
+                    drop(active);
+                    drop(entry_tx);
+                    if res.is_ok() {
+                        worker.shutdown();
+                    } else {
+                        drop(worker);
+                    }
+                    res
+                });
+
+                let mut consumer_res: Result<(), CoreError> = Ok(());
+                for item in entry_rx {
+                    let started = match item {
+                        Ok(s) => s,
+                        Err(e) => {
+                            consumer_res = Err(e);
+                            break;
+                        }
+                    };
+                    progress.on_entry_start(
+                        started.index,
+                        &started.path,
+                        started.uncompressed_size,
+                    );
+                    let entry = meta_map.get(&started.index).map_or_else(
+                        || ArchiveEntry {
+                            index: started.index,
+                            raw_path: Bytes::copy_from_slice(started.path.as_bytes()),
+                            is_utf8_flagged: true,
+                            kind: EntryKind::File,
+                            uncompressed_size: started.uncompressed_size,
+                            compressed_size: 0,
+                            mtime_unix_ns: None,
+                            ctime_unix_ns: None,
+                            unix_mode: None,
+                            win_attrs: None,
+                            checksum: None,
+                            method: CompressionMethod::Rar,
+                            is_encrypted: false,
+                            solid_block_id: None,
+                            header_offset: 0,
+                        },
+                        worker_meta_to_archive_entry,
+                    );
+                    let mut reader = ResultChannelReader::new(started.chunk_rx);
+                    match extractor.write_file(&entry, &started.path, &mut reader, cancel) {
+                        Ok(written) => {
+                            progress.on_bytes_processed(written, entry.compressed_size);
+                        }
+                        Err(e) => {
+                            consumer_res = Err(e);
+                            break;
+                        }
+                    }
+                }
+                let producer_res = producer.join().map_err(|_| {
+                    CoreError::Internal("RAR worker streaming thread panicked".to_owned())
+                })?;
+                consumer_res?;
+                producer_res
+            });
             stream_res?;
         }
 

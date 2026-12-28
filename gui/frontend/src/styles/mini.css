@@ -137,7 +137,7 @@ body,
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 120ms cubic-bezier(0.22, 1, 0.36, 1), transform 85ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform 85ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .mini-btn:hover {

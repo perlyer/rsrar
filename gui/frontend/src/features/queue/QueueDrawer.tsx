@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { formatBytes } from "../../ipc/formatters";
 import {
   type TaskSnapshot,
@@ -16,6 +16,8 @@ import { SparklineCanvas } from "./SparklineCanvas";
 
 export interface QueueDrawerProps {
   tasks: TaskSnapshot[];
+  powerAction: string;
+  onPowerActionChange: (val: string) => void;
   onClose: () => void;
 }
 
@@ -24,7 +26,6 @@ function isFinished(status: TaskSnapshot["status"]): boolean {
 }
 
 export function QueueDrawer(props: QueueDrawerProps) {
-  const [powerAction, setPowerAction] = createSignal("none");
   // Stable ID list prevents SolidJS `<For>` from tearing down `.queue-row` buttons on telemetry ticks.
   const taskIds = createMemo(
     () => props.tasks.map((t) => t.id),
@@ -90,15 +91,15 @@ export function QueueDrawer(props: QueueDrawerProps) {
       <div class="queue-drawer-head">
         <span class="queue-drawer-title">{tr("Task Queue", "Очередь операций")} ({props.tasks.length})</span>
         <div style={{ display: "inline-flex", "align-items": "center", gap: "6px" }}>
-          <Show when={(activeCount() > 0 || powerAction() !== "none") && isTauri()}>
+          <Show when={(activeCount() > 0 || props.powerAction !== "none") && isTauri()}>
             <select
               class="ui-select"
               style={{ height: "24px", "font-size": "11px", padding: "0 6px" }}
               aria-label={tr("After queue finishes", "После завершения очереди")}
-              value={powerAction()}
+              value={props.powerAction}
               onChange={(e) => {
                 const val = e.currentTarget.value;
-                setPowerAction(val);
+                props.onPowerActionChange(val);
                 if (val === "none") void cancelPostQueuePower();
                 else void schedulePostQueuePower(val, 30);
               }}
@@ -108,12 +109,12 @@ export function QueueDrawer(props: QueueDrawerProps) {
               <option value="hibernate">{tr("After: Hibernate", "После: гибернация")}</option>
               <option value="shutdown">{tr("After: Shut down", "После: выключение")}</option>
             </select>
-            <Show when={powerAction() !== "none"}>
+            <Show when={props.powerAction !== "none"}>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  setPowerAction("none");
+                  props.onPowerActionChange("none");
                   void cancelPostQueuePower();
                 }}
               >

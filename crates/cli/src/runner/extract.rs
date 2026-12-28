@@ -3,11 +3,12 @@
 use std::io;
 use std::time::Instant;
 
-use rsrar_core::{CancelToken, CoreError, ExitCode, OverwritePolicy};
+use rsrar_core::{CancelToken, CoreError, ExitCode, OverwritePolicy, SandboxMode};
 use rsrar_crypto::SecretPassword;
 use rsrar_formats::open_archive;
-use rsrar_os_integration::{expand_user_path, move_to_trash};
+use rsrar_os_integration::{apply_current_thread_io_priority, expand_user_path, move_to_trash};
 use rsrar_scheduler::{build_globset, extract_with_reader};
+use rsrar_vfs::{EncodingId, decode_name};
 
 use super::progress::{CliProgress, NdjsonCompleted, NdjsonStarted};
 use super::{load_keyfile, load_password, open_source_backend};
@@ -22,13 +23,15 @@ pub(super) fn cmd_extract(
     let t0 = Instant::now();
     let mut opts = args.into_opts();
     opts.output_dir = expand_user_path(&opts.output_dir.to_string_lossy());
-    let pw = load_password(
-        args.password_stdin,
-        args.password_fd,
-        args.password_file.as_deref(),
-        env_pw,
-    )?;
-    let kf = load_keyfile(args.keyfile.as_deref())?;
+    if opts.sandbox == SandboxMode::Strict && !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return Err(CoreError::Worker(
+            "strict sandbox mode requires an active OS filesystem/network jail (unavailable on this platform)".to_owned(),
+        ));
+    }
+    let _ = apply_current_thread_io_priority(opts.io_priority);
+    let pw = load_password(&args.secrets.to_secret_source(), env_pw)?;
+    let kf = load_keyfile(args.secrets.keyfile.as_deref())?;
+    let forced_enc = opts.encoding.as_deref().and_then(EncodingId::from_label);
     let inc = build_globset(&opts.include_globs)?;
     let exc = build_globset(&opts.exclude_globs)?;
     let inner_filter = build_globset(&args.inner_paths)?;
@@ -39,9 +42,14 @@ pub(super) fn cmd_extract(
 
     for archive_path in &args.archives {
         let spec = archive_path.to_string_lossy();
-        let (backend, hint, taint) = open_source_backend(&spec)?;
-        let compressed_len = backend.len();
-        let reader = open_archive(backend, hint.as_deref(), pw.clone(), kf.clone())?;
+        let opened = open_source_backend(&spec)?;
+        let compressed_len = opened.backend.len();
+        let reader = open_archive(
+            std::sync::Arc::clone(&opened.backend),
+            opened.open_hint.as_deref(),
+            pw.clone(),
+            kf.clone(),
+        )?;
         let info = reader.format_info();
 
         if cli.ndjson {
@@ -66,7 +74,13 @@ pub(super) fn cmd_extract(
         )?;
         let path_strs: Vec<String> = entries
             .iter()
-            .map(|e| String::from_utf8_lossy(&e.raw_path).into_owned())
+            .map(|e| {
+                if let Some(enc) = forced_enc {
+                    decode_name(&e.raw_path, enc)
+                } else {
+                    String::from_utf8_lossy(&e.raw_path).into_owned()
+                }
+            })
             .collect();
         let path_refs: Vec<&str> = path_strs.iter().map(String::as_str).collect();
 
@@ -99,10 +113,11 @@ pub(super) fn cmd_extract(
         }
 
         let mut archive_opts = opts.clone();
+        let hint_path = opened.open_hint.as_deref().unwrap_or(archive_path);
         if archive_opts.overwrite == OverwritePolicy::Prompt {
             let smart_plan = rsrar_scheduler::plan_smart_extract(
                 &archive_opts.output_dir,
-                archive_path,
+                hint_path,
                 &path_refs,
                 archive_opts.smart_extract,
             );
@@ -113,7 +128,12 @@ pub(super) fn cmd_extract(
                 if matches!(e.kind, rsrar_core::EntryKind::Directory) {
                     return false;
                 }
-                let Ok(safe) = rsrar_security::sanitize_archive_path(p) else {
+                let Ok(sanitized) = rsrar_security::sanitize_archive_path(p) else {
+                    return false;
+                };
+                let Some(safe) =
+                    sanitized.strip_prefix_components(archive_opts.strip_components as usize)
+                else {
                     return false;
                 };
                 if safe.is_empty() {
@@ -132,25 +152,22 @@ pub(super) fn cmd_extract(
 
         let (report, _plan) = extract_with_reader(
             &*reader,
-            archive_path,
+            hint_path,
             compressed_len,
             &selected,
             &path_refs,
             &archive_opts,
-            taint,
+            opened.taint,
             &progress,
             cancel,
         )?;
         total_files = total_files.saturating_add(report.files_extracted);
         total_bytes = total_bytes.saturating_add(report.bytes_written);
 
-        if args.trash_source
-            && spec != "-"
-            && !spec.starts_with("http://")
-            && !spec.starts_with("https://")
-            && !spec.starts_with("s3://")
-        {
-            let _ = move_to_trash(archive_path);
+        if args.trash_source {
+            for vol in &opened.volume_paths {
+                let _ = move_to_trash(vol);
+            }
         }
     }
 

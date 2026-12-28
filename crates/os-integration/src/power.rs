@@ -138,7 +138,7 @@ pub fn current_thread_io_policy_macos() -> i32 {
 }
 
 /// Cancellable handle controlling a post-queue sleep/hibernate/shutdown countdown.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PowerCountdownHandle {
     action: PostQueuePowerAction,
     deadline: Instant,
@@ -207,6 +207,12 @@ impl PowerCountdownHandle {
 
     pub fn was_executed(&self) -> bool {
         self.executed.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for PowerCountdownHandle {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -424,5 +430,20 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert!(handle.was_executed());
         assert_eq!(handle.remaining_ms(), 0);
+    }
+
+    #[test]
+    fn power_countdown_drop_cancels_before_deadline() {
+        let handle = PowerCountdownHandle::start(
+            PostQueuePowerAction::Sleep,
+            Duration::from_millis(120),
+            true,
+        );
+        let cancelled_flag = Arc::clone(&handle.cancelled);
+        let executed_flag = Arc::clone(&handle.executed);
+        drop(handle);
+        assert!(cancelled_flag.load(Ordering::Acquire));
+        std::thread::sleep(Duration::from_millis(180));
+        assert!(!executed_flag.load(Ordering::Acquire));
     }
 }

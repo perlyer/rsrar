@@ -1,41 +1,36 @@
-import { Show, createSignal, onMount } from "solid-js";
+import { Show, createSignal, onCleanup, onMount } from "solid-js";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { type DecodedTaskSnapshot, decodeQueuePacket } from "../../ipc/binaryQueue";
-import { formatBytes } from "../../ipc/formatters";
+import { applyThemeMode, formatBytes, isTauri } from "../../ipc/formatters";
 import type { AppSettingsDto, ThemeMode } from "../../ipc/types";
 import { applyLanguageMode, tr } from "../../stores/i18n";
 import { SparklineCanvas } from "./SparklineCanvas";
 
-function isTauriHost(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
-
-function applyTheme(mode: ThemeMode) {
-  const effective =
-    mode === "system"
-      ? typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
-        ? "light"
-        : "dark"
-      : mode;
-  document.documentElement.setAttribute("data-theme", effective);
-}
-
 export function QuickProgressMini() {
   const [task, setTask] = createSignal<DecodedTaskSnapshot | null>(null);
+  let themeMode: ThemeMode = "system";
 
   onMount(() => {
     try {
       const saved = localStorage.getItem("rsrar.theme") as ThemeMode | null;
       if (saved === "dark" || saved === "light" || saved === "system") {
-        applyTheme(saved);
+        themeMode = saved;
+        applyThemeMode(saved);
       }
     } catch {
       // Ignore storage access failures.
     }
-    if (!isTauriHost()) return;
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const onScheme = () => {
+      if (themeMode === "system") applyThemeMode("system");
+    };
+    mq?.addEventListener?.("change", onScheme);
+    onCleanup(() => mq?.removeEventListener?.("change", onScheme));
+    if (!isTauri()) return;
     void invoke<AppSettingsDto>("settings_get")
       .then((s) => {
-        applyTheme(s.theme);
+        themeMode = s.theme;
+        applyThemeMode(s.theme);
         applyLanguageMode(s.language);
       })
       .catch(() => {});
@@ -44,7 +39,7 @@ export function QuickProgressMini() {
       try {
         const list = decodeQueuePacket(buf);
         const active = list.find((t) => t.status === "running" || t.status === "paused") ?? list[0];
-        if (active) setTask(active);
+        setTask(active ?? null);
       } catch {
         // Ignore trailing frame during teardown.
       }
@@ -72,13 +67,13 @@ export function QuickProgressMini() {
 
   const control = (action: string) => {
     const t = task();
-    if (t && isTauriHost()) {
+    if (t && isTauri()) {
       void invoke<void>("task_control", { taskId: t.id, action });
     }
   };
 
   const closeWindow = () => {
-    if (isTauriHost()) void invoke<void>("plugin:window|close", { label: "quick-progress" });
+    if (isTauri()) void invoke<void>("plugin:window|close", { label: "quick-progress" });
     else window.close();
   };
 
@@ -120,11 +115,12 @@ export function QuickProgressMini() {
           <button
             type="button"
             class="mini-btn"
+            disabled={!task()}
             onClick={() => control(task()?.status === "paused" ? "resume" : "pause")}
           >
             {task()?.status === "paused" ? tr("Resume", "Продолжить") : tr("Pause", "Пауза")}
           </button>
-          <button type="button" class="mini-btn mini-btn--danger" onClick={() => control("cancel")}>
+          <button type="button" class="mini-btn mini-btn--danger" disabled={!task()} onClick={() => control("cancel")}>
             {tr("Cancel", "Отмена")}
           </button>
         </Show>

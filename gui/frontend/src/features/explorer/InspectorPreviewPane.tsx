@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import {
   FLAG_DIR,
   type ViewportRow,
@@ -6,18 +6,15 @@ import {
 } from "../../ipc/binaryViewport";
 import {
   AUDIO_EXT_RE as AUDIO_RE,
-  CODE_EXT_RE as CODE_RE,
-  CSV_EXT_RE,
   IMAGE_EXT_RE as IMAGE_RE,
-  MARKDOWN_EXT_RE,
   VIDEO_EXT_RE as VIDEO_RE,
+  classifyPreviewBuffer,
 } from "../../ipc/previewHelper";
 import {
   type BinaryHeaderInfo,
   type ExifTagDto,
   type SessionMeta,
   isTauri,
-  previewHighlightCode,
   previewInspectExif,
   previewInspectHeader,
   previewProtocolUrl,
@@ -26,14 +23,16 @@ import {
 import { formatBytes } from "../../ipc/formatters";
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
-import { LockIcon, MaximizeIcon } from "../../ui/icons";
+import { MaximizeIcon } from "../../ui/icons";
 import { Badge, Button, IconButton } from "../../ui/primitives";
-import { CsvTableView, formatHexDump, parseCsv } from "../quicklook/HexAndCsvView";
+import { CsvTableView } from "../quicklook/HexAndCsvView";
 import { JsonTreeView } from "../quicklook/JsonTreeView";
 import { SafeMarkdown } from "../quicklook/SafeMarkdown";
 
 export interface InspectorPreviewPaneProps {
   session: SessionMeta;
+  dirNode: number;
+  isTopSlice: boolean;
   selectedRow: ViewportRow | null;
   currentRows: ViewportRow[];
   autoPreviewReadme?: boolean;
@@ -45,7 +44,6 @@ type InlineMode =
   | "idle"
   | "loading"
   | "folder"
-  | "encrypted"
   | "too-large"
   | "image"
   | "audio"
@@ -73,21 +71,31 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
   const [exifTags, setExifTags] = createSignal<ExifTagDto[]>([]);
   const [headerInfo, setHeaderInfo] = createSignal<BinaryHeaderInfo | null>(null);
   const [folderItems, setFolderItems] = createSignal<ViewportRow[]>([]);
-  const [forceNodeId, setForceNodeId] = createSignal<number | null>(null);
+  const [forceKey, setForceKey] = createSignal<string | null>(null);
 
   let reqSeq = 0;
   let debounceTimer: number | undefined;
   let activeAbort: AbortController | null = null;
+  let overviewKey = "";
 
   onCleanup(() => {
     if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
     activeAbort?.abort();
   });
 
-  const autoReadmeRow = createMemo<ViewportRow | null>(() => {
+  let prevReadmeDirKey = "";
+  const autoReadmeRow = createMemo<ViewportRow | null>((prev) => {
+    const dk = `${props.session.sessionId}:${props.dirNode}`;
+    const sameDir = dk === prevReadmeDirKey;
+    prevReadmeDirKey = dk;
     if (props.selectedRow !== null || props.autoPreviewReadme === false) return null;
-    return props.currentRows.find((r) => (r.flags & FLAG_DIR) === 0 && README_RE.test(r.name)) ?? null;
-  });
+    const found = props.currentRows.find((r) => (r.flags & FLAG_DIR) === 0 && README_RE.test(r.name)) ?? null;
+    if (sameDir && !props.isTopSlice && !found && prev) return prev;
+    if (sameDir && prev && found && prev.nodeId === found.nodeId && prev.name === found.name && prev.uncompressedSize === found.uncompressedSize) {
+      return prev;
+    }
+    return found;
+  }, null);
 
   const targetFileRow = createMemo<ViewportRow | null>(() => {
     const sel = props.selectedRow;
@@ -100,151 +108,161 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
     return sel !== null && (sel.flags & FLAG_DIR) !== 0;
   });
 
+  const overviewSig = () => {
+    if (isSelectedDir() || targetFileRow() !== null) return null;
+    const rows = props.currentRows;
+    return `${props.session.sessionId}:${props.dirNode}:${props.isTopSlice ? `${rows.length}:${rows[0]?.nodeId ?? -1}` : "s"}`;
+  };
+
   const previewUrl = (nodeId: number) => previewProtocolUrl(`/${props.session.sessionId}/${nodeId}`);
 
-  createEffect(() => {
-    const sessionId = props.session.sessionId;
-    const isSolid = props.session.isSolid;
-    const sel = props.selectedRow;
-    const fileRow = targetFileRow();
-    const forcedId = forceNodeId();
-    const currentSnapshot = props.currentRows;
+  createEffect(
+    on(
+      () => [
+        props.session.sessionId,
+        props.session.isSolid,
+        props.dirNode,
+        isSelectedDir(),
+        props.selectedRow?.nodeId ?? null,
+        targetFileRow()?.nodeId ?? null,
+        targetFileRow()?.name ?? "",
+        targetFileRow()?.uncompressedSize ?? 0n,
+        forceKey(),
+        overviewSig(),
+      ] as const,
+      ([sessionId, isSolid, _dirNode, selIsDir, selNodeId, fileNodeId, fileName, fileSize, forced]) => {
+        if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
+        activeAbort?.abort();
+        const mySeq = ++reqSeq;
 
-    if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
-    activeAbort?.abort();
-    const mySeq = ++reqSeq;
+        setCodeHtml(null);
+        setCodeLang("");
+        setJsonData(undefined);
+        setCsvRows([]);
+        setExifTags([]);
+        setHeaderInfo(null);
+        setContent("");
 
-    setCodeHtml(null);
-    setCodeLang("");
-    setJsonData(undefined);
-    setCsvRows([]);
-    setExifTags([]);
-    setHeaderInfo(null);
-    setContent("");
+        if (!isTauri()) {
+          setMode("idle");
+          return;
+        }
 
-    if (!isTauri()) {
-      setMode("idle");
-      return;
-    }
+        // Selected directory -> instant in-memory VFS listing
+        if (selIsDir && selNodeId !== null) {
+          overviewKey = "";
+          setMode("folder");
+          void vfsGetViewport(sessionId, selNodeId, "name", true, "", 0, 30)
+            .then((buf) => {
+              if (mySeq !== reqSeq) return;
+              setFolderItems(decodeViewportPacket(buf).rows);
+            })
+            .catch(() => {
+              if (mySeq !== reqSeq) return;
+              setFolderItems([]);
+            });
+          return;
+        }
 
-    // Selected directory -> instant in-memory VFS listing
-    if (sel !== null && (sel.flags & FLAG_DIR) !== 0) {
-      setMode("folder");
-      void vfsGetViewport(sessionId, sel.nodeId, "name", true, "", 0, 30)
-        .then((buf) => {
-          if (mySeq !== reqSeq) return;
-          setFolderItems(decodeViewportPacket(buf).rows);
-        })
-        .catch(() => {
-          if (mySeq !== reqSeq) return;
-          setFolderItems([]);
-        });
-      return;
-    }
-
-    // Nothing selected and no README -> overview of current folder
-    if (!fileRow) {
-      setFolderItems(currentSnapshot.slice(0, 25));
-      setMode("folder");
-      return;
-    }
-
-    const name = fileRow.name.toLowerCase();
-    const isMedia = IMAGE_RE.test(name) || AUDIO_RE.test(name) || VIDEO_RE.test(name);
-    const overLimit =
-      forcedId !== fileRow.nodeId &&
-      ((isSolid && fileRow.uncompressedSize > SOLID_AUTO_LIMIT) ||
-        (isMedia && fileRow.uncompressedSize > MEDIA_AUTO_LIMIT));
-    if (overLimit) {
-      setMode("too-large");
-      return;
-    }
-
-    setMode("loading");
-    debounceTimer = window.setTimeout(() => {
-      if (mySeq !== reqSeq) return;
-
-      if (IMAGE_RE.test(name)) {
-        setMode("image");
-        void previewInspectExif(sessionId, fileRow.nodeId)
-          .then((tags) => {
-            if (mySeq === reqSeq) setExifTags(tags);
-          })
-          .catch(() => {});
-        return;
-      }
-      if (AUDIO_RE.test(name)) {
-        setMode("audio");
-        return;
-      }
-      if (VIDEO_RE.test(name)) {
-        setMode("video");
-        return;
-      }
-
-      const controller = new AbortController();
-      activeAbort = controller;
-      const dark = document.documentElement.getAttribute("data-theme") !== "light";
-
-      void fetch(previewUrl(fileRow.nodeId), {
-        headers: { Range: `bytes=0-${PREVIEW_RANGE_BYTES - 1}` },
-        signal: controller.signal,
-      })
-        .then(async (res) => {
-          if (mySeq !== reqSeq) return;
-          if (!res.ok) {
-            throw new Error((await res.text()) || `HTTP ${res.status}`);
+        // Nothing selected and no README -> overview of current folder (keep top slice across scrolls)
+        if (fileNodeId === null) {
+          const dk = `${sessionId}:${_dirNode}`;
+          if (untrack(() => props.isTopSlice) || overviewKey !== dk) {
+            overviewKey = dk;
+            setFolderItems(untrack(() => props.currentRows.slice(0, 25)));
           }
-          const buf = new Uint8Array(await res.arrayBuffer());
+          setMode("folder");
+          return;
+        }
+        overviewKey = "";
+
+        const name = fileName.toLowerCase();
+        const isMedia = IMAGE_RE.test(name) || AUDIO_RE.test(name) || VIDEO_RE.test(name);
+        const overLimit =
+          forced !== `${sessionId}:${fileNodeId}` &&
+          ((isSolid && fileSize > SOLID_AUTO_LIMIT) ||
+            (isMedia && fileSize > MEDIA_AUTO_LIMIT));
+        if (overLimit) {
+          setMode("too-large");
+          return;
+        }
+
+        setMode("loading");
+        debounceTimer = window.setTimeout(() => {
           if (mySeq !== reqSeq) return;
 
-          if (buf.includes(0)) {
-            setContent(formatHexDump(buf.slice(0, 1024)));
-            setMode("hex");
-            void previewInspectHeader(sessionId, fileRow.nodeId)
-              .then((h) => {
-                if (mySeq === reqSeq) setHeaderInfo(h);
+          if (IMAGE_RE.test(name)) {
+            setMode("image");
+            void previewInspectExif(sessionId, fileNodeId)
+              .then((tags) => {
+                if (mySeq === reqSeq) setExifTags(tags);
               })
               .catch(() => {});
             return;
           }
-
-          const text = new TextDecoder("utf-8").decode(buf);
-          setContent(text);
-
-          if (MARKDOWN_EXT_RE.test(name)) {
-            setMode("markdown");
-          } else if (name.endsWith(".json")) {
-            try {
-              setJsonData(JSON.parse(text));
-              setMode("json");
-            } catch {
-              setMode("text");
-            }
-          } else if (CSV_EXT_RE.test(name)) {
-            setCsvRows(parseCsv(text, name.endsWith(".tsv") ? "\t" : ","));
-            setMode("csv");
-          } else if (CODE_RE.test(name)) {
-            try {
-              const hl = await previewHighlightCode(sessionId, fileRow.nodeId, dark, PREVIEW_RANGE_BYTES);
-              if (mySeq !== reqSeq) return;
-              setCodeHtml(hl.html);
-              setCodeLang(hl.language);
-              setMode("code");
-            } catch {
-              if (mySeq === reqSeq) setMode("text");
-            }
-          } else {
-            setMode("text");
+          if (AUDIO_RE.test(name)) {
+            setMode("audio");
+            return;
           }
-        })
-        .catch((err) => {
-          if (err?.name === "AbortError" || mySeq !== reqSeq) return;
-          setContent(String(err));
-          setMode("error");
-        });
-    }, 110);
-  });
+          if (VIDEO_RE.test(name)) {
+            setMode("video");
+            return;
+          }
+
+          const controller = new AbortController();
+          activeAbort = controller;
+          const dark = document.documentElement.getAttribute("data-theme") !== "light";
+
+          void fetch(previewUrl(fileNodeId), {
+            headers: { Range: `bytes=0-${PREVIEW_RANGE_BYTES - 1}` },
+            signal: controller.signal,
+          })
+            .then(async (res) => {
+              if (mySeq !== reqSeq) return;
+              if (!res.ok) {
+                throw new Error((await res.text()) || `HTTP ${res.status}`);
+              }
+              const buf = new Uint8Array(await res.arrayBuffer());
+              if (mySeq !== reqSeq) return;
+
+              const resClassified = await classifyPreviewBuffer(buf, name, {
+                sessionId,
+                nodeId: fileNodeId,
+                darkMode: dark,
+                maxHighlightBytes: PREVIEW_RANGE_BYTES,
+                hexSliceBytes: 1024,
+              });
+              if (mySeq !== reqSeq) return;
+
+              if (resClassified.mode === "hex") {
+                setContent(resClassified.hexText ?? "");
+                setMode("hex");
+                void previewInspectHeader(sessionId, fileNodeId)
+                  .then((h) => {
+                    if (mySeq === reqSeq) setHeaderInfo(h);
+                  })
+                  .catch(() => {});
+                return;
+              }
+
+              setContent(resClassified.text);
+              if (resClassified.mode === "json") setJsonData(resClassified.jsonData);
+              if (resClassified.mode === "csv") setCsvRows(resClassified.csvRows ?? []);
+              if (resClassified.mode === "code") {
+                setCodeHtml(resClassified.codeHtml ?? null);
+                setCodeLang(resClassified.codeLang ?? "");
+              }
+              setMode(resClassified.mode);
+            })
+            .catch((err) => {
+              if (err?.name === "AbortError" || mySeq !== reqSeq) return;
+              setContent(String(err));
+              setMode("error");
+            });
+        }, 110);
+      },
+    ),
+  );
 
   const heading = () => {
     if (isSelectedDir()) return tr("Folder Contents", "Содержимое папки");
@@ -297,18 +315,11 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
         </div>
       </Show>
 
-      <Show when={mode() === "encrypted"}>
-        <div class="insp-preview-placeholder">
-          <LockIcon size={16} />
-          <span>{tr("Encrypted file", "Зашифрованный файл")}</span>
-        </div>
-      </Show>
-
       <Show when={mode() === "too-large" && targetFileRow()}>
         {(row) => (
           <div class="insp-preview-placeholder">
             <span>{tr(`Large file (${formatBytes(row().uncompressedSize)})`, `Большой файл (${formatBytes(row().uncompressedSize)})`)}</span>
-            <Button size="sm" onClick={() => setForceNodeId(row().nodeId)}>
+            <Button size="sm" onClick={() => setForceKey(`${props.session.sessionId}:${row().nodeId}`)}>
               {tr("Load Preview", "Показать превью")}
             </Button>
           </div>
@@ -352,7 +363,13 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
 
       <Show when={mode() === "image" && targetFileRow()}>
         {(row) => (
-          <div class="insp-preview-stage" onClick={() => props.onOpenFullPreview(row())} title={tr("Expand", "Открыть крупно")}>
+          <button
+            type="button"
+            class="insp-preview-stage"
+            onClick={() => props.onOpenFullPreview(row())}
+            title={tr("Expand", "Открыть крупно")}
+            aria-label={tr(`Open full preview of ${row().name}`, `Открыть крупный просмотр ${row().name}`)}
+          >
             <img
               src={previewUrl(row().nodeId)}
               alt={row().name}
@@ -368,7 +385,7 @@ export function InspectorPreviewPane(props: InspectorPreviewPaneProps) {
                 </For>
               </div>
             </Show>
-          </div>
+          </button>
         )}
       </Show>
 

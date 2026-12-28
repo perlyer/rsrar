@@ -274,18 +274,12 @@ fn sanitize(mut s: AppSettingsDto) -> AppSettingsDto {
     if !matches!(s.row_density.as_str(), "compact" | "normal" | "comfortable") {
         s.row_density = default_row_density();
     }
-    if !matches!(
-        s.default_encoding.as_str(),
-        "auto"
-            | "utf-8"
-            | "cp866"
-            | "windows-1251"
-            | "windows-1252"
-            | "cp437"
-            | "shift-jis"
-            | "gbk"
-    ) {
-        s.default_encoding = default_encoding();
+    if s.default_encoding != "auto" {
+        if let Some(enc) = rsrar_vfs::EncodingId::from_label(&s.default_encoding) {
+            enc.code().clone_into(&mut s.default_encoding);
+        } else {
+            s.default_encoding = default_encoding();
+        }
     }
     if !matches!(
         s.default_smart_extract.as_str(),
@@ -295,7 +289,7 @@ fn sanitize(mut s: AppSettingsDto) -> AppSettingsDto {
     }
     if !matches!(
         s.default_overwrite.as_str(),
-        "prompt" | "always" | "skip" | "rename" | "newer"
+        "prompt" | "always" | "skip" | "rename" | "newer" | "fail"
     ) {
         s.default_overwrite = default_overwrite();
     }
@@ -365,7 +359,7 @@ pub fn settings_get_diagnostics() -> SystemDiagnosticsDto {
     } else if cfg!(target_os = "linux") {
         "Linux Landlock + seccomp + cap-std"
     } else if cfg!(target_os = "windows") {
-        "Windows AppContainer + cap-std"
+        "Windows JobObject (1 GiB/UI cap, no FS/net jail) + cap-std"
     } else {
         "cap-std"
     };
@@ -503,14 +497,19 @@ pub async fn app_check_update(app: tauri::AppHandle) -> Result<UpdateStatusDto, 
     match report_res {
         Ok(r) => {
             let msg = if ru {
-                r.message
-            } else if r.status == "available" {
-                format!(
-                    "Update v{} is available (current v{})",
-                    r.latest_version, r.current_version
-                )
+                match r.status.as_str() {
+                    "available" => format!(
+                        "Доступно обновление v{} (установлена v{})",
+                        r.latest_version, r.current_version
+                    ),
+                    "managed_by_distro" => format!(
+                        "Обновления управляются пакетным менеджером ОС (v{})",
+                        r.current_version
+                    ),
+                    _ => format!("Установлена последняя версия v{}", r.current_version),
+                }
             } else {
-                format!("You are running the latest version v{}", r.current_version)
+                r.message
             };
             Ok(UpdateStatusDto {
                 can_install: false,

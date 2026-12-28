@@ -1,4 +1,4 @@
-import { Show, createSignal } from "solid-js";
+import { For, Show } from "solid-js";
 import { FLAG_DIR, FLAG_ENCRYPTED, FLAG_SYMLINK, type ViewportRow } from "../../ipc/binaryViewport";
 import type { SessionMeta } from "../../ipc/client";
 import {
@@ -13,11 +13,13 @@ import {
 import { tr } from "../../stores/i18n";
 import { SystemFileIcon } from "../../ui/SystemFileIcon";
 import { CheckIcon, CopyIcon, ExtractIcon, EyeIcon, LockIcon, ShieldAlertIcon } from "../../ui/icons";
-import { Badge, Button, IconButton } from "../../ui/primitives";
+import { Badge, Button, IconButton, useCopyFeedback } from "../../ui/primitives";
 import { InspectorPreviewPane } from "./InspectorPreviewPane";
 
 export interface InspectorPanelProps {
   session: SessionMeta;
+  dirNode: number;
+  isTopSlice: boolean;
   selectedRow: ViewportRow | null;
   currentRows: ViewportRow[];
   selectedCount: number;
@@ -29,14 +31,8 @@ export interface InspectorPanelProps {
 }
 
 export function InspectorPanel(props: InspectorPanelProps) {
-  const [copied, setCopied] = createSignal(false);
-
-  const copyCrc = (crc: number) => {
-    const hex = crc.toString(16).toUpperCase().padStart(8, "0");
-    void navigator.clipboard?.writeText(hex);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  };
+  const [copied, copyText] = useCopyFeedback();
+  const copyCrc = (crc: number) => copyText(crc.toString(16).toUpperCase().padStart(8, "0"));
 
   const ratioPct = (row: ViewportRow) => {
     if (row.uncompressedSize === 0n) return 100;
@@ -91,7 +87,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   value={props.session.activeEncoding}
                   onChange={(e) => props.onEncodingChange(e.currentTarget.value)}
                 >
-                  {ENCODINGS.map(([v, l]) => <option value={v}>{l}</option>)}
+                  <For each={ENCODINGS}>{([v, l]) => <option value={v}>{l}</option>}</For>
                 </select>
               </div>
 
@@ -200,6 +196,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
 
       <InspectorPreviewPane
         session={props.session}
+        dirNode={props.dirNode}
+        isTopSlice={props.isTopSlice}
         selectedRow={props.selectedRow}
         currentRows={props.currentRows}
         autoPreviewReadme={props.autoPreviewReadme}

@@ -37,6 +37,32 @@ pub fn install_sigint_cancel_hook(cancel: &CancelToken) {
             );
         }
     }
+    #[cfg(windows)]
+    {
+        const CTRL_C_EVENT: u32 = 0;
+        const CTRL_BREAK_EVENT: u32 = 1;
+        #[allow(unsafe_code)]
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetConsoleCtrlHandler(
+                handler: Option<unsafe extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+        unsafe extern "system" fn handle_ctrl(ctrl_type: u32) -> i32 {
+            if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
+                SIGINT_FLAG.store(true, Ordering::Release);
+                1
+            } else {
+                0
+            }
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: `handle_ctrl` only sets an atomic flag and returns 1 for Ctrl+C / Ctrl+Break.
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(handle_ctrl), 1);
+        }
+    }
     std::thread::spawn(|| {
         loop {
             if SIGINT_FLAG.swap(false, Ordering::AcqRel)

@@ -1,15 +1,19 @@
 //! ISO 9660 & UDF (`isomage`) read-only archive driver.
 
+use std::collections::HashSet;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
-use crate::stream_drivers::BackendReadSeek;
-use crate::tar_driver::copy_limited;
 use bytes::Bytes;
 use rsrar_core::{
     ArchiveEntry, ArchiveFormatId, ArchiveFormatInfo, ArchiveReader, ArchiveSummary, CancelToken,
     CompressionMethod, CoreError, EntryKind, ExtractionReport, OperationPhase, ProgressSink,
     SafeEntrySink, StorageBackend,
+};
+
+use crate::stream_drivers::BackendReadSeek;
+use crate::stream_drivers::adapters::{
+    ChannelChunkWriter, LimitedStreamWriter, ResultChannelReader,
 };
 
 /// Read-Only ISO 9660 / UDF reader working over any positional [`StorageBackend`] (including HTTP Range!).
@@ -132,20 +136,18 @@ impl ArchiveReader for IsoArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
         let nodes = self.collect_nodes()?;
-        let mut cursor = BackendReadSeek::new(Arc::clone(&self.backend));
         for (i, (path, node)) in nodes.iter().enumerate() {
             cancel.check_or_wait()?;
             let idx = u32::try_from(i).unwrap_or(u32::MAX);
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if wanted.as_ref().is_some_and(|s| !s.contains(&idx)) {
                 continue;
             }
             if node.is_directory {
                 extractor.create_dir(path)?;
             } else {
-                let mut buf = Vec::new();
-                isomage::cat_node(&mut cursor, node, &mut buf)
-                    .map_err(|e| CoreError::CorruptData(format!("ISO read error: {e}")))?;
                 let meta = ArchiveEntry {
                     index: idx,
                     raw_path: Bytes::copy_from_slice(path.as_bytes()),
@@ -164,7 +166,34 @@ impl ArchiveReader for IsoArchiveReader {
                     header_offset: 0,
                 };
                 progress.on_entry_start(idx, path, node.size);
-                let written = extractor.write_file(&meta, path, &mut &buf[..], cancel)?;
+                let backend = Arc::clone(&self.backend);
+                let written = std::thread::scope(|scope| -> Result<u64, CoreError> {
+                    let (tx, rx) = mpsc::sync_channel::<Result<Bytes, CoreError>>(8);
+                    let producer = scope.spawn(move || -> Result<(), CoreError> {
+                        let mut cursor = BackendReadSeek::new(backend);
+                        let mut chunk_w = ChannelChunkWriter::new(tx);
+                        match isomage::cat_node(&mut cursor, node, &mut chunk_w) {
+                            Ok(()) => {
+                                let _ = chunk_w.flush();
+                                Ok(())
+                            }
+                            Err(e) => {
+                                let msg = format!("ISO read error: {e}");
+                                chunk_w.send_error(CoreError::CorruptData(msg.clone()));
+                                Err(CoreError::CorruptData(msg))
+                            }
+                        }
+                    });
+                    let mut reader = ResultChannelReader::new(rx);
+                    let sink_res = extractor.write_file(&meta, path, &mut reader, cancel);
+                    drop(reader);
+                    let prod_res = producer.join().map_err(|_| {
+                        CoreError::Internal("ISO streaming thread panicked".to_owned())
+                    })?;
+                    let written = sink_res?;
+                    prod_res?;
+                    Ok(written)
+                })?;
                 progress.on_bytes_processed(written, written);
             }
         }
@@ -184,9 +213,12 @@ impl ArchiveReader for IsoArchiveReader {
             .get(index as usize)
             .ok_or_else(|| CoreError::NotFound(format!("ISO entry {index}")))?;
         let mut cursor = BackendReadSeek::new(Arc::clone(&self.backend));
-        let mut buf = Vec::new();
-        isomage::cat_node(&mut cursor, node, &mut buf)
-            .map_err(|e| CoreError::CorruptData(format!("ISO read error: {e}")))?;
-        copy_limited(&mut &buf[..], writer, max_bytes, cancel)
+        let mut limited = LimitedStreamWriter::new(writer, max_bytes, cancel);
+        match isomage::cat_node(&mut cursor, node, &mut limited) {
+            Ok(()) => Ok(limited.written()),
+            Err(_) if limited.limit_reached() => Ok(limited.written()),
+            Err(_) if cancel.is_cancelled() => Err(CoreError::Cancelled),
+            Err(e) => Err(CoreError::CorruptData(format!("ISO read error: {e}"))),
+        }
     }
 }

@@ -100,6 +100,19 @@ impl std::fmt::Debug for VaultRecord {
     }
 }
 
+struct TempFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Portable encrypted password vault serialized inside a `.rsrar` AEAD container.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortableVault {
@@ -124,51 +137,74 @@ impl PortableVault {
         );
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)?;
-        let tmp_name = format!(
-            ".{}.rsrar-vault-tmp-{}",
-            path.file_name().and_then(|s| s.to_str()).unwrap_or("vault"),
-            std::process::id()
-        );
-        let tmp_path = parent.join(tmp_name);
-        let mut opts = std::fs::OpenOptions::new();
-        opts.create(true).truncate(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts.open(&tmp_path)?;
+        let base_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("vault");
+
+        let (file, mut guard) = {
+            let mut opened = None;
+            for _ in 0..8 {
+                let mut rand_bytes = [0u8; 16];
+                getrandom::fill(&mut rand_bytes)
+                    .map_err(|e| CoreError::Internal(format!("CSPRNG error: {e}")))?;
+                let mut hex = String::with_capacity(32);
+                for b in rand_bytes {
+                    use std::fmt::Write as _;
+                    let _ = write!(&mut hex, "{b:02x}");
+                }
+                let tmp_path = parent.join(format!(".{base_name}.rsrar-vault-tmp-{hex}"));
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                match opts.open(&tmp_path) {
+                    Ok(f) => {
+                        opened = Some((
+                            f,
+                            TempFileGuard {
+                                path: tmp_path,
+                                active: true,
+                            },
+                        ));
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            opened.ok_or_else(|| {
+                CoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "failed to allocate unique vault temp file",
+                ))
+            })?
+        };
+
         let meta = ContainerMetadata {
             inner_format: "rsrar-vault-v1".to_owned(),
             original_name: Some("vault.json".to_owned()),
             created_unix_sec: None,
             uncompressed_hint: Some(json.len() as u64),
         };
-        let write_res: Result<(), CoreError> = (|| {
-            let mut writer = RsrarEncryptWriter::create(
-                file,
-                CipherId::ChaCha20Poly1305,
-                0,
-                argon2,
-                64 * 1024,
-                master_password,
-                keyfile,
-                &meta,
-            )?;
-            writer.write_all(&json)?;
-            let mut inner = writer.finish()?;
-            inner.flush()?;
-            let _ = inner.sync_all();
-            Ok(())
-        })();
-        if let Err(e) = write_res {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(e);
-        }
-        if let Err(e) = std::fs::rename(&tmp_path, path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(e.into());
-        }
+        let mut writer = RsrarEncryptWriter::create(
+            file,
+            CipherId::ChaCha20Poly1305,
+            0,
+            argon2,
+            64 * 1024,
+            master_password,
+            keyfile,
+            &meta,
+        )?;
+        writer.write_all(&json)?;
+        let mut inner = writer.finish()?;
+        inner.flush()?;
+        let _ = inner.sync_all();
+        drop(inner);
+
+        std::fs::rename(&guard.path, path)?;
+        guard.active = false;
         Ok(())
     }
 

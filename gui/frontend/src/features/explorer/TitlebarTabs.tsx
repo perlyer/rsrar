@@ -45,16 +45,19 @@ export function TitlebarTabs(props: TitlebarTabsProps) {
                 {(t) => {
                   const name = () => (t().session ? basename(t().session!.source) : tr("New Tab", "Новая вкладка"));
                   return (
-                    <div
-                      role="tab"
-                      aria-selected={id === props.activeTabId}
-                      class={`tab-item ${id === props.activeTabId ? "active" : ""}`}
-                      onClick={() => props.onSelectTab(id)}
-                    >
-                      <Show when={t().session}>
-                        <SystemFileIcon name={name()} size={14} />
-                      </Show>
-                      <span class="tab-label">{name()}</span>
+                    <div class={`tab-item ${id === props.activeTabId ? "active" : ""}`}>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={id === props.activeTabId}
+                        class="tab-trigger"
+                        onClick={() => props.onSelectTab(id)}
+                      >
+                        <Show when={t().session}>
+                          <SystemFileIcon name={name()} size={14} />
+                        </Show>
+                        <span class="tab-label">{name()}</span>
+                      </button>
                       <Show when={tabIds().length > 1}>
                         <button
                           type="button"

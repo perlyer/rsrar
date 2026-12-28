@@ -8,7 +8,7 @@ use rsrar_crypto::{Argon2Params, SecretPassword};
 use rsrar_formats::{
     CreateArchiveParams, SplitVolumeWriter, create_archive, detect_from_extension,
 };
-use rsrar_os_integration::move_to_trash;
+use rsrar_os_integration::{apply_current_thread_io_priority, move_to_trash};
 use rsrar_scheduler::{TransactionalFile, build_globset, write_disk_inputs};
 
 use super::progress::CliProgress;
@@ -23,30 +23,20 @@ pub(super) fn cmd_compress(
 ) -> Result<ExitCode, CoreError> {
     let t0 = Instant::now();
     let opts = args.into_opts();
+    let _ = apply_current_thread_io_priority(opts.io_priority);
     let out_str = args.output.to_string_lossy();
     let fmt = opts
         .format
         .or_else(|| detect_from_extension(&out_str))
         .unwrap_or(ArchiveFormatId::TarZstd);
-    let pw = load_password(
-        args.password_stdin,
-        args.password_fd,
-        args.password_file.as_deref(),
-        env_pw,
-    )?;
-    let needs_pw = opts.encrypt
-        || matches!(
-            fmt,
-            ArchiveFormatId::RsrarVault
-                | ArchiveFormatId::TarZstdRsrar
-                | ArchiveFormatId::TarGzipRsrar
-        );
+    let pw = load_password(&args.secrets.to_secret_source(), env_pw)?;
+    let needs_pw = opts.encrypt || fmt.requires_password();
     if needs_pw && pw.as_ref().is_none_or(|p| p.as_bytes().is_empty()) {
         return Err(CoreError::AuthFailed(
             "encryption requested but no password provided (use --password-stdin, --password-fd, --password-file, or RSRAR_PASSWORD)".to_owned(),
         ));
     }
-    let kf = load_keyfile(args.keyfile.as_deref())?;
+    let kf = load_keyfile(args.secrets.keyfile.as_deref())?;
     let inc = build_globset(&opts.include_globs)?;
     let exc = build_globset(&opts.exclude_globs)?;
     let to_stdout = out_str == "-";

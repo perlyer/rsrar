@@ -1,15 +1,16 @@
 //! Pure-Rust Microsoft WIM (`MSWIM\0\0\0`) parser with `WimResHdrShort` resource table,
 //! `WimLookupEntry` SHA-1 index, `SECURITYBLOCK` + recursive `DIRENTRY` tree, UTF-16LE XML
-//! manifest reader, chunked **XPRESS Huffman** & **LZX** decompression, and optional external
-//! `7zz` fallback for solid `LZMS` (`.esd`) images.
+//! manifest reader, and streaming chunked pure-Rust **XPRESS Huffman** & **LZX** decompression
+//! (`CoreError::ExternalEngineMissing` is returned on solid `LZMS` `.esd` resources).
 
 mod header;
 mod lzx;
 mod metadata;
 mod xpress;
 
+use std::collections::HashSet;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use bytes::Bytes;
 use rsrar_core::{
@@ -23,7 +24,10 @@ pub use lzx::decompress_lzx_chunk;
 pub use metadata::read_wim_resource;
 pub use xpress::{decompress_xpress_chunk, encode_xpress_chunk_simple};
 
-use metadata::{WimEntrySource, WimScannedEntry, index_wim_entries};
+use crate::stream_drivers::adapters::{
+    ChannelChunkWriter, LimitedStreamWriter, ResultChannelReader,
+};
+use metadata::{WimEntrySource, WimScannedEntry, index_wim_entries, stream_wim_resource};
 
 /// WIM header flags (Microsoft WIM specification).
 pub const WIM_FLAG_COMPRESSION: u32 = 0x0000_0002;
@@ -52,10 +56,9 @@ impl std::fmt::Debug for WimArchiveReader {
 impl WimArchiveReader {
     /// Opens a WIM archive from a positional [`StorageBackend`], indexing lookup + metadata.
     pub fn open(backend: Arc<dyn StorageBackend>) -> Result<Self, CoreError> {
-        let mut head = [0u8; 208];
-        let n = backend.read_at(0, &mut head)?;
-        let header = parse_wim_header(head.get(..n).unwrap_or(&[]))?;
-        let entries = index_wim_entries(&*backend, &header);
+        let head = crate::read_prefix(&*backend, 208)?;
+        let header = parse_wim_header(&head)?;
+        let entries = index_wim_entries(&*backend, &header)?;
         Ok(Self {
             backend,
             header,
@@ -63,18 +66,51 @@ impl WimArchiveReader {
         })
     }
 
-    fn materialize_entry(&self, entry: &WimScannedEntry) -> Result<Vec<u8>, CoreError> {
-        match &entry.source {
-            WimEntrySource::Resource { res } => read_wim_resource(
-                &*self.backend,
-                res,
-                self.header.flags,
-                self.header.compression_size,
-            ),
-            WimEntrySource::XmlManifest(bytes) | WimEntrySource::HeaderFallback(bytes) => {
-                Ok(bytes.clone())
-            }
-        }
+    fn extract_resource_streaming(
+        &self,
+        res: WimResHdrShort,
+        meta: &ArchiveEntry,
+        path: &str,
+        extractor: &dyn SafeEntrySink,
+        cancel: &CancelToken,
+    ) -> Result<u64, CoreError> {
+        let backend = Arc::clone(&self.backend);
+        let flags = self.header.flags;
+        let chunk_size = self.header.compression_size;
+        std::thread::scope(|scope| {
+            let (tx, rx) = mpsc::sync_channel::<Result<Bytes, CoreError>>(8);
+            let producer = scope.spawn(move || -> Result<(), CoreError> {
+                let mut writer = ChannelChunkWriter::new(tx);
+                let res_stream =
+                    stream_wim_resource(&*backend, &res, flags, chunk_size, &mut writer, cancel);
+                match res_stream {
+                    Ok(_) => {
+                        let _ = writer.flush();
+                        Ok(())
+                    }
+                    Err(CoreError::Io(ref io_err))
+                        if io_err.kind() == std::io::ErrorKind::BrokenPipe =>
+                    {
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        writer.send_error(CoreError::CorruptData(msg));
+                        Err(e)
+                    }
+                }
+            });
+
+            let mut reader = ResultChannelReader::new(rx);
+            let sink_res = extractor.write_file(meta, path, &mut reader, cancel);
+            drop(reader);
+            let prod_res = producer
+                .join()
+                .map_err(|_| CoreError::Internal("WIM streaming thread panicked".to_owned()))?;
+            let written = sink_res?;
+            prod_res?;
+            Ok(written)
+        })
     }
 }
 
@@ -151,23 +187,29 @@ impl ArchiveReader for WimArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
         for (i, e) in self.entries.iter().enumerate() {
             cancel.check_or_wait()?;
             let idx = u32::try_from(i).unwrap_or(u32::MAX);
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if wanted.as_ref().is_some_and(|s| !s.contains(&idx)) {
                 continue;
             }
             if e.is_dir {
                 extractor.create_dir(&e.path)?;
             } else {
-                let data = self.materialize_entry(e)?;
                 let meta = ArchiveEntry {
                     index: idx,
                     raw_path: Bytes::copy_from_slice(e.path.as_bytes()),
                     is_utf8_flagged: true,
                     kind: EntryKind::File,
-                    uncompressed_size: data.len() as u64,
-                    compressed_size: 0,
+                    uncompressed_size: e.size,
+                    compressed_size: match &e.source {
+                        WimEntrySource::Resource { res } => res.size_in_wim,
+                        WimEntrySource::XmlManifest(b) | WimEntrySource::HeaderFallback(b) => {
+                            b.len() as u64
+                        }
+                    },
                     mtime_unix_ns: e.mtime_unix_ns,
                     ctime_unix_ns: e.ctime_unix_ns,
                     unix_mode: Some(0o644),
@@ -179,8 +221,15 @@ impl ArchiveReader for WimArchiveReader {
                     header_offset: 0,
                 };
                 progress.on_entry_start(idx, &e.path, meta.uncompressed_size);
-                let written = extractor.write_file(&meta, &e.path, &mut &data[..], cancel)?;
-                progress.on_bytes_processed(written, 0);
+                let written = match &e.source {
+                    WimEntrySource::Resource { res } => {
+                        self.extract_resource_streaming(*res, &meta, &e.path, extractor, cancel)?
+                    }
+                    WimEntrySource::XmlManifest(data) | WimEntrySource::HeaderFallback(data) => {
+                        extractor.write_file(&meta, &e.path, &mut &data[..], cancel)?
+                    }
+                };
+                progress.on_bytes_processed(written, meta.compressed_size);
             }
         }
         progress.on_phase_change(OperationPhase::FinalizingLinks);
@@ -198,7 +247,25 @@ impl ArchiveReader for WimArchiveReader {
             .entries
             .get(index as usize)
             .ok_or_else(|| CoreError::NotFound(format!("WIM entry {index}")))?;
-        let data = self.materialize_entry(entry)?;
-        crate::tar_driver::copy_limited(&mut &data[..], writer, max_bytes, cancel)
+        match &entry.source {
+            WimEntrySource::Resource { res } => {
+                let mut limited = LimitedStreamWriter::new(writer, max_bytes, cancel);
+                match stream_wim_resource(
+                    &*self.backend,
+                    res,
+                    self.header.flags,
+                    self.header.compression_size,
+                    &mut limited,
+                    cancel,
+                ) {
+                    Ok(_) => Ok(limited.written()),
+                    Err(_) if limited.limit_reached() => Ok(limited.written()),
+                    Err(e) => Err(e),
+                }
+            }
+            WimEntrySource::XmlManifest(data) | WimEntrySource::HeaderFallback(data) => {
+                crate::tar_driver::copy_limited(&mut &data[..], writer, max_bytes, cancel)
+            }
+        }
     }
 }

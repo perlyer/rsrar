@@ -2,29 +2,29 @@
 
 #![allow(clippy::needless_pass_by_value)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use rsrar_core::{ArchiveReader, CancelToken, CoreError, LocalFileBackend, StorageBackend};
+use rsrar_core::{ArchiveReader, CancelToken, CoreError, StorageBackend};
 use rsrar_crypto::{KeychainStore, SecretPassword};
-use rsrar_formats::{open_archive, try_open_multivolume};
-use rsrar_os_integration::expand_user_path;
-use rsrar_security::read_taint_origin;
-use rsrar_vfs::{ArchiveIndex, CachedRangeBackend, EncodingId, detect_encoding};
+use rsrar_formats::open_archive;
+use rsrar_scheduler::open_archive_source;
+use rsrar_vfs::{ArchiveIndex, EncodingId, detect_encoding};
 
 use super::{SessionMetaDto, session_to_dto};
-use crate::state::{AppState, ArchiveSession};
+use crate::state::{AppState, ArchiveSession, PendingShellActionDto};
 
 const fn is_auth_error(err: &CoreError) -> bool {
     matches!(err, CoreError::PasswordRequired | CoreError::AuthFailed(_))
 }
 
-fn try_open_and_index(
-    backend: &Arc<dyn StorageBackend>,
-    name_hint: Option<&Path>,
-    pw: Option<SecretPassword>,
-) -> Result<(Box<dyn ArchiveReader>, ArchiveIndex), CoreError> {
-    let reader = open_archive(Arc::clone(backend), name_hint, pw, None)?;
+/// Scans an already-opened [`ArchiveReader`] into a finalized [`ArchiveIndex`],
+/// optionally probing the first encrypted file entry so unencrypted-header formats
+/// trigger password authentication immediately.
+pub(crate) fn index_archive_reader(
+    reader: &dyn ArchiveReader,
+    probe_encrypted: bool,
+) -> Result<ArchiveIndex, CoreError> {
     let mut index = ArchiveIndex::new();
     let cancel = CancelToken::new();
     let mut first_encrypted_file: Option<u32> = None;
@@ -42,11 +42,19 @@ fn try_open_and_index(
         &cancel,
     )?;
     index.finalize();
-    // Probe encrypted entries so unencrypted-header formats (ZIP, RAR, data-only 7z)
-    // trigger Keychain auto-unlock and `PasswordPromptDialog` immediately on open.
-    if let Some(enc_idx) = first_encrypted_file {
+    if probe_encrypted && let Some(enc_idx) = first_encrypted_file {
         let _ = reader.read_entry_stream(enc_idx, &mut std::io::sink(), Some(1), &cancel)?;
     }
+    Ok(index)
+}
+
+fn try_open_and_index(
+    backend: &Arc<dyn StorageBackend>,
+    name_hint: Option<&Path>,
+    pw: Option<SecretPassword>,
+) -> Result<(Box<dyn ArchiveReader>, ArchiveIndex), CoreError> {
+    let reader = open_archive(Arc::clone(backend), name_hint, pw, None)?;
+    let index = index_archive_reader(&*reader, true)?;
     Ok((reader, index))
 }
 
@@ -67,80 +75,32 @@ pub async fn archive_open(
         .collect();
 
     let res = tauri::async_runtime::spawn_blocking(move || {
-        struct OpenedSource {
-            source: String,
-            backend: Arc<dyn StorageBackend>,
-            local_path: Option<PathBuf>,
-            name_hint: Option<PathBuf>,
-            taint: Option<rsrar_core::TaintOrigin>,
-        }
-        let opened = if source.starts_with("http://")
-            || source.starts_with("https://")
-            || source.starts_with("s3://")
-        {
-            let remote = CachedRangeBackend::open_url_or_s3(&source, cfg.remote_cache_pages, None)
-                .map_err(|e| e.to_string())?;
-            let hint = source
-                .split('?')
-                .next()
-                .and_then(|s| s.rsplit('/').next())
-                .map(PathBuf::from);
-            OpenedSource {
-                source: source.clone(),
-                backend: Arc::new(remote),
-                local_path: None,
-                name_hint: hint,
-                taint: Some(rsrar_core::TaintOrigin::from_remote_url(&source)),
-            }
-        } else {
-            let p = expand_user_path(&source);
-            let display_src = p.display().to_string();
-            let t = read_taint_origin(&p);
-            if let Some((mv, logical)) = try_open_multivolume(&p).map_err(|e| e.to_string())? {
-                OpenedSource {
-                    source: display_src,
-                    backend: Arc::new(mv),
-                    local_path: Some(logical.clone()),
-                    name_hint: Some(logical),
-                    taint: t,
-                }
-            } else {
-                let local = LocalFileBackend::open(&p).map_err(|e| e.to_string())?;
-                OpenedSource {
-                    source: display_src,
-                    backend: Arc::new(local),
-                    local_path: Some(p.clone()),
-                    name_hint: Some(p),
-                    taint: t,
-                }
-            }
-        };
-        let OpenedSource {
-            source: resolved_source,
-            backend,
-            local_path,
-            name_hint,
-            taint,
-        } = opened;
+        let opened = open_archive_source(&source, cfg.remote_cache_pages, false)
+            .map_err(|e| e.to_string())?;
+        let resolved_source = opened.display_source;
+        let backend = opened.backend;
+        let local_path = opened.local_path;
+        let name_hint = opened.open_hint;
+        let volume_paths = opened.volume_paths;
+        let is_multivolume = opened.is_multivolume;
+        let taint = opened.taint;
 
         let ru = super::settings::is_russian_locale(&cfg);
         let explicit_secret = password
             .filter(|s| !s.is_empty())
             .map(SecretPassword::from_string);
 
+        let open_arg = name_hint.as_deref().or(local_path.as_deref());
         let (reader, mut index, active_secret) =
-            match try_open_and_index(&backend, name_hint.as_deref(), explicit_secret.clone()) {
+            match try_open_and_index(&backend, open_arg, explicit_secret.clone()) {
                 Ok((r, idx)) => (r, idx, explicit_secret),
                 Err(err) if is_auth_error(&err) && explicit_secret.is_none() => {
                     // Try saved Keychain profiles automatically before prompting the user.
                     let mut unlocked = None;
                     for pid in profile_ids {
                         if let Ok(saved_pw) = KeychainStore::load(&pid)
-                            && let Ok((r, idx)) = try_open_and_index(
-                                &backend,
-                                name_hint.as_deref(),
-                                Some(saved_pw.clone()),
-                            )
+                            && let Ok((r, idx)) =
+                                try_open_and_index(&backend, open_arg, Some(saved_pw.clone()))
                         {
                             unlocked = Some((r, idx, Some(saved_pw)));
                             break;
@@ -182,6 +142,8 @@ pub async fn archive_open(
             source: resolved_source,
             local_path,
             name_hint,
+            volume_paths,
+            is_multivolume,
             backend,
             reader: Arc::from(reader),
             password: active_secret,
@@ -236,4 +198,12 @@ pub fn app_set_window_title(window: tauri::WebviewWindow, title: String) {
 #[tauri::command]
 pub fn take_pending_open_paths(state: tauri::State<'_, AppState>) -> Vec<String> {
     std::mem::take(&mut *state.pending_open_paths.lock())
+}
+
+/// Drains a pending shell action (`extract-dialog` or `quick-compress`) queued at launch.
+#[tauri::command]
+pub fn take_pending_shell_action(
+    state: tauri::State<'_, AppState>,
+) -> Option<PendingShellActionDto> {
+    state.pending_shell_action.lock().take()
 }

@@ -3,8 +3,8 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use rsrar_vfs::{
-    BreadcrumbNode, EncodingId, EncodingPreviewItem, FilterMode, FolderTreeNode, SortField,
-    SortSpec, build_encoding_previews, compute_view_totals, encode_viewport_packet_with_totals,
+    BreadcrumbNode, EncodingId, FilterMode, FolderTreeNode, SortField, SortSpec,
+    compute_view_totals, encode_viewport_packet_with_totals,
 };
 use tauri::Manager;
 use tauri::ipc::Response as IpcResponse;
@@ -124,16 +124,18 @@ pub fn vfs_get_breadcrumbs(
 pub fn vfs_set_encoding(
     state: tauri::State<'_, AppState>,
     session_id: u32,
-    encoding_label: String,
-) -> Result<Vec<EncodingPreviewItem>, String> {
-    let enc = EncodingId::from_label(&encoding_label).unwrap_or(EncodingId::Utf8);
+    encoding: Option<String>,
+    encoding_label: Option<String>,
+) -> Result<(), String> {
+    let raw = encoding
+        .or(encoding_label)
+        .unwrap_or_else(|| "utf-8".to_owned());
+    let enc = EncodingId::from_label(&raw).unwrap_or(EncodingId::Utf8);
     let mut guard = state.sessions.lock();
     let sess = guard
         .get_mut(&session_id)
         .ok_or_else(|| "session not found".to_owned())?;
     sess.index.active_encoding = enc;
     sess.viewport_cache = None;
-    let samples = sess.index.sample_non_ascii_names(1);
-    let first = samples.first().copied().unwrap_or(b"sample.txt");
-    Ok(build_encoding_previews(first))
+    Ok(())
 }

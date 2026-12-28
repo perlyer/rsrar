@@ -43,9 +43,22 @@ if (typeof document !== "undefined") {
 
 export { languageMode, locale };
 
-export function applyLanguageMode(mode: LanguageMode): void {
+export function applyLanguageMode(mode: LanguageMode, explicit = false): void {
+  if (explicit && typeof window !== "undefined") {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("lang")) {
+        url.searchParams.delete("lang");
+        window.history.replaceState(null, "", url.toString());
+      }
+    } catch {
+      // Ignore history restrictions.
+    }
+  }
   const queryOverride =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("lang") : null;
+    !explicit && typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("lang")
+      : null;
   const effectiveMode: LanguageMode =
     queryOverride === "en" || queryOverride === "ru" ? queryOverride : mode;
   const next = resolveLocale(effectiveMode);

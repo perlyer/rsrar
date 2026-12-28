@@ -4,8 +4,8 @@
 
 #![deny(unsafe_code)]
 
-use std::io::{self, BufWriter};
-use std::path::PathBuf;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
 
 use rsrar_core::CoreError;
 use rsrar_worker_sandbox::{
@@ -19,6 +19,60 @@ const fn classify_error(err: &CoreError) -> WorkerErrorKind {
         CoreError::NotFound(_) => WorkerErrorKind::NotFound,
         CoreError::CorruptData(_) => WorkerErrorKind::Corrupt,
         _ => WorkerErrorKind::Worker,
+    }
+}
+
+enum ArchiveGate<'a> {
+    Ready(&'a Path),
+    Continue,
+    Break,
+}
+
+fn write_core_error_frame(writer: &mut impl Write, err: &CoreError) -> bool {
+    write_frame(
+        writer,
+        &WorkerResponse::Error {
+            kind: classify_error(err),
+            message: err.to_string(),
+        },
+    )
+    .is_ok()
+}
+
+fn require_jailed_archive_path<'a>(
+    writer: &mut impl Write,
+    jail_err: Option<&str>,
+    archive_path: Option<&'a Path>,
+) -> ArchiveGate<'a> {
+    if let Some(err_msg) = jail_err {
+        let ok = write_frame(
+            writer,
+            &WorkerResponse::Error {
+                kind: WorkerErrorKind::Worker,
+                message: format!("sandbox unavailable: {err_msg}"),
+            },
+        )
+        .is_ok();
+        return if ok {
+            ArchiveGate::Continue
+        } else {
+            ArchiveGate::Break
+        };
+    }
+    if let Some(path) = archive_path {
+        ArchiveGate::Ready(path)
+    } else if write_frame(
+        writer,
+        &WorkerResponse::Error {
+            kind: WorkerErrorKind::Worker,
+            message: "no --archive path supplied to worker".to_owned(),
+        },
+    )
+    .is_ok()
+    {
+        ArchiveGate::Continue
+    } else {
+        ArchiveGate::Break
     }
 }
 
@@ -78,122 +132,75 @@ fn main() {
                 }
             }
             WorkerRequest::InspectRarBytes { password } => {
-                if let Some(ref err_msg) = jail_err {
-                    let _ = write_frame(
-                        &mut writer,
-                        &WorkerResponse::Error {
-                            kind: WorkerErrorKind::Worker,
-                            message: format!("sandbox unavailable: {err_msg}"),
-                        },
-                    );
-                    continue;
-                }
-                if let Some(path) = &archive_path {
-                    match inspect_rar_readonly(path, password.as_deref()) {
-                        Ok(entries) => {
-                            let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-                            let mut broken = false;
-                            for entry in entries {
-                                if write_frame(&mut writer, &WorkerResponse::Entry(entry)).is_err()
-                                {
-                                    broken = true;
-                                    break;
-                                }
-                            }
-                            if broken
-                                || write_frame(
-                                    &mut writer,
-                                    &WorkerResponse::Completed {
-                                        entries: count,
-                                        bytes_streamed: 0,
-                                    },
-                                )
-                                .is_err()
-                            {
+                let path = match require_jailed_archive_path(
+                    &mut writer,
+                    jail_err.as_deref(),
+                    archive_path.as_deref(),
+                ) {
+                    ArchiveGate::Ready(p) => p,
+                    ArchiveGate::Continue => continue,
+                    ArchiveGate::Break => break,
+                };
+                match inspect_rar_readonly(path, password.as_deref()) {
+                    Ok(entries) => {
+                        let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+                        let mut broken = false;
+                        for entry in entries {
+                            if write_frame(&mut writer, &WorkerResponse::Entry(entry)).is_err() {
+                                broken = true;
                                 break;
                             }
                         }
-                        Err(e) => {
-                            if write_frame(
+                        if broken
+                            || write_frame(
                                 &mut writer,
-                                &WorkerResponse::Error {
-                                    kind: classify_error(&e),
-                                    message: e.to_string(),
+                                &WorkerResponse::Completed {
+                                    entries: count,
+                                    bytes_streamed: 0,
                                 },
                             )
                             .is_err()
-                            {
-                                break;
-                            }
+                        {
+                            break;
                         }
                     }
-                } else if write_frame(
-                    &mut writer,
-                    &WorkerResponse::Error {
-                        kind: WorkerErrorKind::Worker,
-                        message: "no --archive path supplied to worker".to_owned(),
-                    },
-                )
-                .is_err()
-                {
-                    break;
+                    Err(e) => {
+                        if !write_core_error_frame(&mut writer, &e) {
+                            break;
+                        }
+                    }
                 }
             }
             WorkerRequest::ExtractRarBytes { indices, password } => {
-                if let Some(ref err_msg) = jail_err {
-                    let _ = write_frame(
-                        &mut writer,
-                        &WorkerResponse::Error {
-                            kind: WorkerErrorKind::Worker,
-                            message: format!("sandbox unavailable: {err_msg}"),
-                        },
-                    );
-                    continue;
-                }
-                if let Some(path) = &archive_path {
-                    match stream_extract_rar_readonly(
-                        path,
-                        &indices,
-                        password.as_deref(),
-                        &mut writer,
-                    ) {
-                        Ok((entries, bytes_streamed)) => {
-                            if write_frame(
-                                &mut writer,
-                                &WorkerResponse::Completed {
-                                    entries,
-                                    bytes_streamed,
-                                },
-                            )
-                            .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Err(e) => {
-                            if write_frame(
-                                &mut writer,
-                                &WorkerResponse::Error {
-                                    kind: classify_error(&e),
-                                    message: e.to_string(),
-                                },
-                            )
-                            .is_err()
-                            {
-                                break;
-                            }
+                let path = match require_jailed_archive_path(
+                    &mut writer,
+                    jail_err.as_deref(),
+                    archive_path.as_deref(),
+                ) {
+                    ArchiveGate::Ready(p) => p,
+                    ArchiveGate::Continue => continue,
+                    ArchiveGate::Break => break,
+                };
+                match stream_extract_rar_readonly(path, &indices, password.as_deref(), &mut writer)
+                {
+                    Ok((entries, bytes_streamed)) => {
+                        if write_frame(
+                            &mut writer,
+                            &WorkerResponse::Completed {
+                                entries,
+                                bytes_streamed,
+                            },
+                        )
+                        .is_err()
+                        {
+                            break;
                         }
                     }
-                } else if write_frame(
-                    &mut writer,
-                    &WorkerResponse::Error {
-                        kind: WorkerErrorKind::Worker,
-                        message: "no --archive path supplied to worker".to_owned(),
-                    },
-                )
-                .is_err()
-                {
-                    break;
+                    Err(e) => {
+                        if !write_core_error_frame(&mut writer, &e) {
+                            break;
+                        }
+                    }
                 }
             }
             WorkerRequest::Shutdown => break,

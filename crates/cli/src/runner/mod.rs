@@ -1,18 +1,15 @@
 //! Command execution engine for all 11 `rsrar` subcommands, pipes, TTY bars, and NDJSON.
 
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 
 use clap::Parser;
-use rsrar_core::{CancelToken, CoreError, ExitCode, LocalFileBackend, StorageBackend};
+use rsrar_core::{CancelToken, CoreError, ExitCode, SecretSource};
 use rsrar_crypto::{KeyfileDigest, SecretPassword};
-use rsrar_formats::try_open_multivolume;
 use rsrar_os_integration::{
-    consume_secret_env, expand_user_path, install_sigint_cancel_hook, resolve_secret_from_source,
+    consume_secret_env, install_sigint_cancel_hook, resolve_secret_from_source,
 };
-use rsrar_security::read_taint_origin;
-use rsrar_vfs::{CachedRangeBackend, DEFAULT_CACHE_PAGES};
+use rsrar_scheduler::{OpenedArchiveSource, open_archive_source};
+use rsrar_vfs::DEFAULT_CACHE_PAGES;
 
 mod compress;
 mod extract;
@@ -90,19 +87,13 @@ fn dispatch(cli: &Cli, env_password: Option<SecretPassword>) -> Result<ExitCode,
 }
 
 pub(super) fn load_password(
-    stdin_flag: bool,
-    fd_flag: Option<u32>,
-    file_flag: Option<&Path>,
+    source: &SecretSource,
     env_pw: Option<SecretPassword>,
 ) -> Result<Option<SecretPassword>, CoreError> {
-    if stdin_flag {
-        resolve_secret_from_source(&rsrar_core::SecretSource::Stdin)
-    } else if let Some(fd) = fd_flag {
-        resolve_secret_from_source(&rsrar_core::SecretSource::Fd(fd))
-    } else if let Some(path) = file_flag {
-        resolve_secret_from_source(&rsrar_core::SecretSource::File(path.to_path_buf()))
-    } else {
+    if matches!(source, SecretSource::None) {
         Ok(env_pw)
+    } else {
+        resolve_secret_from_source(source)
     }
 }
 
@@ -113,38 +104,6 @@ pub(super) fn load_keyfile(path: Option<&Path>) -> Result<Option<KeyfileDigest>,
     }
 }
 
-type OpenedSource = (
-    Arc<dyn StorageBackend>,
-    Option<PathBuf>,
-    Option<rsrar_core::TaintOrigin>,
-);
-
-pub(super) fn open_source_backend(spec: &str) -> Result<OpenedSource, CoreError> {
-    if spec == "-" {
-        let mut buf = Vec::new();
-        io::stdin().read_to_end(&mut buf)?;
-        return Ok((
-            Arc::new(rsrar_core::MemoryBackend::new(buf.into())),
-            None,
-            None,
-        ));
-    }
-    if spec.starts_with("http://") || spec.starts_with("https://") || spec.starts_with("s3://") {
-        let remote = CachedRangeBackend::open_url_or_s3(spec, DEFAULT_CACHE_PAGES, None)?;
-        let taint = rsrar_core::TaintOrigin::from_remote_url(spec);
-        let hint = spec
-            .split('?')
-            .next()
-            .and_then(|s| s.rsplit('/').next())
-            .map(PathBuf::from);
-        return Ok((Arc::new(remote), hint, Some(taint)));
-    }
-    let path = expand_user_path(spec);
-    if let Some((mv_backend, logical_hint)) = try_open_multivolume(&path)? {
-        let taint = read_taint_origin(&path);
-        return Ok((Arc::new(mv_backend), Some(logical_hint), taint));
-    }
-    let backend = LocalFileBackend::open(&path)?;
-    let taint = read_taint_origin(&path);
-    Ok((Arc::new(backend), Some(path), taint))
+pub(super) fn open_source_backend(spec: &str) -> Result<OpenedArchiveSource, CoreError> {
+    open_archive_source(spec, DEFAULT_CACHE_PAGES, true)
 }

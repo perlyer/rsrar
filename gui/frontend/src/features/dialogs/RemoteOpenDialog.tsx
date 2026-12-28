@@ -4,9 +4,10 @@ import { Button, Dialog, Field } from "../../ui/primitives";
 
 export function RemoteOpenDialog(props: { onClose: () => void; onOpenUrl: (url: string) => void }) {
   const [url, setUrl] = createSignal("https://");
+  const isValid = () => /^(https?:\/\/[^/\s]+|s3:\/\/[^/\s]+\/.+)/i.test(url().trim());
   const open = () => {
     const v = url().trim();
-    if (!v) return;
+    if (!isValid()) return;
     props.onOpenUrl(v);
     props.onClose();
   };
@@ -18,7 +19,7 @@ export function RemoteOpenDialog(props: { onClose: () => void; onOpenUrl: (url: 
       footer={
         <>
           <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
-          <Button variant="primary" onClick={open}>{tr("Open", "Открыть")}</Button>
+          <Button variant="primary" disabled={!isValid()} onClick={open}>{tr("Open", "Открыть")}</Button>
         </>
       }
     >

@@ -484,6 +484,17 @@ mod tests {
         assert!(encode_rgba_png(2, 2, &rgba[..4]).is_none());
     }
 
+    #[test]
+    fn bounded_icon_cache_caps_at_512_entries() {
+        let mut cache = crate::state::BoundedIconCache::default();
+        for i in 0..700 {
+            cache.insert(format!("ext{i}"), vec![1, 2, 3]);
+        }
+        assert_eq!(cache.len(), crate::state::MAX_ICON_CACHE_ENTRIES);
+        assert!(cache.get("ext0").is_none());
+        assert!(cache.get("ext699").is_some());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn fetches_native_macos_dir_and_zip_icons() {

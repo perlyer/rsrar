@@ -22,7 +22,14 @@ proptest! {
         strip in 0u32..5,
         threads in 0u32..16,
         smart in prop_oneof![Just(SmartExtractMode::Auto), Just(SmartExtractMode::Always), Just(SmartExtractMode::Never)],
-        overwrite in prop_oneof![Just(OverwritePolicy::Prompt), Just(OverwritePolicy::Always), Just(OverwritePolicy::Skip), Just(OverwritePolicy::Rename)],
+        overwrite in prop_oneof![
+            Just(OverwritePolicy::Prompt),
+            Just(OverwritePolicy::Always),
+            Just(OverwritePolicy::Skip),
+            Just(OverwritePolicy::Rename),
+            Just(OverwritePolicy::Newer),
+            Just(OverwritePolicy::Fail),
+        ],
         sandbox in prop_oneof![Just(SandboxMode::Auto), Just(SandboxMode::Always), Just(SandboxMode::Strict)],
         prio in prop_oneof![Just(IoPriority::Idle), Just(IoPriority::Low), Just(IoPriority::Normal), Just(IoPriority::High)],
         trash in any::<bool>(),
@@ -67,7 +74,7 @@ proptest! {
 
     #[test]
     fn compress_plan_roundtrips_through_cli_serializer(
-        level in 0u8..=9,
+        level in 0u8..=22,
         threads in 0u32..16,
         smart_compress in any::<bool>(),
         gitignore in any::<bool>(),
@@ -77,7 +84,26 @@ proptest! {
         preserve_symlinks in any::<bool>(),
         preserve_permissions in any::<bool>(),
         trash_source in any::<bool>(),
-        fmt in prop_oneof![Just(ArchiveFormatId::Zip), Just(ArchiveFormatId::SevenZ), Just(ArchiveFormatId::TarZstd)],
+        fmt in prop_oneof![
+            Just(ArchiveFormatId::Zip),
+            Just(ArchiveFormatId::SevenZ),
+            Just(ArchiveFormatId::Tar),
+            Just(ArchiveFormatId::Gzip),
+            Just(ArchiveFormatId::Zstd),
+            Just(ArchiveFormatId::Xz),
+            Just(ArchiveFormatId::Bzip2),
+            Just(ArchiveFormatId::Lz4),
+            Just(ArchiveFormatId::Brotli),
+            Just(ArchiveFormatId::TarGzip),
+            Just(ArchiveFormatId::TarZstd),
+            Just(ArchiveFormatId::TarXz),
+            Just(ArchiveFormatId::TarBzip2),
+            Just(ArchiveFormatId::TarLz4),
+            Just(ArchiveFormatId::TarBrotli),
+            Just(ArchiveFormatId::RsrarVault),
+            Just(ArchiveFormatId::TarZstdRsrar),
+            Just(ArchiveFormatId::TarGzipRsrar),
+        ],
         method in prop_oneof![Just(None), Just(Some(CompressionMethod::Zstd)), Just(Some(CompressionMethod::Lzma2)), Just(Some(CompressionMethod::Store))],
     ) {
         let plan = OperationPlan {
@@ -275,4 +301,47 @@ fn cli_split_multivolume_roundtrip() {
         .unwrap();
     assert!(ex.success());
     assert_eq!(std::fs::read(out_dir.join("big.bin")).unwrap(), noise);
+}
+
+#[test]
+fn serializer_guards_leading_dash_extract_and_cmd_quoting() {
+    use rsrar_cli::quote_arg;
+
+    let plan = OperationPlan {
+        operation: OperationKind::Extract {
+            archives: vec![PathBuf::from("-weird.zip")],
+            inner_paths: vec!["a.txt".to_owned()],
+            options: ExtractOpts::default(),
+        },
+    };
+    let tokens = serialize_plan_to_tokens(&plan);
+    assert!(tokens.contains(&"./-weird.zip".to_owned()));
+    let parsed = Cli::try_parse_from(&tokens).unwrap();
+    assert_eq!(
+        parsed.into_operation_plan().unwrap(),
+        OperationPlan {
+            operation: OperationKind::Extract {
+                archives: vec![PathBuf::from("./-weird.zip")],
+                inner_paths: vec!["a.txt".to_owned()],
+                options: ExtractOpts::default(),
+            },
+        }
+    );
+
+    // Windows Cmd quoting: quote '=', double '%', double trailing backslashes & escape '"'
+    assert_eq!(quote_arg("a=b", ShellDialect::Cmd), "\"a=b\"");
+    assert_eq!(quote_arg("100%", ShellDialect::Cmd), "\"100%%\"");
+    assert_eq!(
+        quote_arg(r"C:\dir with space\", ShellDialect::Cmd),
+        r#""C:\dir with space\\""#
+    );
+    assert_eq!(
+        quote_arg(r#"say \"hi\""#, ShellDialect::Cmd),
+        r#""say \\\"hi\\\"""#
+    );
+
+    // Clap rejects invalid size/format/method flags at parse time
+    assert!(Cli::try_parse_from(["rsrar", "extract", "--limit-mem", "bogus", "a.zip"]).is_err());
+    assert!(Cli::try_parse_from(["rsrar", "compress", "-f", "nope", "a.zip", "src"]).is_err());
+    assert!(Cli::try_parse_from(["rsrar", "compress", "-m", "bogus", "a.zip", "src"]).is_err());
 }

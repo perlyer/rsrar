@@ -7,6 +7,7 @@ export function ArchiveDiffDialog(props: { onClose: () => void }) {
   const [a, setA] = createSignal("");
   const [b, setB] = createSignal("");
   const [diff, setDiff] = createSignal<DiffReport | null>(null);
+  const [comparing, setComparing] = createSignal(false);
   const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   const pick = async (setter: (v: string) => void) => {
@@ -20,12 +21,15 @@ export function ArchiveDiffDialog(props: { onClose: () => void }) {
   };
 
   const run = async () => {
-    if (!isTauri() || !a() || !b()) return;
+    if (!isTauri() || comparing() || !a().trim() || !b().trim()) return;
+    setComparing(true);
     setErrMsg(null);
     try {
-      setDiff(await archiveDiff(a(), b()));
+      setDiff(await archiveDiff(a().trim(), b().trim()));
     } catch (e) {
       setErrMsg(String(e));
+    } finally {
+      setComparing(false);
     }
   };
 
@@ -36,22 +40,24 @@ export function ArchiveDiffDialog(props: { onClose: () => void }) {
       footer={
         <>
           <Button onClick={() => props.onClose()}>{tr("Close", "Закрыть")}</Button>
-          <Button variant="primary" disabled={!a() || !b()} onClick={() => void run()}>{tr("Compare", "Сравнить")}</Button>
+          <Button variant="primary" disabled={comparing() || !a().trim() || !b().trim()} onClick={() => void run()}>
+            {comparing() ? tr("Comparing…", "Сравнение…") : tr("Compare", "Сравнить")}
+          </Button>
         </>
       }
     >
       <Show when={errMsg()}>
         {(m) => <Badge tone="danger">{m()}</Badge>}
       </Show>
-      <Field label={tr("Archive A", "Архив A")}>
+      <Field label={tr("Archive A", "Архив A")} forId="diff-a">
         <div class="ui-input-row">
-          <input class="ui-input" value={a()} onInput={(e) => setA(e.currentTarget.value)} />
+          <input id="diff-a" class="ui-input" value={a()} onInput={(e) => setA(e.currentTarget.value)} />
           <Button onClick={() => void pick(setA)}>{tr("Select…", "Выбрать…")}</Button>
         </div>
       </Field>
-      <Field label={tr("Archive B", "Архив B")}>
+      <Field label={tr("Archive B", "Архив B")} forId="diff-b">
         <div class="ui-input-row">
-          <input class="ui-input" value={b()} onInput={(e) => setB(e.currentTarget.value)} />
+          <input id="diff-b" class="ui-input" value={b()} onInput={(e) => setB(e.currentTarget.value)} />
           <Button onClick={() => void pick(setB)}>{tr("Select…", "Выбрать…")}</Button>
         </div>
       </Field>

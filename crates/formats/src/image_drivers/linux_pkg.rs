@@ -1,9 +1,12 @@
 //! Debian `.deb` (`ar`+`tar`) and RPM (`rpm`+`cpio newc`) package drivers.
 
-use std::io::{self, Read, Write};
+use std::collections::HashSet;
+use std::io::{self, Read, Seek, Write};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::registry::detect_from_magic;
+use crate::stream_drivers::adapters::SubSliceBackend;
 use crate::stream_drivers::{BackendReadSeek, open_stream_decoder};
 use crate::tar_driver::{copy_limited, extract_tar_stream, read_tar_entry_stream, scan_tar_stream};
 use bytes::Bytes;
@@ -12,6 +15,27 @@ use rsrar_core::{
     CompressionMethod, CoreError, EntryKind, ExtractionReport, MemoryBackend, OperationPhase,
     ProgressSink, SafeEntrySink, StorageBackend,
 };
+
+struct TrackingCursor {
+    inner: BackendReadSeek,
+    pos: Arc<AtomicU64>,
+}
+
+impl Read for TrackingCursor {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.pos.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+impl Seek for TrackingCursor {
+    fn seek(&mut self, style: io::SeekFrom) -> io::Result<u64> {
+        let p = self.inner.seek(style)?;
+        self.pos.store(p, Ordering::Relaxed);
+        Ok(p)
+    }
+}
 
 pub struct DebArchiveReader {
     backend: Arc<dyn StorageBackend>,
@@ -31,15 +55,19 @@ impl DebArchiveReader {
     }
 
     fn extract_data_tar_stream(&self) -> Result<Box<dyn Read + Send>, CoreError> {
-        let mut ar = ar::Archive::new(BackendReadSeek::new(Arc::clone(&self.backend)));
+        let pos = Arc::new(AtomicU64::new(0));
+        let cursor = TrackingCursor {
+            inner: BackendReadSeek::new(Arc::clone(&self.backend)),
+            pos: Arc::clone(&pos),
+        };
+        let mut ar = ar::Archive::new(cursor);
         while let Some(entry_res) = ar.next_entry() {
-            let mut entry = entry_res?;
+            let entry = entry_res?;
             let id = String::from_utf8_lossy(entry.header().identifier()).into_owned();
             let trimmed = id.trim();
             if trimmed.starts_with("data.tar") {
-                let mut payload = Vec::new();
-                entry.read_to_end(&mut payload)?;
-                let mem = Arc::new(MemoryBackend::new(Bytes::from(payload)));
+                let start = pos.load(Ordering::Relaxed);
+                let size = entry.header().size();
                 let ext = std::path::Path::new(trimmed)
                     .extension()
                     .and_then(|e| e.to_str())
@@ -51,7 +79,9 @@ impl DebArchiveReader {
                     Some("zst") => ArchiveFormatId::Zstd,
                     _ => ArchiveFormatId::Tar,
                 };
-                return open_stream_decoder(fmt, mem, None, None);
+                let slice: Arc<dyn StorageBackend> =
+                    Arc::new(SubSliceBackend::new(Arc::clone(&self.backend), start, size));
+                return open_stream_decoder(fmt, slice, None, None);
             }
         }
         Err(CoreError::CorruptData(
@@ -299,10 +329,12 @@ impl ArchiveReader for RpmArchiveReader {
         cancel: &CancelToken,
     ) -> Result<ExtractionReport, CoreError> {
         progress.on_phase_change(OperationPhase::Extracting);
+        let wanted: Option<HashSet<u32>> =
+            (!indices.is_empty()).then(|| indices.iter().copied().collect());
         for (i, e) in self.load_entries()?.into_iter().enumerate() {
             cancel.check_or_wait()?;
             let idx = u32::try_from(i).unwrap_or(u32::MAX);
-            if !indices.is_empty() && !indices.contains(&idx) {
+            if wanted.as_ref().is_some_and(|s| !s.contains(&idx)) {
                 continue;
             }
             let file_type = e.mode & 0o170_000;

@@ -1,8 +1,8 @@
 #![no_main]
-use std::sync::Arc;
 use libfuzzer_sys::fuzz_target;
-use rsrar_core::{CancelToken, MemoryBackend};
+use rsrar_core::{ArchiveReader, CancelToken, MemoryBackend};
 use rsrar_formats::SevenZArchiveReader;
+use std::sync::Arc;
 
 fuzz_target!(|data: &[u8]| {
     let backend = Arc::new(MemoryBackend::new(bytes::Bytes::copy_from_slice(data)));

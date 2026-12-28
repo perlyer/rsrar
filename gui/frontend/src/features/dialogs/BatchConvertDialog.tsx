@@ -15,6 +15,7 @@ export function BatchConvertDialog(props: {
   const [password, setPassword] = createSignal("");
   const [verifyAfter, setVerifyAfter] = createSignal(true);
   const [trashOriginals, setTrashOriginals] = createSignal(false);
+  const [submitting, setSubmitting] = createSignal(false);
   const [errMsg, setErrMsg] = createSignal<string | null>(null);
 
   const needsPassword = () => targetFormat() === "tar.zst.rsrar";
@@ -40,6 +41,7 @@ export function BatchConvertDialog(props: {
   };
 
   const run = async () => {
+    if (submitting()) return;
     const archives = pathsText().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     if (archives.length === 0) return;
     if (needsPassword() && !password()) {
@@ -48,6 +50,7 @@ export function BatchConvertDialog(props: {
     }
     setErrMsg(null);
     if (isTauri()) {
+      setSubmitting(true);
       try {
         const id = await taskEnqueueBatchConvert(
           archives,
@@ -62,6 +65,8 @@ export function BatchConvertDialog(props: {
       } catch (e) {
         setErrMsg(String(e));
         return;
+      } finally {
+        setSubmitting(false);
       }
     }
     props.onClose();
@@ -76,10 +81,10 @@ export function BatchConvertDialog(props: {
           <Button onClick={() => props.onClose()}>{tr("Cancel", "Отмена")}</Button>
           <Button
             variant="primary"
-            disabled={!pathsText().trim() || (needsPassword() && !password())}
+            disabled={submitting() || !pathsText().trim() || (needsPassword() && !password())}
             onClick={() => void run()}
           >
-            {tr("Convert", "Конвертировать")}
+            {submitting() ? tr("Converting…", "Конвертация…") : tr("Convert", "Конвертировать")}
           </Button>
         </>
       }
@@ -87,8 +92,8 @@ export function BatchConvertDialog(props: {
       <Show when={errMsg()}>
         {(m) => <Badge tone="danger">{m()}</Badge>}
       </Show>
-      <Field label={tr("Source archives (one path per line)", "Архивы (по одному пути на строку)")}>
-        <textarea class="ui-textarea" rows={4} value={pathsText()} onInput={(e) => setPathsText(e.currentTarget.value)} />
+      <Field label={tr("Source archives (one path per line)", "Архивы (по одному пути на строку)")} forId="bc-archives">
+        <textarea id="bc-archives" class="ui-textarea" rows={4} value={pathsText()} onInput={(e) => setPathsText(e.currentTarget.value)} />
         <div>
           <Button size="sm" onClick={() => void pickArchives()}>
             <FolderInputIcon size={12} />
@@ -97,21 +102,22 @@ export function BatchConvertDialog(props: {
         </div>
       </Field>
       <div class="grid-2">
-        <Field label={tr("Target format", "Целевой формат")}>
-          <select class="ui-select" value={targetFormat()} onChange={(e) => setTargetFormat(e.currentTarget.value)}>
+        <Field label={tr("Target format", "Целевой формат")} forId="bc-format">
+          <select id="bc-format" class="ui-select" value={targetFormat()} onChange={(e) => setTargetFormat(e.currentTarget.value)}>
             <option value="tar.zst">.tar.zst (Zstd)</option>
             <option value="7z">.7z (LZMA2)</option>
             <option value="zip">.zip (Deflate)</option>
             <option value="tar.zst.rsrar">.tar.zst.rsrar (AEAD)</option>
           </select>
         </Field>
-        <Field label={tr(`Compression level: ${level()}`, `Уровень сжатия: ${level()}`)}>
-          <input class="ui-range" type="range" min={0} max={9} value={level()} onInput={(e) => setLevel(Number(e.currentTarget.value))} />
+        <Field label={tr(`Compression level: ${level()}`, `Уровень сжатия: ${level()}`)} forId="bc-level">
+          <input id="bc-level" class="ui-range" type="range" min={0} max={9} value={level()} onInput={(e) => setLevel(Number(e.currentTarget.value))} />
         </Field>
       </div>
       <Show when={needsPassword()}>
-        <Field label={tr("Vault password", "Пароль хранилища .rsrar")}>
+        <Field label={tr("Vault password", "Пароль хранилища .rsrar")} forId="bc-pw">
           <input
+            id="bc-pw"
             class="ui-input"
             type="password"
             value={password()}
@@ -120,9 +126,9 @@ export function BatchConvertDialog(props: {
           />
         </Field>
       </Show>
-      <Field label={tr("Output directory", "Папка вывода")}>
+      <Field label={tr("Output directory", "Папка вывода")} forId="bc-out">
         <div class="ui-input-row">
-          <input class="ui-input" value={outputDir()} onInput={(e) => setOutputDir(e.currentTarget.value)} />
+          <input id="bc-out" class="ui-input" value={outputDir()} onInput={(e) => setOutputDir(e.currentTarget.value)} />
           <Button onClick={() => void pickOut()}>{tr("Browse…", "Обзор…")}</Button>
         </div>
       </Field>

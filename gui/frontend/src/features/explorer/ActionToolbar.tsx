@@ -1,4 +1,5 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { Portal } from "solid-js/web";
 import { modKey } from "../../ipc/client";
 import { tr } from "../../stores/i18n";
 import { getUiScale } from "../../ipc/formatters";
@@ -21,7 +22,7 @@ import {
   SidebarIcon,
   SlidersIcon,
 } from "../../ui/icons";
-import { Kbd } from "../../ui/primitives";
+import { Kbd, clampPopover } from "../../ui/primitives";
 
 export interface ActionToolbarProps {
   hasSession: boolean;
@@ -60,14 +61,18 @@ export function ActionToolbar(props: ActionToolbarProps) {
       closeTools();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (toolsOpen() && e.key === "Escape") closeTools();
+      if (toolsOpen() && e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeTools();
+      }
     };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", closeTools);
     onCleanup(() => {
       window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", closeTools);
     });
   });
@@ -85,6 +90,12 @@ export function ActionToolbar(props: ActionToolbarProps) {
       setMenuPos({ top: r.bottom / s + 5, left });
     }
     setToolsOpen(true);
+    queueMicrotask(() => {
+      if (!menuRef || !btnRef) return;
+      const s = getUiScale();
+      const r = btnRef.getBoundingClientRect();
+      setMenuPos(clampPopover(menuRef, r.left / s, r.bottom / s + 5, r.top / s - 5));
+    });
   };
 
   const runTool = (fn: () => void) => {
@@ -187,54 +198,56 @@ export function ActionToolbar(props: ActionToolbarProps) {
       </div>
 
       <Show when={toolsOpen()}>
-        <div
-          ref={menuRef}
-          class="ui-popover"
-          role="menu"
-          style={{ top: `${menuPos().top}px`, left: `${menuPos().left}px`, "min-width": "244px" }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            class="ui-menu-item"
-            disabled={!props.hasSession || !props.hasSelection}
-            onClick={() => runTool(() => props.onLiveEdit())}
+        <Portal>
+          <div
+            ref={menuRef}
+            class="ui-popover"
+            role="menu"
+            style={{ top: `${menuPos().top}px`, left: `${menuPos().left}px`, "min-width": "244px" }}
+            onMouseDown={(e) => e.stopPropagation()}
           >
-            <span class="ui-menu-item-left">
-              <EditExternalIcon size={14} />
-              <span>{tr("Live Edit in Editor", "Правка во внешнем редакторе")}</span>
-            </span>
-            <Kbd>F4</Kbd>
-          </button>
-          <div class="ui-menu-sep" role="separator" />
-          <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("remote"))}>
-            <span class="ui-menu-item-left">
-              <CloudIcon size={14} />
-              <span>{tr("Open Remote URL / S3…", "Открыть URL / S3…")}</span>
-            </span>
-            <Kbd>{modKey("U")}</Kbd>
-          </button>
-          <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("convert"))}>
-            <span class="ui-menu-item-left">
-              <LayersIcon size={14} />
-              <span>{tr("Batch Archive Converter…", "Пакетный конвертер…")}</span>
-            </span>
-          </button>
-          <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("diff"))}>
-            <span class="ui-menu-item-left">
-              <GitCompareIcon size={14} />
-              <span>{tr("Compare Two Archives (Diff)…", "Сравнить два архива (Diff)…")}</span>
-            </span>
-          </button>
-          <div class="ui-menu-sep" role="separator" />
-          <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("vault"))}>
-            <span class="ui-menu-item-left">
-              <KeyIcon size={14} />
-              <span>{tr("Password Vault…", "Сейф паролей…")}</span>
-            </span>
-          </button>
-        </div>
+            <button
+              type="button"
+              role="menuitem"
+              class="ui-menu-item"
+              disabled={!props.hasSession || !props.hasSelection}
+              onClick={() => runTool(() => props.onLiveEdit())}
+            >
+              <span class="ui-menu-item-left">
+                <EditExternalIcon size={14} />
+                <span>{tr("Live Edit in Editor", "Правка во внешнем редакторе")}</span>
+              </span>
+              <Kbd>F4</Kbd>
+            </button>
+            <div class="ui-menu-sep" role="separator" />
+            <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("remote"))}>
+              <span class="ui-menu-item-left">
+                <CloudIcon size={14} />
+                <span>{tr("Open Remote URL / S3…", "Открыть URL / S3…")}</span>
+              </span>
+              <Kbd>{modKey("U")}</Kbd>
+            </button>
+            <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("convert"))}>
+              <span class="ui-menu-item-left">
+                <LayersIcon size={14} />
+                <span>{tr("Batch Archive Converter…", "Пакетный конвертер…")}</span>
+              </span>
+            </button>
+            <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("diff"))}>
+              <span class="ui-menu-item-left">
+                <GitCompareIcon size={14} />
+                <span>{tr("Compare Two Archives (Diff)…", "Сравнить два архива (Diff)…")}</span>
+              </span>
+            </button>
+            <div class="ui-menu-sep" role="separator" />
+            <button type="button" role="menuitem" class="ui-menu-item" onClick={() => runTool(() => props.onToolAction("vault"))}>
+              <span class="ui-menu-item-left">
+                <KeyIcon size={14} />
+                <span>{tr("Password Vault…", "Сейф паролей…")}</span>
+              </span>
+            </button>
+          </div>
+        </Portal>
       </Show>
     </div>
   );

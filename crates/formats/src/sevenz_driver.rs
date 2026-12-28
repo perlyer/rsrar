@@ -19,6 +19,30 @@ use sevenz_rust2::{
 use crate::stream_drivers::BackendReadSeek;
 use crate::tar_driver::copy_limited;
 
+const MAX_7Z_SYMLINK_TARGET_BYTES: u64 = 4096;
+
+const fn extract_sevenz_unix_mode(entry: &SevenZEntry) -> Option<u32> {
+    if !entry.has_windows_attributes {
+        return None;
+    }
+    let a = entry.windows_attributes;
+    if (a & 0x8000) != 0 || (a >> 16) != 0 {
+        Some((a >> 16) & 0xFFFF)
+    } else {
+        None
+    }
+}
+
+fn is_sevenz_unix_symlink(entry: &SevenZEntry) -> bool {
+    if entry.is_directory() {
+        return false;
+    }
+    match extract_sevenz_unix_mode(entry) {
+        Some(mode) => (mode & 0o170_000) == 0o120_000,
+        None => false,
+    }
+}
+
 /// Pure-Rust 7z reader backed by a positional [`StorageBackend`].
 pub struct SevenZArchiveReader {
     backend: Arc<dyn StorageBackend>,
@@ -95,9 +119,15 @@ impl ArchiveReader for SevenZArchiveReader {
         for (i, entry) in reader.archive().files.iter().enumerate() {
             cancel.check_or_wait()?;
             let is_dir = entry.is_directory();
+            let unix_mode = extract_sevenz_unix_mode(entry);
+            let is_symlink = is_sevenz_unix_symlink(entry);
             let kind = if is_dir {
                 summary.dir_count = summary.dir_count.saturating_add(1);
                 EntryKind::Directory
+            } else if is_symlink {
+                EntryKind::Symlink {
+                    raw_target: Bytes::new(),
+                }
             } else {
                 summary.file_count = summary.file_count.saturating_add(1);
                 EntryKind::File
@@ -119,10 +149,6 @@ impl ArchiveReader for SevenZArchiveReader {
                 .has_creation_date
                 .then(|| nt_time_to_unix_ns(entry.creation_date()))
                 .flatten();
-            let unix_mode = entry
-                .has_windows_attributes
-                .then_some(entry.windows_attributes)
-                .and_then(|a| ((a & 0x8000) != 0 || (a >> 16) != 0).then_some((a >> 16) & 0xFFFF));
 
             sink(ArchiveEntry {
                 index: u32::try_from(i).unwrap_or(u32::MAX),
@@ -181,6 +207,33 @@ impl ArchiveReader for SevenZArchiveReader {
                 }
                 return Ok(true);
             }
+            let unix_mode = extract_sevenz_unix_mode(entry);
+            if is_sevenz_unix_symlink(entry) {
+                let mut target_buf = Vec::new();
+                if let Err(e) = data_reader
+                    .take(MAX_7Z_SYMLINK_TARGET_BYTES + 1)
+                    .read_to_end(&mut target_buf)
+                {
+                    err_slot = Some(if cancel.is_cancelled() {
+                        CoreError::Cancelled
+                    } else {
+                        CoreError::Io(e)
+                    });
+                    return Ok(false);
+                }
+                if target_buf.len() as u64 > MAX_7Z_SYMLINK_TARGET_BYTES {
+                    err_slot = Some(CoreError::CorruptData(
+                        "7z symlink target exceeds 4096 bytes".to_owned(),
+                    ));
+                    return Ok(false);
+                }
+                let target = String::from_utf8_lossy(&target_buf).into_owned();
+                if let Err(e) = extractor.queue_symlink(entry.name(), &target) {
+                    err_slot = Some(e);
+                    return Ok(false);
+                }
+                return Ok(true);
+            }
             let mtime_unix_ns = entry
                 .has_last_modified_date
                 .then(|| nt_time_to_unix_ns(entry.last_modified_date()))
@@ -189,10 +242,6 @@ impl ArchiveReader for SevenZArchiveReader {
                 .has_creation_date
                 .then(|| nt_time_to_unix_ns(entry.creation_date()))
                 .flatten();
-            let unix_mode = entry
-                .has_windows_attributes
-                .then_some(entry.windows_attributes)
-                .and_then(|a| ((a & 0x8000) != 0 || (a >> 16) != 0).then_some((a >> 16) & 0xFFFF));
             let meta = ArchiveEntry {
                 index: idx,
                 raw_path: Bytes::copy_from_slice(entry.name().as_bytes()),
@@ -229,7 +278,13 @@ impl ArchiveReader for SevenZArchiveReader {
         if let Some(e) = err_slot {
             return Err(e);
         }
-        res.map_err(|e| map_7z_err(&e))?;
+        res.map_err(|e| {
+            if cancel.is_cancelled() {
+                CoreError::Cancelled
+            } else {
+                map_7z_err(&e)
+            }
+        })?;
         progress.on_phase_change(OperationPhase::FinalizingLinks);
         extractor.finalize_links()
     }
@@ -270,15 +325,51 @@ impl ArchiveReader for SevenZArchiveReader {
         if let Some(e) = err_slot {
             return Err(e);
         }
-        res.map_err(|e| map_7z_err(&e))?;
+        res.map_err(|e| {
+            if cancel.is_cancelled() {
+                CoreError::Cancelled
+            } else {
+                map_7z_err(&e)
+            }
+        })?;
         Ok(copied)
     }
+}
+
+fn build_sevenz_content_methods(
+    level: u32,
+    force_store: bool,
+    password: Option<&SecretPassword>,
+) -> Result<Vec<EncoderConfiguration>, CoreError> {
+    let mut methods = Vec::new();
+    if let Some(pw) = password {
+        let pw_str = std::str::from_utf8(pw.as_bytes())
+            .map_err(|_| CoreError::InvalidArgument("password must be UTF-8".to_owned()))?;
+        let aes_opts = AesEncoderOptions::new(Password::from(pw_str));
+        methods.push(
+            EncoderConfiguration::new(EncoderMethod::AES256_SHA256)
+                .with_options(EncoderOptions::Aes(aes_opts)),
+        );
+    }
+    if force_store || level == 0 {
+        methods.push(EncoderConfiguration::new(EncoderMethod::COPY));
+    } else {
+        let opts = Lzma2Options::from_level(level);
+        methods.push(
+            EncoderConfiguration::new(EncoderMethod::LZMA2)
+                .with_options(EncoderOptions::Lzma2(opts)),
+        );
+    }
+    Ok(methods)
 }
 
 /// Pure-Rust 7z archive writer (`LZMA2`, `Copy`, `BZip2`, `Deflate`, `LZ4`, optional `AES-256`).
 pub struct SevenZArchiveWriter<W: Write + Seek + Send> {
     writer: SevenZWriter<W>,
     summary: WriteSummary,
+    level: u32,
+    password: Option<SecretPassword>,
+    current_store_mode: bool,
 }
 
 impl<W: Write + Seek + Send> std::fmt::Debug for SevenZArchiveWriter<W> {
@@ -298,32 +389,31 @@ impl<W: Write + Seek + Send> SevenZArchiveWriter<W> {
         encrypt_headers: bool,
     ) -> Result<Self, CoreError> {
         let mut writer = SevenZWriter::new(inner).map_err(|e| map_7z_err(&e))?;
-        let mut methods = Vec::new();
-        if let Some(pw) = password {
-            let pw_str = std::str::from_utf8(pw.as_bytes())
-                .map_err(|_| CoreError::InvalidArgument("password must be UTF-8".to_owned()))?;
-            let aes_opts = AesEncoderOptions::new(Password::from(pw_str));
-            methods.push(
-                EncoderConfiguration::new(EncoderMethod::AES256_SHA256)
-                    .with_options(EncoderOptions::Aes(aes_opts)),
-            );
-            writer.set_encrypt_header(encrypt_headers);
-        }
         let lv = u32::from(level.unwrap_or(6).min(9));
-        if lv == 0 {
-            methods.push(EncoderConfiguration::new(EncoderMethod::COPY));
-        } else {
-            let opts = Lzma2Options::from_level(lv);
-            methods.push(
-                EncoderConfiguration::new(EncoderMethod::LZMA2)
-                    .with_options(EncoderOptions::Lzma2(opts)),
-            );
+        let store_mode = lv == 0;
+        let methods = build_sevenz_content_methods(lv, store_mode, password)?;
+        if password.is_some() {
+            writer.set_encrypt_header(encrypt_headers);
         }
         writer.set_content_methods(methods);
         Ok(Self {
             writer,
             summary: WriteSummary::default(),
+            level: lv,
+            password: password.cloned(),
+            current_store_mode: store_mode,
         })
+    }
+
+    fn apply_store_mode(&mut self, want_store: bool) -> Result<(), CoreError> {
+        let effective = want_store || self.level == 0;
+        if effective != self.current_store_mode {
+            let methods =
+                build_sevenz_content_methods(self.level, effective, self.password.as_ref())?;
+            self.writer.set_content_methods(methods);
+            self.current_store_mode = effective;
+        }
+        Ok(())
     }
 }
 
@@ -349,9 +439,39 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for SevenZArchiveWriter<W> 
             }
             self.writer
                 .push_archive_entry(dir_entry, None::<io::Empty>)
-                .map_err(|e| map_7z_err(&e))?;
+                .map_err(|e| {
+                    if cancel.is_cancelled() {
+                        CoreError::Cancelled
+                    } else {
+                        map_7z_err(&e)
+                    }
+                })?;
             self.summary.dirs_written = self.summary.dirs_written.saturating_add(1);
+        } else if let Some(target) = &meta.symlink_target {
+            self.apply_store_mode(meta.force_store)?;
+            let mut link_entry = SevenZEntry::new_file(&clean);
+            if let Some(sec) = meta.mtime_unix_sec
+                && let Some(ft) = unix_secs_to_nt_time(sec)
+            {
+                link_entry.last_modified_date = ft;
+                link_entry.has_last_modified_date = true;
+                link_entry.creation_date = ft;
+                link_entry.has_creation_date = true;
+            }
+            link_entry.has_windows_attributes = true;
+            link_entry.windows_attributes = 0x400 | 0x8000 | (0o120_777u32 << 16);
+            let mut cursor = io::Cursor::new(target.as_bytes());
+            self.writer
+                .push_archive_entry(link_entry, Some(&mut cursor))
+                .map_err(|e| {
+                    if cancel.is_cancelled() {
+                        CoreError::Cancelled
+                    } else {
+                        map_7z_err(&e)
+                    }
+                })?;
         } else {
+            self.apply_store_mode(meta.force_store)?;
             let mut file_entry = SevenZEntry::new_file(&clean);
             if let Some(sec) = meta.mtime_unix_sec
                 && let Some(ft) = unix_secs_to_nt_time(sec)
@@ -377,7 +497,13 @@ impl<W: Write + Seek + Send + 'static> ArchiveWriter for SevenZArchiveWriter<W> 
             };
             self.writer
                 .push_archive_entry(file_entry, Some(&mut counted))
-                .map_err(|e| map_7z_err(&e))?;
+                .map_err(|e| {
+                    if cancel.is_cancelled() {
+                        CoreError::Cancelled
+                    } else {
+                        map_7z_err(&e)
+                    }
+                })?;
             progress.on_bytes_processed(counted.bytes, counted.bytes);
             self.summary.files_written = self.summary.files_written.saturating_add(1);
             self.summary.bytes_input = self.summary.bytes_input.saturating_add(counted.bytes);
