@@ -49,6 +49,7 @@ pub fn install_sigint_cancel_hook(cancel: &CancelToken) {
                 add: i32,
             ) -> i32;
         }
+        #[allow(unsafe_code)]
         unsafe extern "system" fn handle_ctrl(ctrl_type: u32) -> i32 {
             if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
                 SIGINT_FLAG.store(true, Ordering::Release);

@@ -15,7 +15,6 @@ use super::{DragOutMode, DragPromiseItem};
 )]
 mod windows_drag {
     use std::ffi::c_void;
-    use std::io::Read;
     use std::path::PathBuf;
     use std::ptr;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -398,9 +397,8 @@ mod windows_drag {
             if promise.uncompressed_size <= MEM_STREAM_MAX_BYTES
                 && let Some(ref read_fn) = promise.read_bytes
             {
-                let data = match read_fn() {
-                    Ok(bytes) => bytes,
-                    Err(_) => return E_FAIL,
+                let Ok(data) = read_fn() else {
+                    return E_FAIL;
                 };
                 if let Ok(len_u32) = u32::try_from(data.len()) {
                     let st = unsafe { SHCreateMemStream(data.as_ptr(), len_u32) };

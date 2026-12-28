@@ -744,16 +744,14 @@ fn insert_symlink_path(set: &mut HashSet<PathBuf>, path: &Path) {
 }
 
 fn contains_symlink_path(set: &HashSet<PathBuf>, path: &Path) -> bool {
-    if set.contains(path) {
-        return true;
-    }
     #[cfg(any(target_os = "macos", windows))]
     {
-        if set.contains(&PathBuf::from(path.to_string_lossy().to_lowercase())) {
-            return true;
-        }
+        set.contains(path) || set.contains(&PathBuf::from(path.to_string_lossy().to_lowercase()))
     }
-    false
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        set.contains(path)
+    }
 }
 
 fn system_time_to_unix_ns(st: std::time::SystemTime) -> Option<i128> {
