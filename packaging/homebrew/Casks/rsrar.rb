@@ -1,5 +1,5 @@
 cask "rsrar" do
-  version "0.1.2"
+  version "0.1.3"
   sha256 :no_check
 
   url "https://github.com/perlyer/rsrar/releases/download/v#{version}/rsrar_#{version}_universal.dmg"
