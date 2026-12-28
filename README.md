@@ -17,13 +17,13 @@
   </p>
 
   <p>
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64-setup.exe"><img src="docs/assets/os-windows.svg" width="16" height="16" align="absmiddle" alt="Windows" /> <strong>Windows x64</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64-setup.exe"><img src="docs/assets/os-windows.svg" width="16" height="16" align="absmiddle" alt="Windows" /> <strong>Windows x64</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_aarch64.dmg"><img src="docs/assets/os-macos.svg" width="16" height="16" align="absmiddle" alt="macOS Apple Silicon" /> <strong>macOS (Apple Silicon)</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_aarch64.dmg"><img src="docs/assets/os-macos.svg" width="16" height="16" align="absmiddle" alt="macOS Apple Silicon" /> <strong>macOS (Apple Silicon)</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64.dmg"><img src="docs/assets/os-macos-intel.svg" width="16" height="16" align="absmiddle" alt="macOS Intel" /> <strong>macOS (Intel)</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64.dmg"><img src="docs/assets/os-macos-intel.svg" width="16" height="16" align="absmiddle" alt="macOS Intel" /> <strong>macOS (Intel)</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_amd64.AppImage"><img src="docs/assets/os-linux.svg" width="16" height="16" align="absmiddle" alt="Linux" /> <strong>Linux x64</strong></a>
+    <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_amd64.AppImage"><img src="docs/assets/os-linux.svg" width="16" height="16" align="absmiddle" alt="Linux" /> <strong>Linux x64</strong></a>
   </p>
 
   <p>
@@ -109,43 +109,43 @@ Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` s
 <table align="center">
   <tr>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64-setup.exe">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64-setup.exe">
         <img src="docs/assets/os-windows.svg" width="44" height="44" alt="Windows" /><br />
         <strong>Windows</strong>
       </a><br />
       <sub>x64 · Windows 10 / 11</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64-setup.exe"><strong>Setup (.exe)</strong></a> ·
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64_en-US.msi">.msi</a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-cli-x86_64-pc-windows-msvc.zip">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-cli-aarch64-pc-windows-msvc.zip">CLI ARM64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64-setup.exe"><strong>Setup (.exe)</strong></a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64_en-US.msi">.msi</a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-cli-x86_64-pc-windows-msvc.zip">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-cli-aarch64-pc-windows-msvc.zip">CLI ARM64</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_aarch64.dmg">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_aarch64.dmg">
         <img src="docs/assets/os-macos.svg" width="44" height="44" alt="macOS Apple Silicon" /><br />
         <strong>macOS (Apple Silicon)</strong>
       </a><br />
       <sub>M1 / M2 / M3 / M4</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_aarch64.dmg"><strong>.dmg (aarch64)</strong></a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-cli-aarch64-apple-darwin.tar.gz">CLI aarch64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_aarch64.dmg"><strong>.dmg (aarch64)</strong></a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-cli-aarch64-apple-darwin.tar.gz">CLI aarch64</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64.dmg">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64.dmg">
         <img src="docs/assets/os-macos-intel.svg" width="44" height="44" alt="macOS Intel" /><br />
         <strong>macOS (Intel)</strong>
       </a><br />
       <sub>x86_64 Macs</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_x64.dmg"><strong>.dmg (x64)</strong></a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-cli-x86_64-apple-darwin.tar.gz">CLI x86_64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64.dmg"><strong>.dmg (x64)</strong></a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-cli-x86_64-apple-darwin.tar.gz">CLI x86_64</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_amd64.AppImage">
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_amd64.AppImage">
         <img src="docs/assets/os-linux.svg" width="44" height="44" alt="Linux" /><br />
         <strong>Linux</strong>
       </a><br />
       <sub>x64 / ARM64 CLI</sub><br /><br />
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_amd64.AppImage"><strong>.AppImage</strong></a> ·
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar_0.1.3_amd64.deb">.deb</a> ·
-      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-0.1.3-1.x86_64.rpm">.rpm</a><br />
-      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-cli-x86_64-unknown-linux-gnu.tar.gz">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.3/rsrar-cli-aarch64-unknown-linux-gnu.tar.gz">CLI ARM64</a></sub>
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_amd64.AppImage"><strong>.AppImage</strong></a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_amd64.deb">.deb</a> ·
+      <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-0.1.4-1.x86_64.rpm">.rpm</a><br />
+      <sub><a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-cli-x86_64-unknown-linux-gnu.tar.gz">CLI x64</a> · <a href="https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar-cli-aarch64-unknown-linux-gnu.tar.gz">CLI ARM64</a></sub>
     </td>
   </tr>
 </table>

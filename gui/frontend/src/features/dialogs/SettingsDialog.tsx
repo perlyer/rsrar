@@ -59,7 +59,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const [diag, setDiag] = createSignal<SystemDiagnosticsDto | null>(null);
   const [iconErr, setIconErr] = createSignal(false);
 
-  const appVer = () => diag()?.version || "0.1.3";
+  const appVer = () => diag()?.version || "0.1.4";
 
   const refreshDiag = () => {
     if (!isTauri()) return;

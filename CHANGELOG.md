@@ -5,6 +5,13 @@ All notable changes to `rsrar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-28
+
+### Added & Changed
+
+- **Adaptive Compact Welcome Screen:** Added CSS `@container welcome` breakpoints in `WelcomeDropzone` so tall desktop viewports (`> 640px` welcome area) keep the classic centered Hero while laptop/default windows (`1120×720`) switch to a compact brand header with `Drop an archive here` hint, a balanced 2-column split (action buttons with inline `⌘O`/`⌘N` keycaps on the left + recessed `Recent` tray on the right), and an ultra-compact `660×460` layout with zero bottom clipping.
+- **Release Pipeline (`release.yml`):** Split macOS `x86_64-apple-darwin` CLI and Desktop GUI builds onto `macos-15-intel` and `aarch64-apple-darwin` onto `macos-15` to eliminate arm64 hosted-runner queue starvation.
+
 ## [0.1.3] - 2026-12-28
 
 ### Fixed
