@@ -17,8 +17,5 @@ Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_x64_en-US.msi
     InstallerSha256: REPLACE_WITH_SHA256
-  - Architecture: arm64
-    InstallerUrl: https://github.com/perlyer/rsrar/releases/download/v0.1.4/rsrar_0.1.4_arm64_en-US.msi
-    InstallerSha256: REPLACE_WITH_SHA256
 ManifestType: installer
 ManifestVersion: 1.9.0

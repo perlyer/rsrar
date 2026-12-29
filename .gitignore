@@ -11,7 +11,8 @@ node_modules/
 /gui/src-tauri/gen/
 /gui/src-tauri/binaries/
 
-# Generated benchmark & release staging directories
+# Generated benchmark, audit & release staging directories
+/.audit/
 /tests/benchmarks/corpora/
 /dist/
 /release-artifacts/

@@ -59,7 +59,7 @@ Traditional archive utilities parse untrusted compressed streams inside the main
 | **2,000,000+ Entry VFS** | Flat `48-byte` Structure-of-Arrays (`ArchiveIndex`) arena with parallel `rayon` sorting and 11 supported encodings (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`, `Big5`, `EUC-KR`, `Windows-1252`, `CP437`, `CP850`, `CP852`). Zero JSON arrays cross IPC — only visible rows stream via binary `"RSRV"` frames (`24-byte` header + `52-byte` row descriptor). |
 | **`.rsrar` STREAM AEAD Vault** | Chunked authenticated encryption (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 MiB`, `t=3`, `p=4`), domain-separated keyed BLAKE3 (`blake3::Hasher::new_keyed`) with optional 2FA keyfile, full filename/header encryption, `Zeroizing` + ref-counted `mlock`/`VirtualLock`, and OS Keychain integration. |
 | **Remote HTTP & S3 Range** | Browse, search, preview, and extract single files from multi-gigabyte remote `.zip` archives over `HTTP/HTTPS` Byte-Range and `S3 SigV4` with sparse page caching and ETag mutation checks. |
-| **`< 75 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~74.7 KiB` total JS+CSS gzipped; `< 15 KiB` `quick-progress.html`), warm obsidian &amp; terracotta Rust theme, native OS file &amp; folder icons (`SHGetFileInfoW` / `NSWorkspace`), `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
+| **`< 80 KiB gzip` Native UI** | Tauri v2 + SolidJS 1.9 desktop app (`~75.3 KiB` total JS+CSS gzipped; `< 15 KiB` `quick-progress.html`), warm obsidian &amp; terracotta Rust theme, native OS file &amp; folder icons (`SHGetFileInfoW` / `NSWorkspace`), `90%–140%` Interface Scale (`Ctrl/⌘ + =`), OS-adaptive tactile 3D shortcut keycaps, `syntect` Quick Look, `F4` Live Edit watcher, native OS Drag-Out, `Auto / English / Русский` localization, and Ed25519 minisign-verified auto-updates. |
 
 ---
 
@@ -68,7 +68,7 @@ Traditional archive utilities parse untrusted compressed streams inside the main
 
 ### Real-Time `"RSRQ"` Queue Telemetry & Throughput Sparklines
 
-Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` sparkline with per-task I/O priority controls, pause/resume, and a lightweight `~11.7 KiB gzip` (`< 15 KiB` budget) Quick-Extract mini progress window.
+Background tasks stream binary `"RSRQ"` frames directly to a 60 fps `<canvas>` sparkline with per-task I/O priority controls, pause/resume, and a lightweight `~11.8 KiB gzip` (`< 15 KiB` budget) Quick-Extract mini progress window.
 
 <p align="center">
   <img src="docs/assets/queue-telemetry.png" width="100%" alt="rsrar real-time task queue telemetry and throughput sparklines" />
@@ -169,7 +169,7 @@ winget install perlyer.rsrar
 scoop install rsrar
 
 # Arch Linux (AUR)
-paru -S rsrar-bin
+paru -S rsrar
 ```
 
 *(Packaging manifests for Homebrew, Winget, Scoop, AUR, and Flatpak live in [`packaging/`](packaging/).)*
@@ -238,7 +238,7 @@ rsrar update
 ```mermaid
 flowchart LR
   CLI["rsrar / rr CLI<br/>(NDJSON + TTY)"]
-  GUI["SolidJS 1.9 UI<br/>(< 75 KiB gzip)"]
+  GUI["SolidJS 1.9 UI<br/>(< 80 KiB gzip)"]
   Host["Tauri v2 Host<br/>(rsrar-gui)"]
   VFS["rsrar-vfs<br/>(48B SoA · 2M+ rows<br/>HTTP/S3 Range · FUSE)"]
   Sched["rsrar-scheduler<br/>(TaskQueue · Smart Extract)"]

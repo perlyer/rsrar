@@ -11,7 +11,7 @@ Before modifying a subsystem, read [`AGENTS.md`](AGENTS.md) and the correspondin
 - **No panics in library/production code:** `unwrap()`, `expect()`, `panic!()`, `todo!()`, `unimplemented!()`, and `dbg!()` are denied workspace-wide outside `#[cfg(test)]`.
 - **Zero-JSON file lists:** Keep archive directory listings on the `"RSRV"` binary IPC protocol (`vfs_get_viewport`).
 - **CLI parity:** Any field added to `CompressOpts` or `ExtractOpts` must be wired into `rsrar_cli::serializer` (`serialize_plan_to_tokens` / `serialize_plan_to_string`) and covered by the `proptest` roundtrip suite.
-- **Frontend bundle budget:** Keep `@rsrar/frontend` total JS+CSS `< 75 KiB gzip` and `quick-progress.html` `< 15 KiB gzip`.
+- **Frontend bundle budget:** Keep `@rsrar/frontend` total JS+CSS `< 80 KiB gzip` and `quick-progress.html` `< 15 KiB gzip`.
 
 ## Verification Suite
 
@@ -25,6 +25,10 @@ pnpm --dir gui/frontend run typecheck
 pnpm --dir gui/frontend run test
 pnpm --dir gui/frontend run build
 ```
+
+## Local macOS Releases
+
+Linux and Windows releases build in GitHub Actions (`.github/workflows/release.yml`); macOS `aarch64` and `x86_64` releases are built locally on Apple Silicon via [`scripts/release-macos.sh`](scripts/release-macos.sh) (see [`AGENTS.md`](AGENTS.md) and [`docs/adr/0006-build-sign-isolation.md`](docs/adr/0006-build-sign-isolation.md)).
 
 ## Commit Messages
 

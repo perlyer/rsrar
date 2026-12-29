@@ -5,6 +5,14 @@ All notable changes to `rsrar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Hybrid macOS Release Pipeline:** Moved macOS (`aarch64-apple-darwin` and `x86_64-apple-darwin`) CLI, `.dmg`, and signed Tauri updater builds out of GitHub Actions (`release.yml`) into local Apple Silicon automation via `scripts/release-macos.sh` (including `--skip-upload` / `--upload-only` and `latest.json` merging).
+- **Updater Signing Key:** Rotated the Tauri v2 Ed25519 minisign updater public key in `gui/src-tauri/tauri.conf.json` (and re-signed the E2E verification fixture in `settings.rs`) to match the active CI and local macOS signing key.
+- **Docs & Packaging Sync:** Updated `AGENTS.md`, `CONTRIBUTING.md`, `docs/adr/0006-build-sign-isolation.md`, `README.md`, `README.ru.md`, `docs/index.html`, and `packaging/` manifests (Homebrew Cask arch split, Homebrew Formula CLI URLs, Winget x64 MSI alignment, AUR CLI `PKGBUILD` dependencies).
+
 ## [0.1.4] - 2026-12-28
 
 ### Added & Changed

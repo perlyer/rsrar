@@ -59,7 +59,7 @@
 | **VFS на 2 000 000+ файлов** | Плоская арена Structure-of-Arrays (`48 байт` на узел), параллельная сортировка `rayon`, 11 поддерживаемых кодировок (`UTF-8`, `CP866`, `Windows-1251`, `Shift-JIS`, `GBK`, `Big5`, `EUC-KR`, `Windows-1252`, `CP437`, `CP850`, `CP852`) и бинарный протокол `"RSRV"` (`24-байтный` заголовок + `52-байтный` дескриптор строки) без сериализации JSON-массивов. |
 | **Зашифрованный сейф `.rsrar` AEAD** | Потоковое аутентифицированное шифрование (`ChaCha20-Poly1305` / `AES-256-GCM`), `Argon2id` (`256 МиБ`, `t=3`, `p=4`), ключевой KDF `blake3::Hasher::new_keyed` с опциональным 2FA ключ-файлом, шифрование имён и структуры, `Zeroizing` + ref-counted `mlock`/`VirtualLock` и связка ключей ОС. |
 | **Удалённые архивы HTTP / S3 Range** | Просмотр, поиск, превью и извлечение отдельных файлов из многогигабайтных `.zip` по `HTTP/HTTPS` Byte-Range и `S3 SigV4` со страничным кэшем без скачивания всего архива. |
-| **Нативный UI `< 75 КиБ gzip`** | Приложение Tauri v2 + SolidJS 1.9 (`~74.7 КиБ` JS+CSS в gzip; `< 15 КиБ` `quick-progress.html`), тёплая палитра obsidian и терракотовый акцент Rust, нативные системные иконки файлов и папок (`SHGetFileInfoW` / `NSWorkspace`), масштабирование интерфейса `90%–140%` (`Ctrl/⌘ + =`), адаптивные 3D-кейкапы горячих клавиш под Windows/Linux/macOS, Quick Look с подсветкой `syntect`, правка на лету (`F4`), нативный Drag-Out, локализация `Авто / English / Русский` и автообновление с проверкой Ed25519 minisign. |
+| **Нативный UI `< 80 КиБ gzip`** | Приложение Tauri v2 + SolidJS 1.9 (`~75.3 КиБ` JS+CSS в gzip; `< 15 КиБ` `quick-progress.html`), тёплая палитра obsidian и терракотовый акцент Rust, нативные системные иконки файлов и папок (`SHGetFileInfoW` / `NSWorkspace`), масштабирование интерфейса `90%–140%` (`Ctrl/⌘ + =`), адаптивные 3D-кейкапы горячих клавиш под Windows/Linux/macOS, Quick Look с подсветкой `syntect`, правка на лету (`F4`), нативный Drag-Out, локализация `Авто / English / Русский` и автообновление с проверкой Ed25519 minisign. |
 
 ---
 
@@ -68,7 +68,7 @@
 
 ### Очередь задач `"RSRQ"` и телеметрия скорости в реальном времени
 
-Фоновые операции передают бинарные кадры `"RSRQ"` напрямую в `<canvas>`-графики 60 fps с управлением приоритетом I/O задач, паузой и компактным мини-окном быстрой распаковки (`~11.7 КиБ gzip`, бюджет `< 15 КиБ`).
+Фоновые операции передают бинарные кадры `"RSRQ"` напрямую в `<canvas>`-графики 60 fps с управлением приоритетом I/O задач, паузой и компактным мини-окном быстрой распаковки (`~11.8 КиБ gzip`, бюджет `< 15 КиБ`).
 
 <p align="center">
   <img src="docs/assets/queue-telemetry.png" width="100%" alt="Очередь задач rsrar с графиками скорости и прогрессом" />
@@ -169,7 +169,7 @@ winget install perlyer.rsrar
 scoop install rsrar
 
 # Arch Linux (AUR)
-paru -S rsrar-bin
+paru -S rsrar
 ```
 
 *(Манифесты для Homebrew, Winget, Scoop, AUR и Flatpak находятся в каталоге [`packaging/`](packaging/).)*
@@ -238,7 +238,7 @@ rsrar update
 ```mermaid
 flowchart LR
   CLI["CLI rsrar / rr<br/>(NDJSON + TTY)"]
-  GUI["SolidJS 1.9 UI<br/>(< 75 КиБ gzip)"]
+  GUI["SolidJS 1.9 UI<br/>(< 80 КиБ gzip)"]
   Host["Хост Tauri v2<br/>(rsrar-gui)"]
   VFS["rsrar-vfs<br/>(48Б SoA · 2M+ строк<br/>HTTP/S3 Range · FUSE)"]
   Sched["rsrar-scheduler<br/>(TaskQueue · Smart Extract)"]

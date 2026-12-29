@@ -8,7 +8,7 @@ License: `MIT OR Apache-2.0`. Rust 2024 Edition (MSRV 1.98), `resolver = "3"`.
 | Path | Crate | `unsafe` Policy | Responsibility |
 | --- | --- | --- | --- |
 | `crates/core` | `rsrar-core` | `#![forbid(unsafe_code)]` | Traits, `CancelToken`, `OperationPlan`, errors, `ExitCode` |
-| `crates/security` | `rsrar-security` | `#![deny(unsafe_code)]` | `cap-std` `SafeExtractionSink`, path sanitizer, quotas, MOTW/xattr |
+| `crates/security` | `rsrar-security` | `#![deny(unsafe_code)]` | `cap-std` `CapStdExtractionSink`, path sanitizer, quotas, MOTW/xattr |
 | `crates/crypto` | `rsrar-crypto` | `#![deny(unsafe_code)]` | `.rsrar` STREAM AEAD, Argon2id+2FA, AE-2, 7z AES, keyring/vault |
 | `crates/worker-sandbox` | `rsrar-worker-sandbox` | `#![deny(unsafe_code)]` | OS self-jail (`Seatbelt`/`Landlock`+`seccomp`/Windows `JobObject` limits), postcard RPC, read-only RAR |
 | `crates/formats` | `rsrar-formats` | `#![forbid(unsafe_code)]` | Format magic registry + R/W ZIP, 7z, TAR, streams, read-only images/RAR bridge |
@@ -50,11 +50,22 @@ cargo test --workspace
 pnpm --dir gui/frontend run typecheck && pnpm --dir gui/frontend run test && pnpm --dir gui/frontend run build
 ```
 
-## Local macOS Releases
+## Release & Local macOS Publishing
 
-`.github/workflows/release.yml` builds Linux and Windows artifacts on tag push (`v*`). macOS CLI archives (`SHA256SUMS` + `BLAKE3SUMS`), `.dmg` bundles (`aarch64-apple-darwin` and `x86_64-apple-darwin`), and optional signed Tauri updater bundles (`latest.json` merge via `TAURI_SIGNING_PRIVATE_KEY` or `~/.tauri/rsrar.key`) are built and uploaded locally on Apple Silicon:
+`.github/workflows/release.yml` builds Linux (`x86_64`/`aarch64` CLI + `x86_64` GUI) and Windows (`x86_64`/`aarch64` CLI + `x86_64` GUI) on tag push (`v*`). macOS CLI archives (`SHA256SUMS` + `BLAKE3SUMS`), `.dmg` bundles (`aarch64-apple-darwin` and `x86_64-apple-darwin`), and signed Tauri updater bundles (`latest.json` merge) are built and uploaded locally on Apple Silicon via `scripts/release-macos.sh`.
 
-```bash
-./scripts/release-macos.sh                                   # build aarch64 + x86_64 and upload to GitHub Release
-./scripts/release-macos.sh --targets aarch64-apple-darwin --skip-upload
-```
+### Release Checklist
+
+1. **Version bump (keep all in sync):** `Cargo.toml` (workspace + internal crate deps), `Cargo.lock`, `gui/src-tauri/tauri.conf.json`, `gui/frontend/package.json`, `gui/frontend/src/features/dialogs/SettingsDialog.tsx`, `README.md`, `README.ru.md`, `docs/index.html`, `docs/sitemap.xml` (`lastmod`), `CHANGELOG.md` (promote `[Unreleased]`), `packaging/*`, and `platform/windows-shell/{Cargo.toml,Cargo.lock,AppxManifest.xml}`.
+2. **Verify locally:** run all commands in `## Verification Commands` above and confirm bundle sizes stay within `gui/frontend/AGENTS.md` budgets.
+3. **Tag & push:** commit, tag `vX.Y.Z`, and push to trigger `.github/workflows/release.yml`.
+4. **Build & publish macOS (avoid `latest.json` race):**
+   - Wait for `release.yml` (`gui-updater` + `cli`) to finish **before** uploading so `latest.json` already contains Linux/Windows entries, **or** build locally in parallel with `--skip-upload` and upload once CI completes with `--upload-only`:
+   ```bash
+   ./scripts/release-macos.sh                                   # build aarch64 + x86_64 and upload (after CI finishes)
+   ./scripts/release-macos.sh --skip-upload                     # build locally while CI runs
+   ./scripts/release-macos.sh --upload-only                     # upload prepared artifacts & merge darwin into latest.json
+   ./scripts/release-macos.sh --targets aarch64-apple-darwin --skip-upload
+   ```
+   - **Signing key:** set `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if encrypted) or place the minisign private key matching `gui/src-tauri/tauri.conf.json` in `~/.tauri/rsrar.key` (`chmod 600`). Without it, `.dmg` builds succeed but `.app.tar.gz.sig` and `latest.json` darwin updater entries are skipped.
+   - **Sandboxed agent shells:** if `gh` hits TLS/network restrictions inside an agent sandbox, run `./scripts/release-macos.sh --skip-upload` in the agent and `./scripts/release-macos.sh --upload-only` from a normal macOS terminal.

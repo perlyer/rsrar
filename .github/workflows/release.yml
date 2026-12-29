@@ -111,8 +111,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ startsWith(matrix.platform, 'macos-') && matrix.target || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux WebKit & FUSE3 dependencies
         if: runner.os == 'Linux'
@@ -142,16 +140,6 @@ jobs:
           fi
           jq '.bundle.externalBin = ["binaries/rsrar-worker", "binaries/rsrar"]' gui/src-tauri/tauri.conf.json > gui/src-tauri/tauri.conf.tmp
           mv gui/src-tauri/tauri.conf.tmp gui/src-tauri/tauri.conf.json
-      - name: Configure macOS ad-hoc bundle signing when no Developer ID is set
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          SIGN_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          CERT_B64: ${{ secrets.APPLE_CERTIFICATE }}
-        run: |
-          if [[ -z "${SIGN_ID}" && -z "${CERT_B64}" ]]; then
-            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
-          fi
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

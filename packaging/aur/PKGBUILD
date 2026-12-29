@@ -5,8 +5,8 @@ pkgdesc="Fast, pure-Rust, zero-trust archive manager"
 arch=('x86_64' 'aarch64')
 url="https://github.com/perlyer/rsrar"
 license=('MIT' 'Apache-2.0')
-depends=('gtk3' 'webkit2gtk-4.1')
-makedepends=('rust' 'cargo' 'pnpm' 'nodejs')
+depends=('gcc-libs')
+makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 

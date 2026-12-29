@@ -35,7 +35,7 @@ deny = [
     { name = "unrar", reason = "Wraps proprietary C++ unrar_sys" },
     { name = "unrar-ng", reason = "Wraps proprietary C++ unrar_sys" },
     { name = "unrar-rs", reason = "GPL-3.0+ with UnRAR restriction is incompatible with MIT OR Apache-2.0" },
-    { name = "astral-tokio-tar", reason = "RUSTSEC-2026-0113/0145; use tar >= 0.4.47 via SafeExtractionSink" },
+    { name = "astral-tokio-tar", reason = "RUSTSEC-2026-0113/0145; use tar >= 0.4.47 via CapStdExtractionSink" },
     { name = "trash", reason = "Archived/unmaintained 2026-12-13; use rsrar-os-integration::trash" },
     { name = "openssl-sys", reason = "Use rustls pure-Rust TLS instead of OpenSSL" },
     { name = "zstd-sys", reason = "Use pure-Rust mzstd and ruzstd in core builds" },

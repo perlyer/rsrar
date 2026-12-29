@@ -32,7 +32,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyMEIyQ0FBNDYxMkM4ODgKUldTSXlCSkdxaXdMc3E4QWpMYjB6WkdoUkFXUnM0SnUwcWNvM3pob2hoVDdod2tPYmZVUGpOeVoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFEMkI1NDc1OTExMzAyM0MKUldROEFoT1JkVlFySFJQeUEvbWhWNXpJWFNEMS8vY3VuVzVaeHFFYlpaTmlwRG9EK1J2dW1xWHoK",
       "endpoints": [
         "https://github.com/perlyer/rsrar/releases/latest/download/latest.json"
       ]
