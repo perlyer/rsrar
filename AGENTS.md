@@ -49,3 +49,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 pnpm --dir gui/frontend run typecheck && pnpm --dir gui/frontend run test && pnpm --dir gui/frontend run build
 ```
+
+## Local macOS Releases
+
+`.github/workflows/release.yml` builds Linux and Windows artifacts on tag push (`v*`). macOS CLI archives (`SHA256SUMS` + `BLAKE3SUMS`), `.dmg` bundles (`aarch64-apple-darwin` and `x86_64-apple-darwin`), and optional signed Tauri updater bundles (`latest.json` merge via `TAURI_SIGNING_PRIVATE_KEY` or `~/.tauri/rsrar.key`) are built and uploaded locally on Apple Silicon:
+
+```bash
+./scripts/release-macos.sh                                   # build aarch64 + x86_64 and upload to GitHub Release
+./scripts/release-macos.sh --targets aarch64-apple-darwin --skip-upload
+```
